@@ -2,5 +2,11 @@
   "info" : {
     "author" : "xcode",
     "version" : 1
+  },
+  "properties" : {
+    "frame-size" : {
+      "height" : 334.07999999999998,
+      "width" : 355.20000000000005
+    }
   }
 }
