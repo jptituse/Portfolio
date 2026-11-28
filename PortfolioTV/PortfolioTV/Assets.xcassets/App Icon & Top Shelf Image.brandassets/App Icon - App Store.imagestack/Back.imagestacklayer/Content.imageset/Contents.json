@@ -1,8 +1,9 @@
 {
   "images" : [
     {
-      "filename" : "Asset 23.pdf",
-      "idiom" : "tv"
+      "filename" : "Back.png",
+      "idiom" : "tv",
+      "scale" : "1x"
     }
   ],
   "info" : {
