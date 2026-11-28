@@ -13,5 +13,8 @@
     {
       "filename" : "Back.imagestacklayer"
     }
-  ]
+  ],
+  "properties" : {
+    "compression-type" : "lossless"
+  }
 }
