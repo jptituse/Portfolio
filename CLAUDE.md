@@ -71,6 +71,13 @@ The app target defaults to `MainActor` isolation and the package doesn't, so tes
 
 `PortfolioTV/Info.plist` sits outside the app's folder and holds only what build settings can't express: App Transport Security allows plain HTTP, because most Jellyfin servers on a home network are `http://…:8096`. Xcode merges it with the Info.plist it generates.
 
+**The app icons and Top Shelf image** (`Assets.xcassets`' `App Icon & Top Shelf Image`) are the owner's art. App Store Connect rejects an upload unless:
+- each icon's back layer is opaque with no alpha channel: a PNG without one, since a PDF's image keeps it;
+- the App Store icon has only 1x images: a PDF at a single scale is drawn at every scale, so its layers are marked 1x;
+- the Top Shelf Wide image exists, since its Info.plist key comes from it.
+
+Neither `actool` nor the build checks any of this. Read a built catalog with `xcrun assetutil --info …/Assets.car`, which gives each image's scale, size and whether it's opaque. Each layer's frame comes from its 1x image, so a 2x image must be exactly twice its size, or it's stretched into that frame.
+
 **Profiles and onboarding** (`PortfolioTV/Profiles/`, `PortfolioTV/Onboarding/`, view models in `PortfolioSharedUI`).
 - Every launch opens on the profile picker ("Who's watching?"): everyone on every server added to this device, signed in or not, plus "Someone Else", unless Settings' Profile Picker on Launch is off: then it opens the profile opened last while it's still signed in (`SessionManager.restoreOpeningLastProfile()`, still restoring meanwhile). A fresh install opens on the welcome screen instead. No profile is open until one is picked (`SessionState.choosingProfile`). The picker starts with focus on the profile opened last (`SessionManager.lastOpenedProfile`, saved by `MediaServerStore` under its own key), without opening it.
 - The open profile sits at the top of the sidebar (`CurrentProfileView`), its server's name reading "Switch Profile" while focused. Selecting it closes the profile without signing it out (`SessionManager.closeProfile()`), back to the profile picker.
