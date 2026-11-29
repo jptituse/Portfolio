@@ -2,6 +2,7 @@ import PortfolioShared
 import PortfolioSharedPlaybackEngine
 import PortfolioSharedUI
 import SwiftUI
+import UIKit
 
 /// The open profile's app: a full-height sidebar, with the profile at the top and the top-level
 /// sections below, over the section on screen. The profile's libraries join the sidebar once they've
@@ -9,6 +10,10 @@ import SwiftUI
 /// content. Left or Menu brings the sidebar in over the content, and moving back into the content
 /// dismisses it. Each section has its own navigation stack, so moving between sections keeps your
 /// place in each. Play anywhere plays full screen over all of it.
+///
+/// Other apps and the server's dashboard can control it as well (`RemoteControlViewModel`), from when
+/// it shows: what they ask to play plays the same way, in place of whatever's playing, and their
+/// messages show over everything, the player included.
 struct MainNavigationView: View {
     let currentProfile: CurrentProfileViewModel
     /// Makes the engine each player plays in, of the app's choosing.
@@ -28,6 +33,7 @@ struct MainNavigationView: View {
     /// Whether the player is up, from Play until it has gone.
     @State private var isPlayerUp = false
     @FocusState private var focusedSection: MainSection?
+    @Environment(\.scenePhase) private var scenePhase
 
     /// - Parameter playbackEngine: the playback engine's name and version, for Settings' About.
     init(
@@ -114,6 +120,16 @@ struct MainNavigationView: View {
         .environment(\.profilePreferences, currentProfile.preferences)
         .fullScreenCover(item: $player, onDismiss: playerDidClose) { player in
             PlayerView(viewModel: player, onClose: closePlayer)
+                // Messages from other apps show over the player too, which covers what's under it.
+                .overlay { RemoteControlMessageView(viewModel: currentProfile.remoteControl) }
+        }
+        .overlay { RemoteControlMessageView(viewModel: currentProfile.remoteControl) }
+        .onAppear(perform: currentProfile.remoteControl.start)
+        .onChange(of: scenePhase) { _, phase in
+            currentProfile.remoteControl.scenePhaseChanged(to: phase)
+        }
+        .onChange(of: currentProfile.remoteControl.playRequest) { _, request in
+            if let request { play(asked: request) }
         }
         #if DEBUG
         .onAppear(perform: playTestVideoIfAsked)
@@ -193,7 +209,38 @@ struct MainNavigationView: View {
     private func present(_ item: MediaItem, from start: PlaybackStart, showDetails: (() -> Void)?) {
         showDetailsOnClose = showDetails
         isPlayerUp = true
-        player = currentProfile.makePlayer(for: item, from: start, makeEngine: makePlaybackEngine)
+        let player = currentProfile.makePlayer(for: item, from: start, makeEngine: makePlaybackEngine)
+        // Other apps' playback commands go to it.
+        currentProfile.remoteControl.follow(player, playing: item)
+        self.player = player
+    }
+
+    /// Plays what another app asked for, in place of whatever's playing: that closes as Back closes it,
+    /// and what was asked for plays once it has gone. Over anything else presented over the main UI, it
+    /// doesn't play (`RemoteControlViewModel.handling(of:isPlayerUp:isCovered:)`).
+    private func play(asked request: RemoteControlViewModel.PlayRequest) {
+        switch currentProfile.remoteControl.handling(of: request, isPlayerUp: isPlayerUp, isCovered: isCoveredByAnotherPresentation) {
+        case .play:
+            play(request.item, from: request.start, showDetails: nil)
+        case .playOnceThePlayerHasGone:
+            // Through its fade, it's going already.
+            if let player {
+                player.close()
+                closePlayer()
+            }
+        case .ignore:
+            break
+        }
+    }
+
+    /// Whether something other than the player is presented over the main UI, such as Settings' Add
+    /// Server or one of its alerts. SwiftUI says nothing of presentations other views make, so it's read
+    /// from the window: anything presented full screen or as an alert is presented from its root.
+    private var isCoveredByAnotherPresentation: Bool {
+        UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+            .contains { $0.isKeyWindow && $0.rootViewController?.presentedViewController != nil }
     }
 
     /// Closes the player, and has what played show its detail view behind it as it goes, so it's there
@@ -208,6 +255,9 @@ struct MainNavigationView: View {
     private func playerDidClose() {
         showDetailsOfWhatPlayed()
         isPlayerUp = false
+        if let asked = currentProfile.remoteControl.takeWaitingPlay() {
+            play(asked.item, from: asked.start, showDetails: nil)
+        }
     }
 
     /// Shows what played's detail view, once.
