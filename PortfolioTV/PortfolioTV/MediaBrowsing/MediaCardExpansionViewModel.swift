@@ -107,6 +107,25 @@ final class MediaCardExpansionViewModel {
         }
     }
 
+    /// Puts the card back on its poster at once, with nothing moving, as another section is chosen:
+    /// coming back shows the poster, not the card or the page that was over it. Focus is in the section
+    /// chosen, so nothing hands it to the poster. A motion still running finds the card gone and leaves
+    /// it be.
+    func collapseAtOnce() {
+        guard let card else { return }
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            layer = .root
+            startsLifted = false
+            holdsFocus = false
+            isCollapsing = false
+            self.card = nil
+            card.viewState = .preview
+            card.showsLabels = true
+        }
+    }
+
     /// Where the card is, in the coordinates of a view at `globalFrame` that covers the screen: on its
     /// poster (lifted, as tvOS draws the focused one, while it starts out), or filling the view.
     func frame(in globalFrame: CGRect) -> CGRect {

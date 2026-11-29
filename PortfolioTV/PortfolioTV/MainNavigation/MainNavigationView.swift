@@ -94,15 +94,26 @@ struct MainNavigationView: View {
                 // be built ahead, until the card's Information or Down reveals it: it waits off screen, not
                 // faded out, as a view that starts out transparent never takes focus, even once it shows.
                 let top = viewModel.detailPages.last(where: \.isRevealed)?.id
+                // A person's page fades in over what's showing, as an episode's does.
                 ForEach(viewModel.detailPages) { page in
-                    MediaDetailPageView(
-                        viewModel: page.viewModel,
-                        isRevealed: page.isRevealed,
-                        destination: page.destination,
-                        openedFrom: page.openedFrom,
-                        onPlay: play
-                    ) { action in
-                        viewModel.closeDetails(page.id, focusing: action)
+                    Group {
+                        switch page.content {
+                        case .item(let item):
+                            MediaDetailPageView(
+                                viewModel: item,
+                                isRevealed: page.isRevealed,
+                                isLeaving: page.isLeaving,
+                                destination: page.destination,
+                                openedFrom: page.openedFrom,
+                                onPlay: play
+                            ) { action in
+                                viewModel.closeDetails(page.id, focusing: action)
+                            }
+                        case .person(let person):
+                            PersonDetailPageView(viewModel: person, isRevealed: page.isRevealed, onPlay: play) {
+                                viewModel.closeDetails(page.id, focusing: nil)
+                            }
+                        }
                     }
                     .offset(x: page.isRevealed || page.isLeaving ? 0 : Metrics.offScreen)
                     .opacity(page.opacity)
@@ -272,7 +283,7 @@ struct MainNavigationView: View {
         switch section {
         case .home: HomeView(viewModel: home, isShowing: isShowing, onPlay: play)
         case .library(let scope): LibraryView(viewModel: viewModel.libraries.viewModel(for: scope), isShowing: isShowing, onPlay: play)
-        case .search: SearchView(viewModel: search, onPlay: play)
+        case .search: SearchView(viewModel: search, isShowing: isShowing, onPlay: play)
         case .settings: SettingsView(viewModel: settings)
         }
     }

@@ -84,6 +84,11 @@ struct HomeView: View {
         .task(id: isShowing) {
             if isShowing { await viewModel.load() }
         }
+        // As another section is chosen, everything open goes at once, so coming back shows Home at rest:
+        // the banner's detail view here, an open row in the browsing view.
+        .onChange(of: isShowing) { _, isShowing in
+            if !isShowing { banner.hideDetailsAtOnce() }
+        }
         .onChange(of: scenePhase) { _, phase in
             Task { await viewModel.scenePhaseChanged(to: phase, isShowing: isShowing) }
         }
@@ -113,7 +118,7 @@ struct HomeView: View {
     @ViewBuilder private var content: some View {
         #if DEBUG
         if Self.showsSampleRow {
-            MediaBrowsingView(groups: [.sample]) { EmptyView() }
+            MediaBrowsingView(groups: [.sample], isShowing: isShowing) { EmptyView() }
         } else {
             loadedContent
         }
@@ -136,6 +141,7 @@ struct HomeView: View {
                 groups: viewModel.groups,
                 images: viewModel.images,
                 userDataUpdates: viewModel.userDataUpdates,
+                isShowing: isShowing,
                 onPlay: onPlay,
                 onOpenChange: { isRowOpen = $0 }
             ) {
@@ -153,6 +159,7 @@ struct HomeView: View {
                 scrollToTopRequests: scrollToTopRequests,
                 showsRows: !banner.showsDetails,
                 canScroll: !banner.detailsAreAway,
+                isShowing: isShowing,
                 onPlay: onPlay,
                 onOpenChange: { isRowOpen = $0 }
             ) {

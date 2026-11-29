@@ -295,6 +295,20 @@ final class HomeBannerViewModel {
         }
     }
 
+    /// Puts the details and buttons back in the banner's own place at once, with nothing moving, as
+    /// another section is chosen: coming back shows the banner, not its detail view or the page that was
+    /// over it. Focus is in the section chosen, so nothing hands it back to the banner's buttons.
+    func hideDetailsAtOnce() {
+        guard detailsAreAway else { return }
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            showsDetails = false
+            detailsAreMoving = false
+            detailsAreAway = false
+        }
+    }
+
     /// Focus has moved where it belongs after the details moved: the buttons or actions it left stop
     /// taking focus.
     func settled() {

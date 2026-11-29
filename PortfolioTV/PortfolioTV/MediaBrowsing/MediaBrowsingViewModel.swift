@@ -222,6 +222,30 @@ final class MediaBrowsingViewModel {
         }
     }
 
+    /// Closes the open row at once, with nothing moving, as another section is chosen: coming back shows
+    /// the rows at rest, not the row, its full-screen card or the page that was over it. Focus is in the
+    /// section chosen, so nothing hands it to the poster; the row remembers it, where focus coming back
+    /// into the row lands. A motion still running finds the row closed and leaves it be.
+    func closeAtOnce() {
+        guard let group = openGroup else { return }
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            group.highlightedCard?.viewState = .preview
+            group.focusIsOnCards = false
+            group.startsLifted = false
+            group.setLabelsShowing(true)
+            viewState = .root
+            openGroup = nil
+        }
+        closesOnceGrown = false
+        closingGroup = nil
+        isReturningFocusToPoster = false
+        focusedGroup = group
+        leavePosters()
+        focusedGroup = nil
+    }
+
     /// Runs once the posters are back on screen: they've landed, so their titles can fade in.
     func groupDidClose() {
         withAnimation(MediaCardView.Metrics.labelFadeIn) { closingGroup?.setLabelsShowing(true) }

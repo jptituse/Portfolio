@@ -74,4 +74,20 @@ struct MediaCardExpansionViewModelTests {
 
         #expect(expansion.item == "arrival")
     }
+
+    @Test func putsTheCardBackOnItsPosterAtOnceAsAnotherSectionIsChosen() {
+        let expansion = expansion()
+        expansion.select(card)
+        expansion.grow {}
+
+        expansion.collapseAtOnce()
+
+        #expect(expansion.card == nil)
+        #expect(expansion.layer == .root)
+        #expect(!expansion.blocksFocus)
+        #expect(card.viewState == .preview)
+        // Selecting the poster again grows its card as before.
+        expansion.select(card)
+        #expect(expansion.item == "arrival")
+    }
 }

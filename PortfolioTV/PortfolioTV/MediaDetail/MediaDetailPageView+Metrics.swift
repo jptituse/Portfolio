@@ -13,6 +13,8 @@ extension MediaDetailPageView {
         /// How long focus rests on an episode's text before its page is built ahead: as long as a
         /// full-screen card waits to build its own, so moving along the row doesn't build one for each.
         static let episodePageBuildDelay: Duration = .milliseconds(600)
+        /// How long focus rests on someone in Cast & Crew before their page is built ahead, as long.
+        static let personPageBuildDelay: Duration = .milliseconds(600)
 
         static let sectionsTopPadding: CGFloat = 40
         static let sectionSpacing: CGFloat = 60
@@ -58,6 +60,10 @@ extension MediaDetailPageView {
 
         /// What blurs the backdrop once the card has scrolled away: the system's, as the TV app's.
         static var material: Material { .regularMaterial }
+        /// The backdrop blurred itself, under the material, while the page fades: a material doesn't blur
+        /// while anything around it is see-through. Well past the material's own blur, so nothing changes
+        /// as the material takes over once the page is opaque.
+        static let fadingBlur: CGFloat = 60
         /// Over the material: lighter at the top, darker below.
         static var wash: some View {
             LinearGradient(colors: [Color(white: 0.5).opacity(0.35), Color(white: 0.08).opacity(0.6)], startPoint: .top, endPoint: .bottom)
