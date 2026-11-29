@@ -236,6 +236,7 @@ public final class MockJellyfinServer: Sendable {
     private let reports = Mutex<[PlaybackReport]>([])
     private let playSessions = Mutex(0)
     private let stoppedSessions = Mutex<[String]>([])
+    private let capabilityReports = Mutex<[Data]>([])
     private let itemStore: Mutex<[Item]>
     /// Names and picture tags accounts were given, by account ID: a removed picture's tag is nil.
     private let renamed = Mutex<[String: String]>([:])
@@ -311,6 +312,10 @@ public final class MockJellyfinServer: Sendable {
 
     /// The play sessions whose streams a client asked it to stop making, in order.
     public var stoppedTranscodes: [String] { stoppedSessions.withLock { $0 } }
+
+    /// The capabilities clients posted in full, as JSON, in order: what each said it plays and can be
+    /// asked to do.
+    public var capabilities: [Data] { capabilityReports.withLock { $0 } }
 
     /// Access tokens the server currently accepts.
     public var activeTokens: Set<String> { sessions.withLock { Set($0.keys) } }
@@ -443,6 +448,10 @@ public final class MockJellyfinServer: Sendable {
             default: .stopped
             }
             reports.withLock { $0.append(PlaybackReport(kind: kind, body: request.bodyData ?? Data())) }
+            return Response(status: 204)
+        case ("POST", "/Sessions/Capabilities/Full"):
+            guard account(for: request) != nil else { return Response(status: 401) }
+            capabilityReports.withLock { $0.append(request.bodyData ?? Data()) }
             return Response(status: 204)
         case ("GET", let path) where path.hasPrefix("/UserItems/") && path.hasSuffix("/UserData"):
             guard account(for: request) != nil else { return Response(status: 401) }

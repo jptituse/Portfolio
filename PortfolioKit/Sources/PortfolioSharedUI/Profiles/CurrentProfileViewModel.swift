@@ -34,6 +34,10 @@ public final class CurrentProfileViewModel {
     public let userDataUpdates = UserDataUpdates()
     /// The profile's own settings.
     public let preferences: ProfilePreferences?
+    /// What other apps and the server's dashboard ask of this app while the profile is open, through its
+    /// server, once the main UI starts it: it lives exactly as long as the profile is open, as this does.
+    /// Next and Previous ask for the show's episodes afresh, so they go by where the user is now.
+    public let remoteControl: RemoteControlViewModel
 
     init(client: JellyfinServerClient, sessionManager: SessionManager, devicePreferences: DevicePreferences, defaults: UserDefaults = .standard) {
         self.client = client
@@ -42,6 +46,19 @@ public final class CurrentProfileViewModel {
         preferences = sessionManager.state.session.map { session in
             ProfilePreferences(profile: ProfileID(serverID: session.server.id, userID: session.user.id), defaults: defaults)
         }
+        remoteControl = RemoteControlViewModel(
+            sessionManager: sessionManager,
+            source: client,
+            items: { [client, sessionManager] ids in
+                guard let session = sessionManager.state.session else { throw JellyfinError.unauthorized }
+                return try await client.items(ids, session: session)
+            },
+            episodes: { [client, sessionManager] show in
+                guard let session = sessionManager.state.session else { throw JellyfinError.unauthorized }
+                return try await client.episodes(ofShow: show, session: session)
+            },
+            userData: { [userDataUpdates] in userDataUpdates.userData(for: $0) }
+        )
     }
 
     /// Who's signed in, with their picture and the server they're on.
@@ -259,7 +276,8 @@ public final class CurrentProfileViewModel {
         return next.map { ($0, userDataUpdates.userData(for: $0).canResume ? .resuming : .beginning) }
     }
 
-    /// A player for `item`, played from the profile's server, from the beginning or resuming: as it is
+    /// A player for `item`, played from the profile's server, from the beginning, resuming or from a
+    /// position another app named: as it is
     /// wherever the server will send it so, else as a stream the server makes, and as one for any choice
     /// of tracks or quality that needs it, the server stopping each stream the player moves on from.
     /// Resuming starts where the server says the user got to when Play is pressed, wherever they
@@ -290,7 +308,7 @@ public final class CurrentProfileViewModel {
             title: item.name,
             subtitle: PlayerViewModel.subtitle(for: item),
             makeEngine: makeEngine,
-            startingAt: { await resumePosition?.value ?? .zero },
+            startingAt: { await resumePosition?.value ?? start.position ?? .zero },
             source: { [client] request in
                 // Prepared as a player starts.
                 if request == defaults.startingRequest, let prepared, let found = try? await prepared.value { return found }

@@ -57,7 +57,8 @@ public final class PlayerViewModel: Identifiable {
     private var playing: PlaybackSource?
     /// The subtitles shown last, which turning them on shows again.
     private var lastSubtitleTrack: MediaTrack.ID?
-    @ObservationIgnored private var isClosed = false
+    /// Whether it has closed, its media let go of.
+    @ObservationIgnored public private(set) var isClosed = false
     @ObservationIgnored private let controlsTimeout: Duration
     @ObservationIgnored private var hidingControls: Task<Void, Never>?
     /// What the info panel shows of what's playing, if the player has it.
@@ -1327,6 +1328,43 @@ public final class PlayerViewModel: Identifiable {
     }
 
     static let notForThisStream = "Not for this stream"
+
+    // MARK: Remote control
+
+    /// Whether another app, or the server's dashboard, has asked it to stop: its view closes it then, as
+    /// Back does, as it does once it has played to the end.
+    public private(set) var isStopRequested = false
+
+    /// Pauses, for another app or the server's dashboard, as Play/Pause does: the controls show, staying
+    /// while it's paused, and the server hears it. Only once it plays; paused already, nothing changes.
+    public func pause() {
+        guard let engine, playing != nil, !isPaused else { return }
+        isPaused = true
+        isPausedUntouched = true
+        engine.pause()
+        showControls()
+        sendProgress()
+    }
+
+    /// Moves playback to `position`, within the media, for another app or the server's dashboard, as a
+    /// skip moves it: the bar goes straight there, it plays or stays paused as it was, and the server
+    /// hears where at once, as with Start Over. A spot picked while scrubbing, or the needle moving by
+    /// itself, gives way to it. Only once it plays.
+    public func seek(toPosition position: Duration) {
+        guard engine != nil, playing != nil else { return }
+        isPausedUntouched = false
+        stopDriving()
+        if isScrubbing { moveSpot(to: nil) }
+        seek(to: duration > .zero ? min(max(position, .zero), duration) : max(position, .zero))
+        showControls()
+        sendProgress()
+    }
+
+    /// Stops, for another app or the server's dashboard: its view closes it, as Back does.
+    public func stop() {
+        guard !isClosed, !isStopRequested else { return }
+        isStopRequested = true
+    }
 
     // MARK: Reports
 

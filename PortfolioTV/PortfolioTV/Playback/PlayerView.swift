@@ -174,6 +174,10 @@ struct PlayerView: View {
         .onChange(of: viewModel.hasEnded) { _, ended in
             if ended { close() }
         }
+        // Another app, or the server's dashboard, stopped it.
+        .onChange(of: viewModel.isStopRequested) { _, stops in
+            if stops { close() }
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { viewModel.enteredBackground() }
         }
