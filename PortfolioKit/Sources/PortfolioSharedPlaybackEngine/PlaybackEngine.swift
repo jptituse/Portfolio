@@ -40,6 +40,9 @@ public protocol PlaybackEngine: AnyObject, Observable {
     /// Narrows the audio's range, so loud scenes are quieter and quiet ones louder, from now on and in
     /// whatever opens next, or stops.
     func setReducesLoudSounds(_ reduces: Bool)
+    /// Plays as `preferences` say from now on: in what's open, as soon as it can, and in whatever opens
+    /// next. A stream the server makes has none of them to change, so it plays on as it is.
+    func setPreferences(_ preferences: PlaybackPreferences)
     /// Ends the session and lets go of the source, its connections and the display mode it set.
     func stop()
 }

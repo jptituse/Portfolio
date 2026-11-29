@@ -12,10 +12,10 @@ import SwiftUI
 /// Its controls are a transport bar: they show on any press, and hide by themselves after
 /// `controlsTimeout` while it plays, staying while it's paused or held. Playing and pausing, scrubbing
 /// while paused (picking a spot, then playing from it), clicking Left and Right to skip or move the spot,
-/// holding one to set the needle moving by itself, and choosing the audio track, the subtitles and the
-/// quality go through here. A choice the engine can make in the stream playing, it makes; one that
-/// needs another stream asks the server for it and plays it from where playback is, then has the server
-/// stop making the stream it left.
+/// holding one to set the needle moving by itself, choosing the audio track, the subtitles and the
+/// quality, and changing the device's video and audio settings go through here. A choice the engine can
+/// make in the stream playing, it makes; one that needs another stream asks the server for it and plays
+/// it from where playback is, then has the server stop making the stream it left.
 ///
 /// The load belongs to the view model, not to the view's task: SwiftUI can cancel and restart a view's
 /// task while the server is still answering.
@@ -33,6 +33,8 @@ public final class PlayerViewModel: Identifiable {
     @ObservationIgnored private let stopTranscoding: ((PlaybackSource) async -> Void)?
     @ObservationIgnored private let captionStyles: CaptionStyles
     @ObservationIgnored private let preferences: UserDefaults
+    /// How this device plays, which More's Video Playback and Audio Playback change.
+    @ObservationIgnored private let devicePreferences: DevicePreferences?
     /// What it starts on, from the profile's Settings.
     @ObservationIgnored private let playbackDefaults: PlaybackDefaults
     @ObservationIgnored private let rememberOriginalSubtitles: ((Bool) -> Void)?
@@ -149,6 +151,9 @@ public final class PlayerViewModel: Identifiable {
     ///   - progressInterval: how often it reports where playback is.
     ///   - captionStyles: the caption styles to choose from.
     ///   - preferences: where it remembers whether to reduce loud sounds.
+    ///   - devicePreferences: how this device plays, as Settings' Video and Audio have it, which More's
+    ///     Video Playback and Audio Playback change, for this player and every one after it. Without
+    ///     them, More has only Quality.
     ///   - playbackDefaults: the most Auto streams at, and the languages it starts in, from Settings, and
     ///     whether Style starts on Original.
     ///   - rememberOriginalSubtitles: keeps whether Style is Original for the item, as it changes.
@@ -172,6 +177,7 @@ public final class PlayerViewModel: Identifiable {
         progressInterval: Duration = PlayerViewModel.progressInterval,
         captionStyles: CaptionStyles = .system,
         preferences: UserDefaults = .standard,
+        devicePreferences: DevicePreferences? = nil,
         playbackDefaults: PlaybackDefaults = PlaybackDefaults(),
         rememberOriginalSubtitles: ((Bool) -> Void)? = nil,
         trickplay: ((PlaybackSource) async -> Trickplay?)? = nil,
@@ -195,6 +201,7 @@ public final class PlayerViewModel: Identifiable {
         self.reportStopped = reportStopped
         self.captionStyles = captionStyles
         self.preferences = preferences
+        self.devicePreferences = devicePreferences
         self.playbackDefaults = playbackDefaults
         self.rememberOriginalSubtitles = rememberOriginalSubtitles
         startPosition = position
@@ -1052,6 +1059,16 @@ public final class PlayerViewModel: Identifiable {
         engine?.setReducesLoudSounds(reduces)
     }
 
+    /// Makes `change` to how this device plays, as Settings' Video and Audio would, for every player
+    /// from now on, and has the engine play on so: at once where it can, else opening the file again at
+    /// the playhead, paused or playing as it was. A stream the server makes has none of them to change,
+    /// so they apply once the file plays as it is.
+    private func changePlayback(_ change: (DevicePreferences) -> Void) {
+        guard let devicePreferences else { return }
+        change(devicePreferences)
+        engine?.setPreferences(devicePreferences.playback)
+    }
+
     /// Chooses the system caption style `id`, for every app, as the system player's Style menu does.
     /// Subtitles drawn as pictures can't take it, so they're turned off until Original is chosen again.
     public func chooseCaptionStyle(_ id: CaptionStyleOption.ID) {
@@ -1195,7 +1212,7 @@ public final class PlayerViewModel: Identifiable {
     /// Reduce Loud Sounds, then which track.
     private var audioMenu: PlayerMenu {
         let adjustments = PlayerMenu.Section(id: "adjustments", header: "Audio Adjustments", items: [
-            PlayerMenu.Item(id: "reduceLoudSounds", title: "Reduce Loud Sounds", kind: .toggle(isOn: reducesLoudSounds)) { [weak self] in
+            PlayerMenu.Item(id: "reduceLoudSounds", title: "Reduce Loud Sounds", detail: notForThisStream, kind: .toggle(isOn: reducesLoudSounds)) { [weak self] in
                 guard let self else { return }
                 setReducesLoudSounds(!reducesLoudSounds)
             },
@@ -1208,7 +1225,8 @@ public final class PlayerViewModel: Identifiable {
         return PlayerMenu(id: "audio", title: "Audio", sections: tracks.items.isEmpty ? [adjustments] : [adjustments, tracks])
     }
 
-    /// Quality, which opens Auto and the bitrates.
+    /// Quality, which opens Auto and the bitrates, then Video Playback and Audio Playback, the device's
+    /// settings from Settings' Video and Audio, with their names and choices.
     private var moreMenu: PlayerMenu {
         let qualities = PlayerMenu(id: "more.quality", title: "Quality", sections: [
             PlayerMenu.Section(id: "qualities", header: "Quality", items: qualities.map { quality in
@@ -1217,12 +1235,98 @@ public final class PlayerViewModel: Identifiable {
                 }
             }),
         ])
+        var items = [PlayerMenu.Item(id: "quality", title: "Quality", detail: quality.name, kind: .submenu(qualities))]
+        if let devicePreferences {
+            items += [
+                PlayerMenu.Item(id: "videoPlayback", title: "Video Playback", detail: notForThisStream, kind: .submenu(videoPlaybackMenu(devicePreferences))),
+                PlayerMenu.Item(id: "audioPlayback", title: "Audio Playback", detail: notForThisStream, kind: .submenu(audioPlaybackMenu(devicePreferences))),
+            ]
+        }
         return PlayerMenu(id: "more", title: "More", sections: [
-            PlayerMenu.Section(id: "options", header: nil, items: [
-                PlayerMenu.Item(id: "quality", title: "Quality", detail: quality.name, kind: .submenu(qualities)),
+            PlayerMenu.Section(id: "options", header: nil, items: items),
+        ])
+    }
+
+    /// Dolby Vision FEL, which opens its choices, and upscaling.
+    private func videoPlaybackMenu(_ device: DevicePreferences) -> PlayerMenu {
+        let fel = choices(
+            "more.video.fel", title: "Dolby Vision FEL", DolbyVisionFEL.allCases, chosen: device.dolbyVisionFEL,
+            id: \.rawValue, name: SettingsViewModel.name(of:)
+        ) { [weak self] fel in self?.changePlayback { $0.dolbyVisionFEL = fel } }
+        return PlayerMenu(id: "more.video", title: "Video Playback", sections: [
+            PlayerMenu.Section(id: "settings", header: "Video Playback", items: [
+                PlayerMenu.Item(id: "fel", title: "Dolby Vision FEL", detail: noting(SettingsViewModel.name(of: device.dolbyVisionFEL)), kind: .submenu(fel)),
+                PlayerMenu.Item(id: "upscale", title: "Upscale SD and 720p", detail: notForThisStream, kind: .toggle(isOn: device.upscalesLowResolution)) { [weak self] in
+                    self?.changePlayback { $0.upscalesLowResolution.toggle() }
+                },
             ]),
         ])
     }
+
+    /// Lossless Object Rendering, Lossless Audio and Audio Delay, which open their choices, Enhance
+    /// Dialogue and Downmix to Stereo.
+    private func audioPlaybackMenu(_ device: DevicePreferences) -> PlayerMenu {
+        let objectAudio = choices(
+            "more.audio.objectAudio", title: "Lossless Object Rendering", [nil] + SpeakerLayout.allCases.map(Optional.some),
+            chosen: device.objectAudioLayout, id: { $0?.rawValue ?? "off" }, name: { $0?.rawValue ?? "Off" }
+        ) { [weak self] layout in self?.changePlayback { $0.objectAudioLayout = layout } }
+        let lossless = choices(
+            "more.audio.lossless", title: "Lossless Audio", LosslessAudio.allCases, chosen: device.losslessAudio,
+            id: \.rawValue, name: SettingsViewModel.name(of:)
+        ) { [weak self] lossless in self?.changePlayback { $0.losslessAudio = lossless } }
+        let delay = choices(
+            "more.audio.delay", title: "Audio Delay", SettingsViewModel.audioDelays, chosen: device.audioDelay,
+            id: { "\($0.components.seconds * 1000 + $0.components.attoseconds / 1_000_000_000_000_000)" }, name: SettingsViewModel.name(ofDelay:)
+        ) { [weak self] delay in self?.changePlayback { $0.audioDelay = delay } }
+        return PlayerMenu(id: "more.audio", title: "Audio Playback", sections: [
+            PlayerMenu.Section(id: "settings", header: "Audio Playback", items: [
+                PlayerMenu.Item(id: "objectAudio", title: "Lossless Object Rendering", detail: noting(device.objectAudioLayout?.rawValue ?? "Off"), kind: .submenu(objectAudio)),
+                PlayerMenu.Item(id: "lossless", title: "Lossless Audio", detail: noting(SettingsViewModel.name(of: device.losslessAudio)), kind: .submenu(lossless)),
+                PlayerMenu.Item(id: "dialogue", title: "Enhance Dialogue", detail: notForThisStream, kind: .toggle(isOn: device.enhancesDialogue)) { [weak self] in
+                    self?.changePlayback { $0.enhancesDialogue.toggle() }
+                },
+                PlayerMenu.Item(id: "stereo", title: "Downmix to Stereo", detail: notForThisStream, kind: .toggle(isOn: device.downmixesToStereo)) { [weak self] in
+                    self?.changePlayback { $0.downmixesToStereo.toggle() }
+                },
+                PlayerMenu.Item(id: "delay", title: "Audio Delay", detail: noting(SettingsViewModel.name(ofDelay: device.audioDelay)), kind: .submenu(delay)),
+            ]),
+        ])
+    }
+
+    /// A submenu of `values`, under its title, `chosen` checked, choosing one with `choose`.
+    private func choices<Value: Equatable>(
+        _ menuID: PlayerMenu.ID,
+        title: String,
+        _ values: [Value],
+        chosen: Value,
+        id: (Value) -> String,
+        name: (Value) -> String,
+        choose: @escaping @MainActor (Value) -> Void
+    ) -> PlayerMenu {
+        PlayerMenu(id: menuID, title: title, sections: [
+            PlayerMenu.Section(id: "choices", header: title, items: values.map { value in
+                PlayerMenu.Item(id: id(value), title: name(value), kind: .choice(isChosen: value == chosen)) { choose(value) }
+            }),
+        ])
+    }
+
+    /// Whether what's playing is a stream the server makes, whose picture and sound AVPlayer owns: the
+    /// device's video and audio settings, and Reduce Loud Sounds, can't change it.
+    private var isServersStream: Bool {
+        playing?.method == .transcode
+    }
+
+    /// Said under a setting that can't change what's playing (`isServersStream`), else nil.
+    private var notForThisStream: String? {
+        isServersStream ? Self.notForThisStream : nil
+    }
+
+    /// `value`, with `notForThisStream` after it in a stream the server makes.
+    private func noting(_ value: String) -> String {
+        isServersStream ? "\(value) · \(Self.notForThisStream)" : value
+    }
+
+    static let notForThisStream = "Not for this stream"
 
     // MARK: Reports
 

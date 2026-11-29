@@ -23,6 +23,8 @@ final class FakePlaybackEngine: PlaybackEngine {
     private(set) var audioTrackChoices: [MediaTrack.ID] = []
     private(set) var subtitleTrackChoices: [MediaTrack.ID?] = []
     private(set) var reducesLoudSounds = false
+    /// How it was asked to play from then on, in order.
+    private(set) var preferenceChanges: [PlaybackPreferences] = []
     private(set) var isStopped = false
     /// Thrown from `load`, as an engine that can't open the source would, also saying it failed.
     var loadFailure: String?
@@ -74,6 +76,10 @@ final class FakePlaybackEngine: PlaybackEngine {
 
     func setReducesLoudSounds(_ reduces: Bool) {
         reducesLoudSounds = reduces
+    }
+
+    func setPreferences(_ preferences: PlaybackPreferences) {
+        preferenceChanges.append(preferences)
     }
 
     func seek(to position: Duration) async {

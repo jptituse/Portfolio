@@ -16,6 +16,7 @@ extension SettingsViewModel {
         case .dolbyVisionFEL: dolbyVisionFEL
         case .audio: audio
         case .objectAudio: objectAudio
+        case .losslessAudio: losslessAudio
         case .audioDelay: audioDelay
         case .playback: playback
         case .minimumQuality: streamingQuality(isMaximum: false)
@@ -68,7 +69,7 @@ extension SettingsViewModel {
         switch menu {
         case .appearance, .hero, .heroCollection, .heroPlaylist, .topShelf: "paintbrush"
         case .video, .dolbyVisionFEL: "tv"
-        case .audio, .objectAudio, .audioDelay: "hifispeaker.2"
+        case .audio, .objectAudio, .losslessAudio, .audioDelay: "hifispeaker.2"
         case .playback, .minimumQuality, .maximumQuality, .audioLanguage, .subtitleLanguage, .skipForward, .skipBack, .segment, .credits:
             "play.rectangle"
         case .servers, .server: "server.rack"
@@ -196,6 +197,8 @@ extension SettingsViewModel {
             SettingsMenu.Section(id: "audio", rows: [
                 submenu(.objectAudio, title: "Lossless Object Rendering", value: devicePreferences.objectAudioLayout?.rawValue ?? "Off",
                         description: Self.objectAudioSummary),
+                submenu(.losslessAudio, title: "Lossless Audio", value: Self.name(of: devicePreferences.losslessAudio),
+                        description: Self.losslessAudioSummary),
                 setting(
                     "dialogue", "Enhance Dialogue", isOn: devicePreferences.enhancesDialogue,
                     description: "Raises voices over music and effects. Sound that would play as it is, such as Atmos, is decoded to do it."
@@ -223,6 +226,20 @@ extension SettingsViewModel {
                 description: { layout in
                     layout.map { "Renders for \($0.rawValue) speakers: \(Self.speakers(in: $0))." } ?? "Plays it as lossy Dolby Digital Plus 5.1, without heights."
                 }) { [devicePreferences] in devicePreferences.objectAudioLayout = $0 }
+    }
+
+    private static let losslessAudioSummary = "Sound the Apple TV can’t send on as it is, such as DTS and Dolby TrueHD, is converted to play. Lossless keeps all of it, up to 7.1, which needs a receiver, or a soundbar on eARC. Otherwise it becomes Dolby Digital Plus 5.1, which plays in surround on any speakers."
+
+    private var losslessAudio: SettingsMenu {
+        let descriptions: [LosslessAudio: String] = [
+            .automatic: "Lossless when your TV or receiver reports it plays more than two channels, else Dolby Digital Plus. A TV can report that and still send only stereo to a soundbar on its older ARC connection: if this sound plays in stereo there, choose Off.",
+            .on: "Always lossless. A soundbar on a TV’s older ARC connection plays it in stereo.",
+            .off: "Always Dolby Digital Plus 5.1: lossy, and 7.1 becomes 5.1, but it plays in surround on any speakers, a soundbar on ARC included.",
+        ]
+        return choices(.losslessAudio, title: "Lossless Audio", summary: Self.losslessAudioSummary, values: LosslessAudio.allCases,
+                       chosen: devicePreferences.losslessAudio, name: Self.name(of:), description: { descriptions[$0] }) { [devicePreferences] in
+            devicePreferences.losslessAudio = $0
+        }
     }
 
     private static let audioDelaySummary = "Plays the sound earlier or later than the picture. If voices come after lips move, as with some soundbars and receivers, play the sound earlier."
@@ -666,6 +683,14 @@ extension SettingsViewModel {
         case .off: "Off"
         case .full: "Full"
         case .fullThroughAVPlayer: "Full through AVPlayer"
+        }
+    }
+
+    static func name(of lossless: LosslessAudio) -> String {
+        switch lossless {
+        case .automatic: "Automatic"
+        case .on: "On"
+        case .off: "Off"
         }
     }
 

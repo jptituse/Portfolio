@@ -271,7 +271,8 @@ public final class CurrentProfileViewModel {
     /// playback has started, and shared with the item's page.
     /// Auto streams no faster than the profile's Settings say, and it starts in their audio and subtitle
     /// languages, on Style's Original if the item, or its show, played last with it, which it keeps for
-    /// the item, or for the whole show (`PlaybackDefaults`).
+    /// the item, or for the whole show (`PlaybackDefaults`). Its More menu changes this device's video and
+    /// audio settings, as Settings does.
     ///
     /// - Parameter makeEngine: the engine to play it in, of the app's choosing.
     public func makePlayer(for item: MediaItem, from start: PlaybackStart = .beginning, makeEngine: () throws -> any PlaybackEngine) -> PlayerViewModel {
@@ -320,6 +321,7 @@ public final class CurrentProfileViewModel {
                     if let show = item.episode?.seriesID { self?.showNextEpisodes(ofShow: show) }
                 }
             },
+            devicePreferences: devicePreferences,
             playbackDefaults: defaults,
             rememberOriginalSubtitles: { [preferences] in preferences?.setShowsOriginalSubtitles($0, for: item) },
             trickplay: { [client] source in

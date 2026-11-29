@@ -290,9 +290,11 @@ extension PlayerControlsView {
             // cross-faded blurred. So do where they are and the symbol beside them: moving on the bar's
             // spring as a click began scrubbing, the pause symbol stayed beside a skip back's arrow, and
             // the arrow lay over the time while the time made room for it. Only Menu ending scrubbing
-            // moves them, the time going back with the needle.
+            // moves them, the time going back with the needle. The info panel opening or closing moves
+            // and fades them with the rest of the controls (`Transaction.movesInfoPanel`): kept out of it,
+            // paused, the time jumped to where the rise ends and vanished as it ended.
             .contentTransition(.identity)
-            .transaction { if !$0.endsScrubbing { $0.animation = nil } }
+            .transaction { if !$0.endsScrubbing, !$0.movesInfoPanel { $0.animation = nil } }
         }
     }
 }
@@ -412,6 +414,17 @@ extension Transaction {
     }
 
     private struct EndsScrubbingKey: TransactionKey {
+        static let defaultValue = false
+    }
+
+    /// Whether the change opens or closes the info panel, which moves and fades the times with the rest
+    /// of the controls, though they keep out of every other animation.
+    var movesInfoPanel: Bool {
+        get { self[MovesInfoPanelKey.self] }
+        set { self[MovesInfoPanelKey.self] = newValue }
+    }
+
+    private struct MovesInfoPanelKey: TransactionKey {
         static let defaultValue = false
     }
 }

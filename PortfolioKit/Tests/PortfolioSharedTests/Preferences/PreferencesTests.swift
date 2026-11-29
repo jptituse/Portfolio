@@ -14,6 +14,7 @@ struct DevicePreferencesTests {
         #expect(preferences.playback == PlaybackPreferences())
         #expect(preferences.playback.dolbyVisionFEL == .off)
         #expect(preferences.playback.objectAudioLayout == nil)
+        #expect(preferences.playback.losslessAudio == .automatic)
         #expect(!preferences.mutesPreviews)
         #expect(preferences.topShelf == .continueWatching)
     }
@@ -23,6 +24,7 @@ struct DevicePreferencesTests {
         preferences.showsProfilePickerOnLaunch = false
         preferences.dolbyVisionFEL = .full
         preferences.objectAudioLayout = .l714
+        preferences.losslessAudio = .off
         preferences.upscalesLowResolution = true
         preferences.enhancesDialogue = true
         preferences.downmixesToStereo = true
@@ -36,6 +38,7 @@ struct DevicePreferencesTests {
         #expect(relaunched.playback == PlaybackPreferences(
             dolbyVisionFEL: .full,
             objectAudioLayout: .l714,
+            losslessAudio: .off,
             upscalesLowResolution: true,
             enhancesDialogue: true,
             downmixesToStereo: true,

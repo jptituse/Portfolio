@@ -53,15 +53,21 @@ public struct PlayerMenu: Identifiable {
             }
         }
 
+        /// Whether it's the choice made among its section's.
+        var isChosen: Bool {
+            if case .choice(true) = kind { true } else { false }
+        }
+
         public var submenu: PlayerMenu? {
             if case .submenu(let menu) = kind { menu } else { nil }
         }
     }
 
-    /// The item focus starts on as it opens: as a submenu, the one chosen, else the first.
+    /// The item focus starts on as it opens: as a submenu, the choice made, else the first. A toggle on
+    /// isn't a choice: a submenu of settings, such as Video Playback, opens on its first.
     func firstFocus(asSubmenu: Bool) -> Item.ID? {
         let items = sections.flatMap(\.items)
-        if asSubmenu, let chosen = items.first(where: \.isChecked) { return chosen.id }
+        if asSubmenu, let chosen = items.first(where: \.isChosen) { return chosen.id }
         return items.first?.id
     }
 }

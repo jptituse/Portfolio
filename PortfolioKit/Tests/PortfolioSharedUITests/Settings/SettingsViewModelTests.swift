@@ -130,6 +130,21 @@ struct SettingsViewModelTests {
         #expect(row("Lossless Object Rendering", in: settings)?.value == "7.1.4")
     }
 
+    @Test func losslessAudioIsAutomaticUnlessChosen() async throws {
+        let settings = try await settings()
+        try select("Audio", in: settings)
+        #expect(row("Lossless Audio", in: settings)?.value == "Automatic")
+        try select("Lossless Audio", in: settings)
+
+        #expect(settings.menu(.losslessAudio).rows.map(\.title) == ["Automatic", "On", "Off"])
+        #expect(settings.focusTarget(in: .losslessAudio) == "Automatic")
+        try select("On", in: settings)
+
+        #expect(devicePreferences.losslessAudio == .on)
+        #expect(devicePreferences.playback.losslessAudio == .on)
+        #expect(row("Lossless Audio", in: settings)?.value == "On")
+    }
+
     @Test func playsTheSoundEarlierOrLater() async throws {
         let settings = try await settings()
 
