@@ -58,6 +58,15 @@ public final class PlayerViewModel: Identifiable {
     @ObservationIgnored private var isClosed = false
     @ObservationIgnored private let controlsTimeout: Duration
     @ObservationIgnored private var hidingControls: Task<Void, Never>?
+    /// What the info panel shows of what's playing, if the player has it.
+    public let info: PlayerInfoViewModel?
+    /// Whether the info panel is open, over the controls, which have gone. It closes by itself after
+    /// `infoTimeout` without a press, playing or paused.
+    public private(set) var showsInfo = false
+    @ObservationIgnored private let infoTimeout: Duration
+    @ObservationIgnored private var closingInfo: Task<Void, Never>?
+    /// Whether something keeps the info panel open, such as focus on a Stats column.
+    @ObservationIgnored private var holdsInfo = false
 
     /// Whether the transport bar shows.
     public private(set) var showsControls = false
@@ -146,6 +155,8 @@ public final class PlayerViewModel: Identifiable {
     ///   - trickplay: finds the server's pictures of what a source plays at a steady interval, to show
     ///     where scrubbing would take it, once it plays.
     ///   - pipeline: loads those pictures.
+    ///   - info: what the info panel shows of it.
+    ///   - infoTimeout: how long the info panel stays open without a press.
     init(
         title: String,
         subtitle: String? = nil,
@@ -164,8 +175,12 @@ public final class PlayerViewModel: Identifiable {
         playbackDefaults: PlaybackDefaults = PlaybackDefaults(),
         rememberOriginalSubtitles: ((Bool) -> Void)? = nil,
         trickplay: ((PlaybackSource) async -> Trickplay?)? = nil,
-        pipeline: ImagePipeline = .shared
+        pipeline: ImagePipeline = .shared,
+        info: PlayerInfoViewModel? = nil,
+        infoTimeout: Duration = PlayerViewModel.infoTimeout
     ) {
+        self.info = info
+        self.infoTimeout = infoTimeout
         self.findTrickplay = trickplay
         self.pipeline = pipeline
         self.title = title
@@ -193,6 +208,7 @@ public final class PlayerViewModel: Identifiable {
             failure = "Playback isn't available right now."
         }
         engine?.setReducesLoudSounds(reducesLoudSounds)
+        if let engine { info?.follow(engine) }
     }
 
     /// Where it remembers whether to reduce loud sounds.
@@ -202,8 +218,14 @@ public final class PlayerViewModel: Identifiable {
 
     /// Plays `source` as it is from the beginning, such as a test video, with nothing to ask a server
     /// first.
-    public convenience init(title: String, source: PlaybackSource, makeEngine: () throws -> any PlaybackEngine) {
-        self.init(title: title, makeEngine: makeEngine, source: { _ in source }, describe: { _ in "Couldn't open \(title)." })
+    public convenience init(
+        title: String,
+        source: PlaybackSource,
+        info: PlayerInfoViewModel? = nil,
+        infoTimeout: Duration = PlayerViewModel.infoTimeout,
+        makeEngine: () throws -> any PlaybackEngine
+    ) {
+        self.init(title: title, makeEngine: makeEngine, source: { _ in source }, describe: { _ in "Couldn't open \(title)." }, info: info, infoTimeout: infoTimeout)
     }
 
     /// What it's doing.
@@ -288,6 +310,7 @@ public final class PlayerViewModel: Identifiable {
                 }
                 if let reportStarted { send { await reportStarted(found, position) } }
                 startReportingProgress()
+                info?.load()
                 if let findTrickplay {
                     trickplay = await findTrickplay(found)
                     showPreview()
@@ -449,6 +472,7 @@ public final class PlayerViewModel: Identifiable {
     public func showControls() {
         if !showsControls { showsControls = true }
         scheduleHidingControls()
+        if showsInfo { scheduleClosingInfo() }
     }
 
     public func hideControls() {
@@ -464,6 +488,72 @@ public final class PlayerViewModel: Identifiable {
         holdsControls = held
         if showsControls { scheduleHidingControls() }
     }
+
+    // MARK: Info panel
+
+    /// Opens the info panel, as Down does in the system player, with the controls up or not: not while
+    /// scrubbing, the needle moves by itself, or a menu is open. The controls go as it opens, and stay
+    /// gone while it's open; it closes by itself after `infoTimeout` without a press.
+    public func showInfo() {
+        guard info != nil, !showsInfo, !isScrubbing, drive == nil, openMenuRoot == nil else { return }
+        isPausedUntouched = false
+        hidingControls?.cancel()
+        showsInfo = true
+        if !showsControls { showsControls = true }
+        scheduleClosingInfo()
+    }
+
+    /// Closes the info panel, as Up from its tabs or Menu does: back to the controls, which hide again
+    /// while it plays.
+    public func hideInfo() {
+        guard showsInfo else { return }
+        closingInfo?.cancel()
+        holdsInfo = false
+        showsInfo = false
+        showControls()
+    }
+
+    /// Keeps the info panel open while `held`, such as while focus is on a Stats column or one is open,
+    /// so the stats stay up while the media plays, then counts down to closing it again.
+    public func holdInfo(_ held: Bool) {
+        guard held != holdsInfo else { return }
+        holdsInfo = held
+        if held {
+            closingInfo?.cancel()
+        } else if showsInfo {
+            scheduleClosingInfo()
+        }
+    }
+
+    /// Something was pressed in the info panel: it stays open another `infoTimeout`.
+    public func touchInfo() {
+        if showsInfo { scheduleClosingInfo() }
+    }
+
+    /// Start Over, in the info panel: plays from the beginning, the panel closing back to the controls.
+    public func startOver() {
+        guard engine != nil else { return }
+        isPaused = false
+        isPausedUntouched = false
+        seek(to: .zero)
+        hideInfo()
+        sendProgress()
+    }
+
+    /// Closes the info panel after `infoTimeout`, the controls going with it, unless it's held.
+    private func scheduleClosingInfo() {
+        closingInfo?.cancel()
+        guard !holdsInfo else { return }
+        closingInfo = Task { [weak self, infoTimeout] in
+            try? await Task.sleep(for: infoTimeout)
+            guard !Task.isCancelled, let self, showsInfo else { return }
+            showsInfo = false
+            hideControls()
+        }
+    }
+
+    /// How long the info panel stays open without a press, playing or paused: the system player's.
+    public nonisolated static let infoTimeout = Duration.seconds(8)
 
     /// Select or Play/Pause: plays from the spot picked while scrubbing, or else pauses or plays.
     public func togglePlayPause() {
@@ -676,7 +766,7 @@ public final class PlayerViewModel: Identifiable {
     /// Hides the controls after `controlsTimeout`, unless it's paused, scrubbing or they're held.
     private func scheduleHidingControls() {
         hidingControls?.cancel()
-        guard !isPaused, !isScrubbing, !holdsControls else { return }
+        guard !isPaused, !isScrubbing, !holdsControls, !showsInfo else { return }
         hidingControls = Task { [weak self, controlsTimeout] in
             try? await Task.sleep(for: controlsTimeout)
             guard !Task.isCancelled else { return }

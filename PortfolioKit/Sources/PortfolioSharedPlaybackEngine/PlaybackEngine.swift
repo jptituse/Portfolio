@@ -16,6 +16,11 @@ public protocol PlaybackEngine: AnyObject, Observable {
     var surface: AnyView { get }
     /// The subtitles showing, drawn where they go over the picture, filling the same space.
     var subtitles: AnyView { get }
+    /// What's playing and how, following every change to it: `.none` while nothing's open.
+    var statistics: PlaybackStatistics { get }
+    /// How playback is keeping up, about once a second, or nil while nothing's open. It's apart from
+    /// `statistics` so only what shows it is drawn again as it changes.
+    var liveStatistics: PlaybackStatistics.Live? { get }
 
     /// Opens `source`, in place of anything open before, ready to play from `position`, on the source's
     /// `audioTrack` with its `subtitleTrack` showing.

@@ -8,48 +8,76 @@ struct MediaDetailPanelView: View {
     let panel: MediaDetailPanel
     let onClose: () -> Void
 
-    @FocusState private var isFocused: Bool
-
     var body: some View {
-        ZStack {
-            Color.black.opacity(Metrics.dimming)
-                .ignoresSafeArea()
-            // A button, so it takes focus, and Select closes it.
-            Button(action: onClose) {
-                VStack(alignment: .leading, spacing: Metrics.spacing) {
-                    VStack(alignment: .leading, spacing: Metrics.subtitleSpacing) {
-                        Text(panel.title)
-                            .font(.title3)
-                            .bold()
-                        if let subtitle = panel.subtitle {
-                            Text(subtitle)
-                                .font(.callout)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    if let text = panel.text {
-                        Text(text)
-                            .font(.callout)
-                    }
-                    ForEach(panel.facts) { fact in
-                        VStack(alignment: .leading, spacing: Metrics.labelSpacing) {
-                            Text(fact.label)
-                                .foregroundStyle(.secondary)
-                            Text(fact.value)
-                        }
-                        .font(.callout)
-                    }
-                }
-                .padding(Metrics.padding)
-                .frame(width: Metrics.width, alignment: .leading)
-                .background(.regularMaterial, in: .rect(cornerRadius: Metrics.cornerRadius))
+        Frame(title: panel.title, subtitle: panel.subtitle, onClose: onClose) {
+            if let text = panel.text {
+                Text(text)
+                    .font(.callout)
             }
-            .buttonStyle(MediaCardButtonStyle())
-            .focused($isFocused)
+            ForEach(panel.facts) { fact in
+                FactView(label: fact.label, value: fact.value)
+            }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .defaultFocus($isFocused, true)
-        .onAppear { isFocused = true }
+    }
+}
+
+extension MediaDetailPanelView {
+    /// The panel itself, around what it holds: the screen dimmed under a panel of material with its
+    /// title and, small and gray, its subtitle, as one button that takes focus as it appears, so Select
+    /// closes it. The player's Stats open their columns in it too.
+    struct Frame<Content: View>: View {
+        let title: String
+        var subtitle: String?
+        let onClose: () -> Void
+        @ViewBuilder let content: Content
+
+        @FocusState private var isFocused: Bool
+
+        var body: some View {
+            ZStack {
+                Color.black.opacity(Metrics.dimming)
+                    .ignoresSafeArea()
+                // A button, so it takes focus, and Select closes it.
+                Button(action: onClose) {
+                    VStack(alignment: .leading, spacing: Metrics.spacing) {
+                        VStack(alignment: .leading, spacing: Metrics.subtitleSpacing) {
+                            Text(title)
+                                .font(.title3)
+                                .bold()
+                            if let subtitle {
+                                Text(subtitle)
+                                    .font(.callout)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        content
+                    }
+                    .padding(Metrics.padding)
+                    .frame(width: Metrics.width, alignment: .leading)
+                    .background(.regularMaterial, in: .rect(cornerRadius: Metrics.cornerRadius))
+                }
+                .buttonStyle(MediaCardButtonStyle())
+                .focused($isFocused)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .defaultFocus($isFocused, true)
+            .onAppear { isFocused = true }
+        }
+    }
+
+    /// A fact in the panel: its label in gray over its value, in full.
+    struct FactView: View {
+        let label: String
+        let value: String
+
+        var body: some View {
+            VStack(alignment: .leading, spacing: Metrics.labelSpacing) {
+                Text(label)
+                    .foregroundStyle(.secondary)
+                Text(value)
+            }
+            .font(.callout)
+        }
     }
 }
 

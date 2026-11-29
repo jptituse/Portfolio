@@ -165,11 +165,16 @@ extension MediaDetailInfoView {
 
     /// A badge in a box, as the TV app's: a content rating ("PG-13") as tall as the line it's in, or
     /// small, a format ("4K"). Its text is a size smaller than the line's, so the box fits it.
-    struct BadgeView: View {
+    public struct BadgeView: View {
         let label: String
         var isSmall = false
 
-        var body: some View {
+        public init(label: String, isSmall: Bool = false) {
+            self.label = label
+            self.isSmall = isSmall
+        }
+
+        public var body: some View {
             Text(label)
                 .font(isSmall ? Metrics.smallFont : Metrics.font)
                 .padding(.horizontal, isSmall ? Metrics.smallHorizontalPadding : Metrics.horizontalPadding)

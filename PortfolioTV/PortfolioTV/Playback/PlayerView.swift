@@ -11,14 +11,18 @@ import SwiftUI
 /// that way (`PlayerViewModel.click(_:)` and `hold(_:)`). Swiping while paused picks a spot along
 /// the bar (`ScrubNeedle`), and Select plays from it. Up, with the controls showing, moves to the
 /// menu buttons beside the title (`PlayerMenusView`), which keep the controls up; Down comes back.
-/// While scrubbing, Up and Down do nothing. Menu goes back out of a submenu, then closes a menu,
-/// focus going back to its button; scrubbing, it puts the spot back where playback paused, the
-/// title and menu buttons coming back; just paused, with nothing done since, it closes the player;
-/// paused otherwise, it plays from where playback paused; playing, it hides the controls (leaving
-/// the menu buttons), then closes the player, as reaching the end does. Going to the background, it
-/// pauses. While a caption style has focus in a menu, how subtitles would look with it shows near
-/// the top, as in the system player. Closing stops playback at once, rather than once the player
-/// has faded away, and lets go of the media.
+/// While scrubbing, Up and Down do nothing. Down otherwise, or a swipe down, opens the info panel
+/// (`PlayerInfoPanelView`), with the controls up or not, as the system player's: the transport bar and
+/// the panel's tabs rise together, the bar fading away, and focus lands on the chosen tab once they've
+/// stopped. Up from its tabs, or Menu, closes it, back to the controls, and it closes by itself after
+/// `PlayerViewModel.infoTimeout` without a press, the controls going with it. Menu goes back out of a
+/// submenu, then closes a menu, focus going back to its button; scrubbing, it puts the spot back where
+/// playback paused, the title and menu buttons coming back; just paused, with nothing done since, it
+/// closes the player; paused otherwise, it plays from where playback paused; playing, it hides the
+/// controls (leaving the menu buttons), then closes the player, as reaching the end does. Going to the
+/// background, it pauses. While a caption style has focus in a menu, how subtitles would look with it
+/// shows near the top, as in the system player. Closing stops playback at once, rather than once the
+/// player has faded away, and lets go of the media.
 struct PlayerView: View {
     let viewModel: PlayerViewModel
     /// Closes the player.
@@ -35,18 +39,32 @@ struct PlayerView: View {
     @State private var controlsHeight: CGFloat = 0
     /// How subtitles would look with the caption style that has focus in a menu, if one has.
     @State private var previewStyle: CaptionStyle?
+    /// Whether focus can be in the info panel: once it has risen, until it has gone back down. The
+    /// screen-sized button can't take focus meanwhile, as with the menus.
+    @State private var isInPanel = false
+    /// How many times the panel has opened or closed, so only the last move's end moves focus.
+    @State private var panelMoves = 0
+    /// Whether all of the overview shows, over everything.
+    @State private var showsOverview = false
+    /// How tall the chosen tab's content is, as the panel rises for it, and which tab that is.
+    @State private var contentHeight = PanelMetrics.defaultContentHeight
+    @State private var contentHeightTab: PlayerInfoViewModel.Tab?
+    /// The Stats column open whole over everything, by its title, if one is.
+    @State private var openStatsColumn: String?
+    /// The TV's mode, read while the Stats tab or one of its columns shows.
+    @State private var display = DisplayModeObserver()
     @FocusState private var focus: Focus?
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         ZStack {
             // One button the size of the screen takes the remote's presses while focus isn't on the
-            // menus. It's black, as clear views can't take focus.
+            // menus or in the info panel. It's black, as clear views can't take focus.
             Button(action: viewModel.togglePlayPause) {
                 Color.black
             }
             .buttonStyle(ScreenButtonStyle())
-            .disabled(isOnMenus)
+            .disabled(isOnMenus || isInPanel)
             .focused($focus, equals: .screen)
             .onMoveCommand(perform: moved)
             Group {
@@ -63,14 +81,14 @@ struct PlayerView: View {
             }
             .allowsHitTesting(false)
             LinearGradient(colors: [.clear, .black.opacity(Metrics.scrimOpacity)], startPoint: .center, endPoint: .bottom)
-                .opacity(viewModel.showsControls ? 1 : 0)
-                .animation(Metrics.controlsFade, value: viewModel.showsControls)
+                .animation(chromeFade) { $0.opacity(viewModel.showsControls ? 1 : 0) }
                 .allowsHitTesting(false)
             // Above the darkened bottom, and rising above the controls as they show.
             viewModel.subtitles
-                .environment(\.subtitlesBottomInset, viewModel.showsControls ? controlsHeight + Metrics.subtitlesClearance : 0)
+                .environment(\.subtitlesBottomInset, subtitlesBottomInset)
                 .environment(\.drawsOriginalSubtitles, viewModel.showsOriginalSubtitles)
                 .animation(Metrics.controlsFade, value: viewModel.showsControls)
+                .animation(PanelMetrics.slide, value: viewModel.showsInfo)
                 .allowsHitTesting(false)
             if let previewStyle {
                 CaptionTextView(lines: [Self.previewText], style: previewStyle, size: Metrics.previewSize)
@@ -80,23 +98,47 @@ struct PlayerView: View {
                     .transition(.opacity)
                     .allowsHitTesting(false)
             }
-            PlayerControlsView(
-                viewModel: viewModel,
-                isInteracting: isScrubbingInteractively,
-                rubberBand: rubberBand,
-                isBarFocused: !isOnMenus,
-                focus: $focus,
-                previewStyle: $previewStyle,
-                onLeaveMenus: leaveMenus,
-                onHeightChange: { controlsHeight = $0 }
-            )
-            .opacity(viewModel.showsControls ? 1 : 0)
-            .animation(Metrics.controlsFade, value: viewModel.showsControls)
+            // The transport bar and the info panel rise and fall as one.
+            ZStack(alignment: .topLeading) {
+                PlayerControlsView(
+                    viewModel: viewModel,
+                    isInteracting: isScrubbingInteractively,
+                    rubberBand: rubberBand,
+                    isBarFocused: !isOnMenus,
+                    isInfoUp: viewModel.showsInfo || isInPanel,
+                    focus: $focus,
+                    previewStyle: $previewStyle,
+                    onLeaveMenus: leaveMenus,
+                    onHeightChange: { controlsHeight = $0 }
+                )
+                .animation(chromeFade) { $0.opacity(viewModel.showsControls && !viewModel.showsInfo ? 1 : 0) }
+                if let info = viewModel.info {
+                    infoPanel(info)
+                }
+            }
+            .offset(y: viewModel.showsInfo ? -PanelMetrics.rise(forContentHeight: contentHeight) : 0)
+            // Rising and falling on the slide; to another tab's height on the tab switch's spring.
+            .animation(PanelMetrics.slide, value: viewModel.showsInfo)
+            .animation(PlayerInfoPanelView.Metrics.arriving, value: contentHeight)
+            if showsOverview, let overview = viewModel.info?.overview {
+                PlayerInfoOverviewView(text: overview, focus: $focus, onClose: closeOverview)
+                    .transition(.opacity.animation(PlayerInfoOverviewView.Metrics.fade))
+                    .zIndex(1)
+            }
+            // As the item page opens a facts column, in the same panel and motion.
+            ZStack {
+                if let title = openStatsColumn, let info = viewModel.info {
+                    PlayerInfoStatsColumnView(viewModel: info, display: display, title: title) { closeStatsColumn(title) }
+                        .transition(MediaDetailPageView.Metrics.panelTransition)
+                }
+            }
+            .animation(MediaDetailPageView.Metrics.panelMotion, value: openStatsColumn)
+            .zIndex(1)
         }
         .animation(Metrics.previewFade, value: previewStyle)
         .background {
             RemoteReader(
-                reads: !isOnMenus,
+                reads: !isOnMenus && !isInPanel && !viewModel.showsInfo,
                 scrubs: viewModel.isScrubbing,
                 marker: { viewModel.playbackProgress },
                 onBegan: swipeBegan,
@@ -104,7 +146,8 @@ struct PlayerView: View {
                 onInteractingChanged: { isScrubbingInteractively = $0 },
                 onRubberBand: { rubberBand = $0 },
                 onClick: viewModel.click(_:),
-                onHold: viewModel.hold(_:)
+                onHold: viewModel.hold(_:),
+                onSwipeDown: openInfo
             )
         }
         .onPlayPauseCommand(perform: viewModel.togglePlayPause)
@@ -119,6 +162,13 @@ struct PlayerView: View {
         .onChange(of: isOnMenus) { _, isOnMenus in
             viewModel.holdControls(isOnMenus)
         }
+        .onChange(of: viewModel.showsInfo) { _, shows in
+            panelMoved(open: shows)
+        }
+        // The panel stays open while focus is on a Stats column, or one is open.
+        .onChange(of: holdsStats) { _, holds in
+            viewModel.holdInfo(holds)
+        }
         .onChange(of: viewModel.hasEnded) { _, ended in
             if ended { close() }
         }
@@ -127,9 +177,51 @@ struct PlayerView: View {
         }
     }
 
+    /// The info panel, its top under the times, its tabs showing with the controls.
+    private func infoPanel(_ info: PlayerInfoViewModel) -> some View {
+        let showsTabs = viewModel.showsInfo || viewModel.showsControls && !viewModel.isScrubbing
+        return PlayerInfoPanelView(
+            viewModel: info,
+            isOpen: viewModel.showsInfo,
+            showsTabs: showsTabs,
+            // As the menus, gone at once as scrubbing starts, and back as it ends.
+            tabsFade: viewModel.isScrubbing ? nil : chromeFade,
+            takesFocus: isInPanel && openStatsColumn == nil,
+            focus: $focus,
+            onClose: viewModel.hideInfo,
+            onReopen: viewModel.showInfo,
+            onStartOver: viewModel.startOver,
+            onShowOverview: showOverview,
+            display: display,
+            onOpenStatsColumn: showStatsColumn(_:),
+            onInput: viewModel.touchInfo,
+            onContentHeightChange: { tab, height in
+                guard tab == info.selectedTab else { return }
+                let next = PanelMetrics.contentHeight(showing: contentHeight, measured: height, isAnotherTab: tab != contentHeightTab)
+                contentHeightTab = tab
+                if next != contentHeight { contentHeight = next }
+            }
+        )
+        .offset(x: PlayerControlsView.Metrics.sideInset, y: PanelMetrics.closedTop)
+    }
+
+    /// How the darkened bottom, the transport bar and the info panel's tabs come and go: quickly as the
+    /// panel rises or falls, else as the controls do. Each fades in an animation scoped to its opacity
+    /// (`animation(_:body:)`): `animation(_:value:)` on any of them took their rise onto its curve too,
+    /// and they shot up in a sixth of a second.
+    private var chromeFade: Animation {
+        viewModel.showsInfo || isInPanel ? PanelMetrics.transportFade : Metrics.controlsFade
+    }
+
     /// Up, with the controls showing, moves to the menus, except while scrubbing, when Up and Down do
-    /// nothing; any move shows the controls.
+    /// nothing; Down opens the info panel. Any move shows the controls. While the panel rises or falls,
+    /// it waits.
     private func moved(_ direction: MoveCommandDirection) {
+        guard !viewModel.showsInfo, !isInPanel else { return }
+        if direction == .down, !viewModel.isScrubbing, viewModel.info != nil {
+            openInfo()
+            return
+        }
         if direction == .up, viewModel.showsControls, !viewModel.isScrubbing, let first = viewModel.menus.first {
             isOnMenus = true
             focus = .menu(first.id)
@@ -144,6 +236,89 @@ struct PlayerView: View {
         Task { focus = .screen }
     }
 
+    /// Down, or a swipe down: opens the info panel, unless focus is on the menus.
+    private func openInfo() {
+        guard !isOnMenus, !isInPanel else { return }
+        viewModel.showInfo()
+    }
+
+    /// The panel has started rising or falling. Focus moves only once it has stopped, as the system's
+    /// does, since a focus update stalls an animation's first frames: into it, onto the chosen tab, or
+    /// back to the screen-sized button once that can take it again.
+    private func panelMoved(open: Bool) {
+        panelMoves += 1
+        let move = panelMoves
+        Task {
+            try? await Task.sleep(for: PanelMetrics.focusDelay)
+            guard move == panelMoves else { return }
+            if open {
+                isInPanel = true
+                await settleFocus(on: .tab(viewModel.info?.selectedTab ?? .info), after: move)
+            } else {
+                showsOverview = false
+                openStatsColumn = nil
+                isInPanel = false
+                await settleFocus(on: .screen, after: move)
+            }
+        }
+    }
+
+    /// Asks for focus on `target` until it's there, unless the panel has moved again since `move`.
+    private func settleFocus(on target: Focus, after move: Int) async {
+        for _ in 0..<PanelMetrics.focusAttempts {
+            guard move == panelMoves else { return }
+            if focus == target { return }
+            focus = target
+            try? await Task.sleep(for: PanelMetrics.focusRetry)
+        }
+    }
+
+    /// Whether focus is on a Stats column, or one is open whole, which keeps the panel open.
+    private var holdsStats: Bool {
+        if openStatsColumn != nil { return true }
+        if case .statsColumn = focus { return true }
+        return false
+    }
+
+    private func showStatsColumn(_ title: String) {
+        viewModel.touchInfo()
+        openStatsColumn = title
+    }
+
+    /// Focus goes back to the column the panel was opened from, once the panel under it can take focus
+    /// again.
+    private func closeStatsColumn(_ title: String) {
+        openStatsColumn = nil
+        focus = .statsColumn(title)
+        let move = panelMoves
+        Task { await settleFocus(on: .statsColumn(title), after: move) }
+    }
+
+    private func showOverview() {
+        viewModel.touchInfo()
+        showsOverview = true
+        Task { focus = .overviewText }
+    }
+
+    /// Focus goes back to the overview before all of it goes: focus would be nowhere once it had, and
+    /// the overview takes focus only from within its tab.
+    private func closeOverview() {
+        viewModel.touchInfo()
+        focus = .overview
+        Task {
+            showsOverview = false
+            let move = panelMoves
+            await settleFocus(on: .overview, after: move)
+        }
+    }
+
+    /// How far up from the screen's bottom subtitles sit: above the controls while they show, and
+    /// above the info panel while it's open.
+    private var subtitlesBottomInset: CGFloat {
+        if viewModel.showsInfo { return PanelMetrics.openBottomInset(forContentHeight: contentHeight) + Metrics.subtitlesClearance }
+        return viewModel.showsControls ? controlsHeight + Metrics.subtitlesClearance : 0
+    }
+
     /// A swipe picks a spot while paused, and otherwise shows the controls. Gives where the spot is, if
     /// it's picking one.
     private func swipeBegan() -> Double? {
@@ -156,7 +331,13 @@ struct PlayerView: View {
     }
 
     private func back() {
-        if viewModel.openMenuRoot != nil {
+        if let openStatsColumn {
+            closeStatsColumn(openStatsColumn)
+        } else if showsOverview {
+            closeOverview()
+        } else if viewModel.showsInfo {
+            viewModel.hideInfo()
+        } else if viewModel.openMenuRoot != nil {
             viewModel.goBackInMenu()
         } else if viewModel.isScrubbing {
             // The spot collapses back into where playback paused as the preview goes.
@@ -185,10 +366,26 @@ struct PlayerView: View {
 }
 
 extension PlayerView {
-    /// Where focus is: the screen-sized button, or a menu's button.
+    /// Where focus is: the screen-sized button, a menu's button, or something in the info panel.
     enum Focus: Hashable {
         case screen
         case menu(PlayerMenu.ID)
+        /// A tab of the info panel.
+        case tab(PlayerInfoViewModel.Tab)
+        /// An action on the info panel's Info tab.
+        case infoAction(InfoAction)
+        /// The Info tab's overview, and all of it, shown over everything.
+        case overview
+        case overviewText
+        /// Someone on the Cast tab, by their identifier.
+        case person(String)
+        /// A column of the Stats tab, by its title.
+        case statsColumn(String)
+    }
+
+    /// An action on the info panel's Info tab.
+    enum InfoAction: Hashable {
+        case startOver
     }
 
     /// What the caption style preview says, as the system player's does.
@@ -212,5 +409,54 @@ extension PlayerView {
         static let previewSize: CGFloat = 36
         static let previewTop: CGFloat = 218
         static var previewFade: Animation { .easeInOut(duration: 0.25) }
+    }
+
+    /// The info panel's place and motion, measured from tvOS 27.2's AVKit player in the simulator, at
+    /// 1080p points. The transport bar sits where it does without the panel, the panel's top 936 points
+    /// down, its tabs under the times.
+    struct PanelMetrics {
+        static let closedTop: CGFloat = 936
+        /// The screen's height, in points.
+        static let screenHeight: CGFloat = 1080
+        /// From the screen's bottom to the tabs' bottom while the controls show: 46 points. The open
+        /// panel's content ends as far up, where the closed panel's tabs end, whatever it holds.
+        static let bottomMargin: CGFloat = screenHeight - (closedTop + PlayerInfoPanelView.Metrics.tabTop + PlayerInfoPanelView.Metrics.tabHeight)
+
+        /// How far the transport bar and the panel rise as it opens: just far enough that the chosen tab's
+        /// content, `contentHeight` tall, ends `bottomMargin` above the screen's bottom, as the TV app's
+        /// does. AVKit's sample, whose content was always 432 points, rose 466.
+        static func rise(forContentHeight contentHeight: CGFloat) -> CGFloat {
+            closedTop + PlayerInfoPanelView.Metrics.tabRowHeight + contentHeight - (screenHeight - bottomMargin)
+        }
+
+        /// From the screen's bottom to the open panel's top.
+        static func openBottomInset(forContentHeight contentHeight: CGFloat) -> CGFloat {
+            screenHeight - (closedTop - rise(forContentHeight: contentHeight))
+        }
+
+        /// The Info tab's content, 14 points above its 250-point card, until a tab's content has laid out.
+        static let defaultContentHeight: CGFloat = 264
+
+        /// The height the panel rises for, given the content's `measured` height: another tab's at once;
+        /// the same tab's only once it has changed by a whole row of Stats, so values changing, or a line
+        /// wrapping, don't move the panel each second.
+        static func contentHeight(showing current: CGFloat, measured: CGFloat, isAnotherTab: Bool) -> CGFloat {
+            guard !isAnotherTab else { return measured }
+            return abs(measured - current) >= rowStep ? measured : current
+        }
+
+        /// A row of Stats, a line and the space under it.
+        static let rowStep: CGFloat = 36
+        /// The rise: Core Animation's default curve over 0.5 s, starting 80 ms after the press, as the
+        /// system's does.
+        static var slide: Animation { .timingCurve(0.25, 0.1, 0.25, 1, duration: 0.5).delay(0.08) }
+        /// The title, bar, times and buttons fading as it opens, or coming back as it closes, and the
+        /// tabs and the darkened bottom coming in with it from nothing.
+        static var transportFade: Animation { .timingCurve(0.33, 0, 0.83, 0.83, duration: 0.167).delay(0.08) }
+        /// Focus lands on the chosen tab once the rise has all but stopped, about 0.52 s after the press
+        /// as the system's does, and goes back once the panel is all but back down.
+        static let focusDelay = Duration.milliseconds(480)
+        static let focusRetry = Duration.milliseconds(50)
+        static let focusAttempts = 20
     }
 }

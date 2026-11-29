@@ -353,6 +353,58 @@ struct JellyfinServerClientPlaybackTests {
             try await client.playbackSource(for: item(arrival), session: session)
         }
     }
+
+    // MARK: How it plays
+
+    @Test func describesTheFileItPlaysAsItIs() async throws {
+        let mock = MockJellyfinServer(items: [arrival])
+        let session = try await signIn(to: mock)
+
+        let source = try await client.playbackSource(for: item(arrival), session: session)
+
+        let version = try #require(source.version)
+        #expect(version.container == "mkv")
+        #expect(version.bitrate == arrival.bitrate)
+        #expect(version.video?.codec == "hevc")
+        #expect(version.audio.map(\.codec) == ["eac3", "aac"])
+        #expect(version.subtitles.count == 4)
+        #expect(source.transcoding == nil)
+    }
+
+    @Test func saysWhyTheServerMakesAStreamAndHowFast() async throws {
+        var item = arrival
+        item.isDirectlyPlayable = false
+        item.transcodeReasons = ["VideoCodecNotSupported", "AudioCodecNotSupported"]
+        let mock = MockJellyfinServer(items: [item])
+        let session = try await signIn(to: mock)
+
+        let source = try await client.playbackSource(for: self.item(item), session: session)
+
+        let transcoding = try #require(source.transcoding)
+        #expect(transcoding.reasons == [.videoCodec, .audioCodec])
+        #expect(transcoding.container == "mp4")
+        #expect(transcoding.videoBitrate == item.bitrate)
+        #expect(transcoding.audioBitrate == MockJellyfinServer.streamAudioBitrate)
+        #expect(!transcoding.keepsPicture)
+        // What it was made from.
+        #expect(source.version?.container == "mkv")
+    }
+
+    @Test func tellsAStreamKeepingThePictureFromOneMakingItAgain() async throws {
+        var item = arrival
+        item.isDirectlyPlayable = false
+        let mock = MockJellyfinServer(items: [item])
+        let session = try await signIn(to: mock)
+
+        let remux = try await client.playbackSource(for: self.item(item), session: session)
+        let slower = try await client.playbackSource(for: self.item(item), PlaybackRequest(maxBitrate: 8_000_000), session: session)
+
+        #expect(remux.transcoding?.reasons == [.container])
+        #expect(remux.transcoding?.keepsPicture == true)
+        #expect(slower.transcoding?.reasons == [.container, .bitrate])
+        #expect(slower.transcoding?.videoBitrate == 8_000_000)
+        #expect(slower.transcoding?.keepsPicture == false)
+    }
 }
 
 private extension MediaTrack {
