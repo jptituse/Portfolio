@@ -14,11 +14,14 @@ import SwiftUI
 /// them; within the sections, tvOS scrolls to whatever has focus.
 ///
 /// A similar item grows from its poster straight to full screen, as a library's do, and its
-/// Information opens its own page over this one.
+/// Information opens its own page over this one. Someone in the cast and crew opens their page over it,
+/// and Back from there lands on them again.
 struct MediaDetailPageView: View {
     let viewModel: MediaDetailViewModel
     /// Whether it shows, rather than built ahead, hidden.
     let isRevealed: Bool
+    /// Whether it's fading out over what's under it, as when another section is chosen.
+    let isLeaving: Bool
     /// Where it opens: on its first row, or all the way down at its facts.
     let destination: MediaDetailDestination
     /// The card's action that had focus as the page opened, which focus starts on, so nothing changes
@@ -55,7 +58,7 @@ struct MediaDetailPageView: View {
         GeometryReader { proxy in
             let screen = proxy.size
             ZStack {
-                Backdrop(card: viewModel.card, scroll: scroll, screen: screen)
+                Backdrop(card: viewModel.card, scroll: scroll, screen: screen, isFading: isLeaving)
                 ScrollViewReader { reader in
                     ScrollView(.vertical) {
                         VStack(alignment: .leading, spacing: 0) {
@@ -150,6 +153,32 @@ struct MediaDetailPageView: View {
         .onChange(of: episodeTextFocus) { left, _ in
             if let left, let card = viewModel.pageCard(forEpisode: left) { detailPages.discard(card) }
         }
+        // So is a person's, once focus rests on them in Cast & Crew.
+        .task(id: personFocus) {
+            guard isRevealed, let person = personFocus.flatMap(castMember(withID:)) else { return }
+            try? await Task.sleep(for: Metrics.personPageBuildDelay)
+            guard !Task.isCancelled else { return }
+            detailPages.prepare(person.credit.person)
+        }
+        .onChange(of: personFocus) { left, _ in
+            if let person = left.flatMap(castMember(withID:)) { detailPages.discard(person.credit.person) }
+        }
+    }
+
+    /// The person who has focus, in Cast & Crew.
+    private var personFocus: String? {
+        if case .person(let person) = focus { person } else { nil }
+    }
+
+    private func castMember(withID id: String) -> MediaDetailViewModel.Person? {
+        viewModel.people.first { $0.id == id }
+    }
+
+    /// Opens `person`'s page over this one, and lands on them again after.
+    private func open(_ person: MediaDetailViewModel.Person) {
+        detailPages.open(person.credit.person) { [focus = $focus] in
+            focus.wrappedValue = .person(person.id)
+        }
     }
 
     /// The episode whose text has focus, in the show's row.
@@ -216,7 +245,9 @@ struct MediaDetailPageView: View {
                             name: person.name,
                             role: person.role,
                             pictureURL: viewModel.pictureURL(of: person, pixelSize: Metrics.pictureSize * displayScale)
-                        )
+                        ) {
+                            open(person)
+                        }
                         .focused($focus, equals: .person(person.id))
                     }
                 }
@@ -457,22 +488,28 @@ extension MediaDetailPageView {
     /// The card's backdrop, which stays where it is: as the card scrolls away, its scrim gives way to the
     /// system's material over it, and a gray wash. A material blurs the art as it is, at full size: the
     /// art fetched tiny and blown up looked blocky behind the facts.
+    ///
+    /// While the page fades out, the art is blurred itself as far as the material covers it
+    /// (`fadingBlur`): a material doesn't blur while anything around it is see-through, so the art showed
+    /// sharp through the fade.
     struct Backdrop: View {
         let card: MediaCardViewModel
         let scroll: Scroll
         let screen: CGSize
+        let isFading: Bool
         @Environment(\.hidesSpoilers) private var hidesSpoilers
 
         var body: some View {
             let progress = scroll.progress
             let spoilerBlur = card.isSpoiler(hidingSpoilers: hidesSpoilers) ? MediaCardView.Metrics.spoilerBlur : 0
+            let blur = max(spoilerBlur, isFading ? progress * Metrics.fadingBlur : 0)
             ZStack {
                 Color.black
                 RemoteImageView(url: card.landscapeArtworkURL, priority: .high) { image in
                     image
                         .resizable()
                         .scaledToFill()
-                        .blur(radius: spoilerBlur, opaque: true)
+                        .blur(radius: blur, opaque: true)
                 } placeholder: {
                     Color.clear
                 }

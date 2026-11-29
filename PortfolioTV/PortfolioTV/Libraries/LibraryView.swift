@@ -85,6 +85,11 @@ struct LibraryView: View {
         .task(id: isShowing) {
             if isShowing { await viewModel.load() }
         }
+        // As another section is chosen, a card grown out of the grid goes back onto its poster at once,
+        // so coming back shows the grid.
+        .onChange(of: isShowing) { _, isShowing in
+            if !isShowing { expansion.collapseAtOnce() }
+        }
         .onChange(of: scenePhase) { _, phase in
             Task { await viewModel.scenePhaseChanged(to: phase, isShowing: isShowing) }
         }

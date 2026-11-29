@@ -19,6 +19,7 @@ struct MediaBrowsingView<Header: View>: View {
     let scrollToTopRequests: Int
     let showsRows: Bool
     let canScroll: Bool
+    let isShowing: Bool
     let onOpenChange: ((Bool) -> Void)?
 
     @State private var viewModel: MediaBrowsingViewModel
@@ -39,6 +40,8 @@ struct MediaBrowsingView<Header: View>: View {
     ///     back there whenever the view updates, such as while a row opens or closes.
     ///   - showsRows: whether the rows show, under the header. They fade with the change.
     ///   - canScroll: whether the view scrolls, including to show what gets focus.
+    ///   - isShowing: whether its section is the one on screen. As another is chosen, an open row closes
+    ///     at once, so coming back shows the rows at rest.
     ///   - onPlay: plays an item, as its card's actions ask, and resuming from Continue Watching.
     ///     Without it, nothing plays, as on the sample rows.
     ///   - onOpenChange: told whether a row is open, from a poster's selection until its cards have
@@ -52,6 +55,7 @@ struct MediaBrowsingView<Header: View>: View {
         scrollToTopRequests: Int = 0,
         showsRows: Bool = true,
         canScroll: Bool = true,
+        isShowing: Bool = true,
         onPlay: PlayAction? = nil,
         onOpenChange: ((Bool) -> Void)? = nil,
         @ViewBuilder header: () -> Header
@@ -61,6 +65,7 @@ struct MediaBrowsingView<Header: View>: View {
         self.scrollToTopRequests = scrollToTopRequests
         self.showsRows = showsRows
         self.canScroll = canScroll
+        self.isShowing = isShowing
         self.onOpenChange = onOpenChange
         self.header = header()
     }
@@ -110,6 +115,9 @@ struct MediaBrowsingView<Header: View>: View {
         // closed, but focus couldn't move there until the player had gone.
         .onChange(of: isPlayerUp) { _, isPlayerUp in
             if !isPlayerUp, let target = viewModel.fullScreenActions { focus = target }
+        }
+        .onChange(of: isShowing) { _, isShowing in
+            if !isShowing { viewModel.closeAtOnce() }
         }
         .onChange(of: openGroup == nil) { _, isClosed in
             if isClosed { viewModel.groupDidClose() }

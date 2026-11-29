@@ -161,6 +161,29 @@ public final class CurrentProfileViewModel {
         )
     }
 
+    /// `person`'s page, from the profile's server: who they are, and every movie and show they're in
+    /// there that the profile can see.
+    public func makePersonDetail(for person: Person) -> PersonDetailViewModel {
+        let session = sessionManager.state.session
+        return PersonDetailViewModel(
+            person: person,
+            loadDetails: { [client] in
+                guard let session else { throw JellyfinError.unauthorized }
+                return try await client.details(of: person, session: session)
+            },
+            loadMovies: { [client] in
+                guard let session else { throw JellyfinError.unauthorized }
+                return try await client.movies(featuring: person, session: session)
+            },
+            loadShows: { [client] in
+                guard let session else { throw JellyfinError.unauthorized }
+                return try await client.shows(featuring: person, session: session)
+            },
+            images: session.map { JellyfinImageResolver(server: $0.server) },
+            userDataUpdates: userDataUpdates
+        )
+    }
+
     /// Describes the next of a show's `episodes` on its `card`, with what's been played here since.
     private func showNextEpisode(on card: MediaCardViewModel, of episodes: [MediaItem]) {
         guard card.item.kind == .series,

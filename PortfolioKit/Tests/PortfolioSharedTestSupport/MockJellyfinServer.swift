@@ -81,6 +81,9 @@ public final class MockJellyfinServer: Sendable {
         public var similar: [String] = []
         /// The trickplay pictures the server has made of its default version, at each width.
         public var trickplay: [TrickplaySize] = []
+        /// When it came out, or a show first aired, and the year it was made.
+        public var premiereDate: Date?
+        public var productionYear: Int?
         public var id = UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
 
         public init(
@@ -127,6 +130,12 @@ public final class MockJellyfinServer: Sendable {
         /// The character an actor plays, or a crew member's job.
         public var role: String?
         public var imageTag: String?
+        /// What their own item (`/Items/{id}`) says of them: their biography, when they were born and
+        /// died, and where they were born.
+        public var overview: String?
+        public var birthDate: Date?
+        public var deathDate: Date?
+        public var birthplace: String?
         public var id = UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
 
         public init(name: String, type: String = "Actor", role: String? = nil, imageTag: String? = nil) {
@@ -474,7 +483,10 @@ public final class MockJellyfinServer: Sendable {
             return Response(status: 204)
         case ("GET", let path) where path.hasPrefix("/Items/") && path.split(separator: "/").count == 2:
             guard account(for: request) != nil else { return Response(status: 401) }
-            guard let item = items.first(where: { $0.id == path.split(separator: "/")[1] }) else { return Response(status: 404) }
+            let id = path.split(separator: "/")[1]
+            // A person is an item of their own too.
+            if let person = items.lazy.flatMap(\.people).first(where: { $0.id == id }) { return Response(status: 200, json: personJSON(person)) }
+            guard let item = items.first(where: { $0.id == id }) else { return Response(status: 404) }
             return Response(status: 200, json: detailsJSON(item))
         case ("GET", let path) where path.hasPrefix("/Items/") && path.hasSuffix("/Similar"):
             guard account(for: request) != nil else { return Response(status: 401) }
@@ -579,8 +591,8 @@ public final class MockJellyfinServer: Sendable {
     }
 
     /// The items a `/Items` or `/Genres` request asks about: in its library (`ParentId`), of its types
-    /// (`IncludeItemTypes`), in its genre (`GenreIds`), whose names contain its search term
-    /// (`SearchTerm`, ignoring case).
+    /// (`IncludeItemTypes`), in its genre (`GenreIds`), crediting its people (`PersonIds`), whose names
+    /// contain its search term (`SearchTerm`, ignoring case).
     private func matchingItems(for request: URLRequest) -> [Item] {
         let query = request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }?.queryItems ?? []
         let parent = query.first { $0.name == "parentId" }?.value
@@ -588,8 +600,10 @@ public final class MockJellyfinServer: Sendable {
         let genres = query.filter { $0.name == "genreIds" }.compactMap(\.value)
         let ids = query.filter { $0.name == "ids" }.compactMap(\.value).flatMap { $0.split(separator: ",").map(String.init) }
         let term = query.first { $0.name == "searchTerm" }?.value
+        let people = query.filter { $0.name == "personIds" }.compactMap(\.value).flatMap { $0.split(separator: ",").map(String.init) }
         return items.filter { item in
             (ids.isEmpty || ids.contains(item.id))
+                && (people.isEmpty || item.people.contains { people.contains($0.id) })
                 && (parent == nil || item.libraryID == parent)
                 && (types.isEmpty || types.contains(item.type))
                 && (genres.isEmpty || item.genres.contains { genres.contains(Self.genreID($0)) })
@@ -650,6 +664,25 @@ public final class MockJellyfinServer: Sendable {
         json["SeasonName"] = item.seasonName
         json["LocationType"] = item.locationType
         json["IndexNumber"] = item.episodeNumber
+        json["PremiereDate"] = item.premiereDate.map { $0.formatted(.iso8601) }
+        json["ProductionYear"] = item.productionYear
+        return json
+    }
+
+    /// A person as their own item (`/Items/{id}`) has them, as Jellyfin keeps them: their birth as its
+    /// premiere date, their death as its end date, and their birthplace as its production location.
+    private func personJSON(_ person: Person) -> [String: Any] {
+        var json: [String: Any] = [
+            "Id": person.id,
+            "Name": person.name,
+            "Type": "Person",
+            "ServerId": id,
+            "ImageTags": person.imageTag.map { ["Primary": $0] } ?? [:],
+            "ProductionLocations": person.birthplace.map { [$0] } ?? [],
+        ]
+        json["Overview"] = person.overview
+        json["PremiereDate"] = person.birthDate.map { $0.formatted(.iso8601) }
+        json["EndDate"] = person.deathDate.map { $0.formatted(.iso8601) }
         return json
     }
 

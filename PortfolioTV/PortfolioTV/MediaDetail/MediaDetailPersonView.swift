@@ -3,15 +3,18 @@ import SwiftUI
 
 /// Someone in an item's cast and crew, or found by Search: their picture in a circle that grows with
 /// focus, their name, and the character they play or their part, if there's one, as the TV app's.
+/// Selecting them opens their page, where there's one to open (`onSelect`): the player's Cast tab has
+/// none.
 struct MediaDetailPersonView: View {
     let name: String
     /// The character they play, or their part: "Director".
     let role: String?
     let pictureURL: URL?
+    /// Opens their page.
+    var onSelect: (() -> Void)?
 
     var body: some View {
-        // FIXME: Open the person's page, with what they're in (#44).
-        Button {} label: {
+        Button { onSelect?() } label: {
             Label(name: name, role: role, pictureURL: pictureURL)
         }
         .buttonStyle(MediaCardButtonStyle())

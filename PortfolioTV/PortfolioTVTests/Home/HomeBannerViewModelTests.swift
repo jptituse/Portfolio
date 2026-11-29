@@ -246,4 +246,19 @@ struct HomeBannerViewModelTests {
         #expect(card.logoArtworkSize == RemoteImageViewModel.requestSize(for: MediaCardView.Metrics.detailsLogoSize, scale: 2))
         #expect(card === banner.card(for: items[0]))
     }
+
+    @Test func putsItsDetailsBackAtOnceAsAnotherSectionIsChosen() {
+        let banner = banner()
+        banner.showDetails {}
+
+        banner.hideDetailsAtOnce()
+
+        #expect(!banner.showsDetails)
+        #expect(!banner.detailsAreAway)
+        #expect(!banner.detailsAreMoving)
+        #expect(banner.buttonsTakeFocus)
+        // Info opens the detail view again.
+        banner.showDetails {}
+        #expect(banner.showsDetails)
+    }
 }

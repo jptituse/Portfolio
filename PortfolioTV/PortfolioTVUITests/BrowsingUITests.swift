@@ -222,4 +222,39 @@ final class BrowsingUITests: PortfolioUITestCase {
         XCTAssertTrue(sidebarHasFocus(), "Left from the full detail didn't bring in the sidebar")
         XCTAssertTrue(fullScreenDetail.exists, "The full detail should stay underneath the sidebar")
     }
+
+    @MainActor
+    func testChoosingAnotherSectionClosesTheItemsPageAndComingBackShowsHomeAtRest() throws {
+        signInWithSampleSession()
+        openCarousel()
+        press(.select)
+        XCTAssertTrue(fullScreenDetail.waitForExistence(timeout: 5), "Select didn't expand the platter")
+        focus(fullScreenDetail.buttons["Information"], moving: .right, orElse: .down)
+        press(.select)
+        XCTAssertTrue(detailPage.waitForExistence(timeout: 5), "Information didn't open the item's page")
+
+        // Left from the page brings in the sidebar over it, where choosing another section closes it.
+        for _ in 0..<6 where !sidebarHasFocus() {
+            press(.left)
+        }
+        XCTAssertTrue(sidebarHasFocus(), "Left from the item's page didn't bring in the sidebar")
+        focus(sidebarTab("Search"), moving: .up)
+        press(.select)
+        XCTAssertTrue(app.staticTexts[tabMessages["Search"]!].waitForExistence(timeout: 5), "Search didn't show")
+        XCTAssertTrue(detailPage.waitForNonExistence(timeout: 3), "The item's page stayed over Search")
+        XCTAssertFalse(sidebarHasFocus(), "Choosing Search didn't move focus into it")
+
+        // Home is back at rest: no card, no open row, and the row opens again as before.
+        for _ in 0..<3 where !sidebarHasFocus() {
+            press(.menu)
+        }
+        focus(sidebarTab("Home"), moving: .down)
+        press(.select)
+        XCTAssertTrue(waitForFocus(poster("Sample Movie 1")), "Coming back to Home didn't land on the poster")
+        XCTAssertFalse(fullScreenDetail.exists, "Home's card was still full screen")
+        XCTAssertFalse(platter("Sample Movie 1").exists, "Home's row was still open")
+        XCTAssertFalse(detailPage.exists, "The item's page came back")
+        openCarousel()
+        closePreview(onto: "Sample Movie 1")
+    }
 }

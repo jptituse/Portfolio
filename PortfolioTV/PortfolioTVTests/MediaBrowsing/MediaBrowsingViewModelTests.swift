@@ -196,4 +196,22 @@ struct MediaBrowsingViewModelTests {
         viewModel.groups[0].focusIsOnCards = true
         #expect(viewModel.cardsHoldFocus)
     }
+
+    @Test func closesAnOpenRowAtOnceAsAnotherSectionIsChosen() {
+        let viewModel = MediaBrowsingViewModel(groups: [group])
+        let row = viewModel.groups[0]
+        // Its row open on a full-screen card.
+        viewModel.openOnFullScreenCard(group.items[1].id, in: row)
+
+        viewModel.closeAtOnce()
+
+        #expect(viewModel.openGroup == nil)
+        #expect(!viewModel.canStepBack)
+        #expect(viewModel.viewState == .root)
+        #expect(row.highlightedCard?.viewState != .root)
+        #expect(!row.startsLifted)
+        #expect(!row.focusIsOnCards)
+        // Focus coming back into the row lands on the poster it opened on.
+        #expect(viewModel.posterToComeBack(to: row) == .poster(group.items[1].id, group: row.id))
+    }
 }
