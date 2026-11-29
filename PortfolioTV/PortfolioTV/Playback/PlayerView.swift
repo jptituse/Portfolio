@@ -120,6 +120,8 @@ struct PlayerView: View {
             // Rising and falling on the slide; to another tab's height on the tab switch's spring.
             .animation(PanelMetrics.slide, value: viewModel.showsInfo)
             .animation(PlayerInfoPanelView.Metrics.arriving, value: contentHeight)
+            // The times, kept out of animations, come along.
+            .transaction(value: viewModel.showsInfo) { $0.movesInfoPanel = true }
             if showsOverview, let overview = viewModel.info?.overview {
                 PlayerInfoOverviewView(text: overview, focus: $focus, onClose: closeOverview)
                     .transition(.opacity.animation(PlayerInfoOverviewView.Metrics.fade))

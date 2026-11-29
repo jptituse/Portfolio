@@ -1,7 +1,7 @@
-/// Where playback was as AetherEngine rebuilds itself at the playhead, as it does for another audio track
-/// or Reduce Loud Sounds: it reopens the file there, its clock reading zero until it's open again, and
-/// the player's bar went back to the start meanwhile. The time shown stays where playback was until the
-/// clock is back.
+/// Where playback was as AetherEngine rebuilds itself at the playhead, as it does for another audio track,
+/// Reduce Loud Sounds, or another of the device's video and audio settings: it reopens the file there,
+/// its clock reading zero until it's open again, and the player's bar went back to the start meanwhile.
+/// The time shown stays where playback was until the clock is back.
 struct RebuildHold: Equatable {
     let position: Duration
     /// Whether the clock has gone back for the rebuild.

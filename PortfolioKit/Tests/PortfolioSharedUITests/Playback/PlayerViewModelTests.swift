@@ -1158,7 +1158,8 @@ struct PlayerViewModelTests {
         at position: Duration = .seconds(65),
         failsAfterStarting: Bool = false,
         source: PlaybackSource? = nil,
-        defaults: PlaybackDefaults = PlaybackDefaults()
+        defaults: PlaybackDefaults = PlaybackDefaults(),
+        devicePreferences: DevicePreferences? = nil
     ) async -> (PlayerViewModel, Streams) {
         let streams = Streams(first: source ?? film, failsAfterFirst: failsAfterStarting)
         let player = PlayerViewModel(
@@ -1172,6 +1173,7 @@ struct PlayerViewModelTests {
             reportStopped: { [reports] in reports.stopped.append(($0, $1)) },
             captionStyles: captionStyles.styles,
             preferences: preferences,
+            devicePreferences: devicePreferences,
             playbackDefaults: defaults,
             rememberOriginalSubtitles: { [originals] in originals.values.append($0) }
         )
@@ -1765,6 +1767,160 @@ struct PlayerViewModelTests {
         await waitUntil { !player.showsControls }
         #expect(!player.showsControls)
     }
+
+    // MARK: Video and Audio Playback
+
+    /// A player playing `film`, with this device's settings in its More menu.
+    func settingsPlayer() async -> (PlayerViewModel, DevicePreferences) {
+        let device = DevicePreferences(defaults: preferences)
+        let (player, _) = await filmPlayer(devicePreferences: device)
+        return (player, device)
+    }
+
+    @Test func moreHasQualityThenVideoAndAudioPlayback() async throws {
+        let (player, _) = await settingsPlayer()
+        player.openMenu("more")
+
+        #expect(player.openMenu?.sections.flatMap(\.items).map(\.title) == ["Quality", "Video Playback", "Audio Playback"])
+        #expect(try item("videoPlayback", in: player.openMenu).detail == nil)
+    }
+
+    @Test func moreHasOnlyQualityWithoutTheDevicesSettings() async {
+        let (player, _) = await filmPlayer()
+        #expect(player.menu("more")?.sections.flatMap(\.items).map(\.id) == ["quality"])
+    }
+
+    @Test func videoPlaybackHasSettingsVideoAndOpensOnItsFirst() async throws {
+        let (player, device) = await settingsPlayer()
+        device.upscalesLowResolution = true
+        player.openMenu("more")
+
+        player.choose(try item("videoPlayback", in: player.openMenu))
+
+        #expect(player.openMenu?.sections.map(\.header) == ["Video Playback"])
+        #expect(player.openMenu?.sections.flatMap(\.items).map(\.title) == ["Dolby Vision FEL", "Upscale SD and 720p"])
+        #expect(try item("fel", in: player.openMenu).detail == "Off")
+        #expect(try item("upscale", in: player.openMenu).isChecked)
+        // A setting that's on isn't a choice made.
+        #expect(player.menuFocus == "fel")
+        let fel = try #require(player.menu("more.video.fel"))
+        #expect(fel.sections.flatMap(\.items).map(\.title) == ["Off", "Full", "Full through AVPlayer"])
+        #expect(fel.sections.flatMap(\.items).map(\.isChecked) == [true, false, false])
+    }
+
+    @Test func audioPlaybackHasSettingsAudioWithItsChoices() async throws {
+        let (player, device) = await settingsPlayer()
+        device.audioDelay = .milliseconds(-150)
+        let audio = try #require(player.menu("more.audio"))
+
+        #expect(audio.sections.flatMap(\.items).map(\.title) == [
+            "Lossless Object Rendering", "Lossless Audio", "Enhance Dialogue", "Downmix to Stereo", "Audio Delay",
+        ])
+        #expect(try item("objectAudio", in: audio).detail == "Off")
+        #expect(try item("lossless", in: audio).detail == "Automatic")
+        #expect(try item("delay", in: audio).detail == "150 ms earlier")
+        let layouts = try #require(player.menu("more.audio.objectAudio")).sections.flatMap(\.items)
+        #expect(layouts.map(\.title) == ["Off", "5.1.2", "5.1.4", "7.1.2", "7.1.4", "9.1.6"])
+        let delays = try #require(player.menu("more.audio.delay")).sections.flatMap(\.items)
+        #expect(delays.map(\.title) == SettingsViewModel.audioDelays.map(SettingsViewModel.name(ofDelay:)))
+        #expect(delays.first(where: \.isChecked)?.title == "150 ms earlier")
+    }
+
+    @Test func choosingASettingChangesTheDevicesAtOnceAndPlaysOnWithIt() async throws {
+        let (player, device) = await settingsPlayer()
+        player.openMenu("more")
+        player.choose(try item("videoPlayback", in: player.openMenu))
+        player.choose(try item("fel", in: player.openMenu))
+        #expect(player.menuFocus == "off")
+
+        player.choose(try item("full", in: player.openMenu))
+
+        #expect(player.openMenu == nil)
+        #expect(device.dolbyVisionFEL == .full)
+        // The menu says so at once, and so does Settings, from the same settings.
+        #expect(try item("fel", in: player.menu("more.video")).detail == "Full")
+        #expect(DevicePreferences(defaults: preferences).dolbyVisionFEL == .full)
+        #expect(engine.preferenceChanges == [device.playback])
+    }
+
+    @Test func losslessAudioOffersAutomaticOnAndOffAndPlaysOnWithTheChoice() async throws {
+        let (player, device) = await settingsPlayer()
+        player.openMenu("more")
+        player.choose(try item("audioPlayback", in: player.openMenu))
+        player.choose(try item("lossless", in: player.openMenu))
+        #expect(player.openMenu?.sections.flatMap(\.items).map(\.title) == ["Automatic", "On", "Off"])
+        #expect(player.menuFocus == "automatic")
+
+        player.choose(try item("off", in: player.openMenu))
+
+        #expect(player.openMenu == nil)
+        #expect(device.losslessAudio == .off)
+        #expect(try item("lossless", in: player.menu("more.audio")).detail == "Off")
+        #expect(DevicePreferences(defaults: preferences).losslessAudio == .off)
+        #expect(engine.preferenceChanges.map(\.losslessAudio) == [.off])
+    }
+
+    @Test func aSettingThatsOnOrOffStaysInTheMenuAndChangesAtOnce() async throws {
+        let (player, device) = await settingsPlayer()
+        player.openMenu("more")
+        player.choose(try item("audioPlayback", in: player.openMenu))
+
+        player.choose(try item("dialogue", in: player.openMenu))
+
+        #expect(player.openMenu?.id == "more.audio")
+        #expect(try item("dialogue", in: player.openMenu).isChecked)
+        #expect(device.enhancesDialogue)
+        #expect(engine.preferenceChanges.last?.enhancesDialogue == true)
+
+        player.choose(try item("dialogue", in: player.openMenu))
+        #expect(try !item("dialogue", in: player.openMenu).isChecked)
+        #expect(engine.preferenceChanges.map(\.enhancesDialogue) == [true, false])
+    }
+
+    @Test func keepsTheTracksAndPlaybackThroughASettingsChange() async throws {
+        let (player, _) = await settingsPlayer()
+        player.togglePlayPause()
+        let audio = player.audioTrack
+        let subtitles = player.subtitleTrack
+        player.openMenu("more")
+        player.choose(try item("videoPlayback", in: player.openMenu))
+        player.choose(try item("fel", in: player.openMenu))
+
+        player.choose(try item("full", in: player.openMenu))
+
+        // The engine plays on with it on the tracks chosen: nothing is opened anew from here.
+        #expect(engine.preferenceChanges.count == 1)
+        #expect(engine.loads.count == 1)
+        #expect(engine.audioTrackChoices.isEmpty)
+        #expect(player.audioTrack == audio)
+        #expect(player.subtitleTrack == subtitles)
+        #expect(player.isPaused)
+        #expect(!engine.isPlaying)
+    }
+
+    @Test func saysTheSettingsCantChangeAStreamTheServerMakes() async throws {
+        let (player, device) = await settingsPlayer()
+        #expect(try item("reduceLoudSounds", in: player.menu("audio")).detail == nil)
+
+        player.selectQuality(.maxBitrate(8_000_000))
+        await waitUntil { player.menu("more")?.sections.flatMap(\.items).first { $0.id == "videoPlayback" }?.detail != nil }
+
+        #expect(engine.loads.last?.source.method == .transcode)
+        #expect(try item("videoPlayback", in: player.menu("more")).detail == "Not for this stream")
+        #expect(try item("audioPlayback", in: player.menu("more")).detail == "Not for this stream")
+        #expect(try item("fel", in: player.menu("more.video")).detail == "Off · Not for this stream")
+        #expect(try item("upscale", in: player.menu("more.video")).detail == "Not for this stream")
+        #expect(try item("dialogue", in: player.menu("more.audio")).detail == "Not for this stream")
+        #expect(try item("lossless", in: player.menu("more.audio")).detail == "Automatic · Not for this stream")
+        #expect(try item("reduceLoudSounds", in: player.menu("audio")).detail == "Not for this stream")
+        // Still the device's setting, for the next file played as it is.
+        player.openMenu("more")
+        player.choose(try item("audioPlayback", in: player.openMenu))
+        player.choose(try item("stereo", in: player.openMenu))
+        #expect(device.downmixesToStereo)
+        #expect(engine.preferenceChanges.last?.downmixesToStereo == true)
+    }
+
 
     @Test func namesQualitiesAsJellyfinsWebClientDoes() {
         #expect(PlaybackQuality.auto.name == "Auto")

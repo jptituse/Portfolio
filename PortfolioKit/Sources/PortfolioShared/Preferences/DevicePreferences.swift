@@ -3,7 +3,8 @@ import Observation
 
 /// Settings for everyone on this device, kept in `UserDefaults`: how the app opens, how it plays, and
 /// what it shows outside a profile. What each affects reads it when it needs it, so a change applies
-/// from then on, to a player from the next play.
+/// from then on, to a player from the next play. A player's own More menu changes how it plays too,
+/// and plays on with the change.
 ///
 /// Some are kept before what reads them is built: `mutesPreviews` for trailers and previews, and
 /// `topShelf` for the Top Shelf extension.
@@ -20,6 +21,9 @@ public final class DevicePreferences {
     }
     public var objectAudioLayout: SpeakerLayout? {
         didSet { defaults.setEncoded(objectAudioLayout, forKey: Key.objectAudioLayout) }
+    }
+    public var losslessAudio: LosslessAudio {
+        didSet { defaults.setEncoded(losslessAudio, forKey: Key.losslessAudio) }
     }
     public var upscalesLowResolution: Bool {
         didSet { defaults.setEncoded(upscalesLowResolution, forKey: Key.upscalesLowResolution) }
@@ -52,6 +56,7 @@ public final class DevicePreferences {
         showsProfilePickerOnLaunch = defaults.decoded(forKey: Key.showsProfilePickerOnLaunch, or: true)
         dolbyVisionFEL = defaults.decoded(forKey: Key.dolbyVisionFEL, or: playback.dolbyVisionFEL)
         objectAudioLayout = defaults.decoded(forKey: Key.objectAudioLayout, or: playback.objectAudioLayout)
+        losslessAudio = defaults.decoded(forKey: Key.losslessAudio, or: playback.losslessAudio)
         upscalesLowResolution = defaults.decoded(forKey: Key.upscalesLowResolution, or: playback.upscalesLowResolution)
         enhancesDialogue = defaults.decoded(forKey: Key.enhancesDialogue, or: playback.enhancesDialogue)
         downmixesToStereo = defaults.decoded(forKey: Key.downmixesToStereo, or: playback.downmixesToStereo)
@@ -65,6 +70,7 @@ public final class DevicePreferences {
         PlaybackPreferences(
             dolbyVisionFEL: dolbyVisionFEL,
             objectAudioLayout: objectAudioLayout,
+            losslessAudio: losslessAudio,
             upscalesLowResolution: upscalesLowResolution,
             enhancesDialogue: enhancesDialogue,
             downmixesToStereo: downmixesToStereo,
@@ -76,6 +82,7 @@ public final class DevicePreferences {
         static let showsProfilePickerOnLaunch = "device.showsProfilePickerOnLaunch"
         static let dolbyVisionFEL = "device.dolbyVisionFEL"
         static let objectAudioLayout = "device.objectAudioLayout"
+        static let losslessAudio = "device.losslessAudio"
         static let upscalesLowResolution = "device.upscalesLowResolution"
         static let enhancesDialogue = "device.enhancesDialogue"
         static let downmixesToStereo = "device.downmixesToStereo"

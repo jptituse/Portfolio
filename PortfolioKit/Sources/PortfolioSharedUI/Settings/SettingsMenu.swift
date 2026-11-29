@@ -49,7 +49,7 @@ public struct SettingsMenu: Identifiable {
         case root
         case appearance, hero, heroCollection, heroPlaylist, topShelf
         case video, dolbyVisionFEL
-        case audio, objectAudio, audioDelay
+        case audio, objectAudio, losslessAudio, audioDelay
         case playback, minimumQuality, maximumQuality, audioLanguage, subtitleLanguage, skipForward, skipBack
         case segment(MediaSegmentKind), credits
         case servers, server(MediaServer.ID)

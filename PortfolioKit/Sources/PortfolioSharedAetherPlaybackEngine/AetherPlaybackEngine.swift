@@ -1,4 +1,5 @@
 import AetherEngine
+import AVFAudio
 import Observation
 import PortfolioShared
 import PortfolioSharedPlaybackEngine
@@ -42,7 +43,8 @@ public final class AetherPlaybackEngine: PlaybackEngine {
     @ObservationIgnored private var receivedBitrateRoute = VideoRoute.none
     @ObservationIgnored private let subtitlesViewModel: SubtitlesViewModel
     @ObservationIgnored private var mirroring: [Task<Void, Never>] = []
-    @ObservationIgnored private let preferences: PlaybackPreferences
+    /// How this device plays, as Settings had it when the player opened, and as its menus change it.
+    @ObservationIgnored private var preferences: PlaybackPreferences
     /// What's open, for which of the engine's tracks its tracks are.
     @ObservationIgnored private var source: PlaybackSource?
     @ObservationIgnored private var reducesLoudSounds = false
@@ -54,6 +56,11 @@ public final class AetherPlaybackEngine: PlaybackEngine {
     @ObservationIgnored private var playsWhenOpen = false
     /// Whether the app went to the background with something open, so the engine has let go of it.
     @ObservationIgnored private var isBackgrounded = false
+    /// How many reopens (`reopen(_:)`) are on their way.
+    @ObservationIgnored private var reopenings = 0
+    /// How what's open converts sound it can't pass on as it is, as it was opened with, or nil with
+    /// nothing open.
+    @ObservationIgnored private var openBridgeMode: AudioBridgeMode?
     @ObservationIgnored private var lifecycleObservers: [any NSObjectProtocol] = []
 
     /// - Parameter preferences: how this device plays, as Settings has it when the player opens.
@@ -83,12 +90,22 @@ public final class AetherPlaybackEngine: PlaybackEngine {
             Task { [weak self, engine] in
                 for await telemetry in engine.diagnostics.$liveTelemetry.values { self?.updateLiveStatistics(telemetry) }
             },
+            Task { [weak self, engine] in
+                // Sound that starts being converted, such as on another audio track, may need another bridge.
+                for await delivery in engine.$audioDelivery.values { self?.reconcileBridgeMode(delivery: delivery) }
+            },
+        ]
+        let center = NotificationCenter.default
+        lifecycleObservers = [
+            // Another TV, receiver or soundbar may play more or fewer channels.
+            center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.reconcileBridgeMode() }
+            },
         ]
         #if canImport(UIKit)
-        let center = NotificationCenter.default
         let background = UIApplication.didEnterBackgroundNotification
         let active = UIApplication.didBecomeActiveNotification
-        lifecycleObservers = [
+        lifecycleObservers += [
             center.addObserver(forName: background, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.enteredBackground() }
             },
@@ -122,14 +139,18 @@ public final class AetherPlaybackEngine: PlaybackEngine {
         self.source = source
         playsWhenOpen = false
         openings += 1
+        // This load's opening ends before a reopen for settings changed meanwhile, which waits for it.
+        var hasOpened = false
         defer {
-            openings -= 1
+            if !hasOpened { openings -= 1 }
             updateStatistics()
         }
         // The stream as the server sends it now, the rest as last known until it's open.
         updateStatistics()
         receivedBitrate.reset()
-        var options = Self.options(for: source, preferences, reducesLoudSounds: reducesLoudSounds)
+        let opensWith = preferences
+        var options = Self.options(for: source, preferences, reducesLoudSounds: reducesLoudSounds, outputChannels: outputChannels)
+        openBridgeMode = options.audioBridgeMode
         options.externalSubtitles = TrackNumbering.subtitleFiles(in: source).map { file in
             ExternalSubtitleTrack(
                 url: file.url,
@@ -154,6 +175,14 @@ public final class AetherPlaybackEngine: PlaybackEngine {
             engine.selectAudioTrack(index: id)
         }
         selectSubtitleTrack(source.showingSubtitleTrack)
+        openings -= 1
+        hasOpened = true
+        // Changed while it opened: the engine took the sound's from its options, but not the rest.
+        if source.method == .directPlay, Self.reopens(from: opensWith, to: preferences) {
+            reopen(source)
+        } else {
+            reconcileBridgeMode()
+        }
     }
 
     /// How AetherEngine opens `source` as `preferences` say, and Reduce Loud Sounds if it's on.
@@ -166,8 +195,26 @@ public final class AetherPlaybackEngine: PlaybackEngine {
     /// - Enhancing dialogue, mixing down to stereo and reducing loud sounds shape decoded audio, so audio
     ///   that would pass through as it is (Atmos, lossless) is decoded, and object audio isn't rendered
     ///   meanwhile.
-    nonisolated static func options(for source: PlaybackSource, _ preferences: PlaybackPreferences, reducesLoudSounds: Bool = false) -> LoadOptions {
+    /// - Lossless Audio converts sound AVPlayer can't take as it is (DTS, DTS-HD MA, TrueHD, PCM) to FLAC,
+    ///   up to 7.1, rather than to E-AC-3 5.1 (`bridgeMode(for:outputChannels:)`).
+    nonisolated static func options(
+        for source: PlaybackSource,
+        _ preferences: PlaybackPreferences,
+        reducesLoudSounds: Bool = false,
+        outputChannels: Int = 2
+    ) -> LoadOptions {
         var options = LoadOptions(httpHeaders: source.httpHeaders)
+        setRoute(of: &options, as: preferences, outputChannels: outputChannels)
+        options.audioShaping = audioShaping(preferences, reducesLoudSounds: reducesLoudSounds)
+        options.audioDelaySeconds = preferences.audioDelay.inSeconds
+        return options
+    }
+
+    /// Sets what `preferences` say of Dolby Vision FEL, object audio, upscaling and Lossless Audio in
+    /// `options`, for a TV or receiver playing `outputChannels`: the engine chooses its route by them as
+    /// it opens a file, so only opening it again changes them.
+    nonisolated static func setRoute(of options: inout LoadOptions, as preferences: PlaybackPreferences, outputChannels: Int) {
+        options.audioBridgeMode = bridgeMode(for: preferences.losslessAudio, outputChannels: outputChannels)
         switch preferences.dolbyVisionFEL {
         case .off:
             options.preferDualLayerDolbyVision = false
@@ -180,9 +227,43 @@ public final class AetherPlaybackEngine: PlaybackEngine {
         }
         options.objectAudioRendering = preferences.objectAudioLayout.map { .render(speakerLayout(for: $0)) } ?? .off
         options.upscalesLowResolutionVideo = preferences.upscalesLowResolution
-        options.audioShaping = audioShaping(preferences, reducesLoudSounds: reducesLoudSounds)
-        options.audioDelaySeconds = preferences.audioDelay.inSeconds
-        return options
+    }
+
+    /// Whether playing as `new` says, rather than `old`, takes opening the file again: the picture's or
+    /// object audio's settings changed (`setRoute(of:as:outputChannels:)`). The sound's shaping and
+    /// delay change in what's open, and Lossless Audio opens it again only where it converts the sound
+    /// (`reopensForBridge(to:from:delivery:)`).
+    nonisolated static func reopens(from old: PlaybackPreferences, to new: PlaybackPreferences) -> Bool {
+        old.dolbyVisionFEL != new.dolbyVisionFEL
+            || old.objectAudioLayout != new.objectAudioLayout
+            || old.upscalesLowResolution != new.upscalesLowResolution
+    }
+
+    /// How sound AVPlayer can't take as it is is converted, as Lossless Audio says, for a TV or receiver
+    /// playing `outputChannels`: lossless (FLAC, up to 7.1) or as E-AC-3 5.1, which a soundbar behind a
+    /// TV's older ARC connection still plays in surround. Automatic goes lossless where the output takes
+    /// more than two channels, as `AVAudioSession.maximumOutputNumberOfChannels` says from what the TV or
+    /// receiver reports over HDMI. A TV can report more than its ARC soundbar takes, which then plays
+    /// lossless sound in stereo: AetherEngine can't tell either (AE#794), which is what Off is for.
+    nonisolated static func bridgeMode(for lossless: LosslessAudio, outputChannels: Int) -> AudioBridgeMode {
+        switch lossless {
+        case .automatic: outputChannels > 2 ? .lossless : .surroundCompat
+        case .on: .lossless
+        case .off: .surroundCompat
+        }
+    }
+
+    /// Whether what's open, converting its sound `open` (nil with nothing open), opens again to convert it
+    /// `wanted`: only while the sound is converted (`delivery`). Sound played as it is, or decoded, has
+    /// no bridge to change.
+    nonisolated static func reopensForBridge(to wanted: AudioBridgeMode, from open: AudioBridgeMode?, delivery: AudioDelivery) -> Bool {
+        guard let open, delivery == .bridged else { return false }
+        return wanted != open
+    }
+
+    /// How many channels the TV or receiver says it plays, which Lossless Audio's Automatic goes by.
+    private var outputChannels: Int {
+        AVAudioSession.sharedInstance().maximumOutputNumberOfChannels
     }
 
     nonisolated static func speakerLayout(for layout: SpeakerLayout) -> SpatialSpeakerLayout {
@@ -241,10 +322,103 @@ public final class AetherPlaybackEngine: PlaybackEngine {
         engine.setAudioShaping(Self.audioShaping(preferences, reducesLoudSounds: reduces))
     }
 
+    /// Plays on as `preferences` say, in a file played as it is, holding the time where playback is
+    /// whenever the engine rebuilds itself to do it:
+    /// - Enhance Dialogue and Downmix to Stereo reshape the sound, which AetherEngine does by opening
+    ///   the file again at the playhead (`setAudioShaping`).
+    /// - Audio Delay moves the sound, by a seek to the playhead on the engine's own decoder and by
+    ///   opening the file again where AVPlayer plays it (`setAudioDelay`).
+    /// - Dolby Vision FEL, object audio and upscaling choose the engine's route, so they open the file
+    ///   again at the playhead with them (`reopen(_:)`).
+    /// - Lossless Audio opens the file again at the playhead only while its sound is converted, and only
+    ///   if the conversion changes (`reconcileBridgeMode(delivery:)`).
+    ///
+    /// A stream the server makes has none of it to change: AVPlayer owns its picture and sound, and it
+    /// carries no Dolby Vision. Each applies from the next file played as it is.
+    public func setPreferences(_ preferences: PlaybackPreferences) {
+        let old = self.preferences
+        guard preferences != old else { return }
+        self.preferences = preferences
+        guard let opened = source, opened.method == .directPlay else { return }
+        let shaping = Self.audioShaping(preferences, reducesLoudSounds: reducesLoudSounds)
+        if shaping != Self.audioShaping(old, reducesLoudSounds: reducesLoudSounds) {
+            if !isOpening { holdTime(at: currentTime) }
+            engine.setAudioShaping(shaping)
+        }
+        if preferences.audioDelay != old.audioDelay {
+            if !isOpening, engine.videoRoute != .software { holdTime(at: currentTime) }
+            engine.setAudioDelay(preferences.audioDelay.inSeconds)
+        }
+        // A file still opening is opened again once it's open (`load`).
+        guard !isOpening else { return }
+        if Self.reopens(from: old, to: preferences) {
+            reopen(opened)
+        } else {
+            reconcileBridgeMode()
+        }
+    }
+
+    /// Opens what's open again at the playhead, if its sound is converted otherwise than Lossless Audio
+    /// now says: after a change of setting, of TV or receiver (Automatic), or of how the sound arrives
+    /// (`delivery`, such as on another audio track). Sound played as it is is left alone.
+    private func reconcileBridgeMode(delivery: AudioDelivery? = nil) {
+        // In the background the engine has let go of it, and opens it again on coming back.
+        guard let opened = source, opened.method == .directPlay, !isOpening, !isBackgrounded, reopenings == 0 else { return }
+        let wanted = Self.bridgeMode(for: preferences.losslessAudio, outputChannels: outputChannels)
+        guard Self.reopensForBridge(to: wanted, from: openBridgeMode, delivery: delivery ?? engine.audioDelivery) else { return }
+        reopen(opened)
+    }
+
+    /// Opens `opened` again at the playhead with the route's settings as they are now, holding the time
+    /// there meanwhile, then plays or pauses as it was last asked. AetherEngine refuses only what it
+    /// can't rebuild in place, which for a file played from its address is nothing open; it opens with
+    /// them next time.
+    private func reopen(_ opened: PlaybackSource) {
+        holdTime(at: currentTime)
+        reopenings += 1
+        Task { [weak self, engine] in
+            guard let self else { return }
+            let preferences = preferences
+            let channels = outputChannels
+            var reopened = false
+            do {
+                try await Self.reopen(engine, as: preferences, outputChannels: channels) { [weak self] in
+                    self?.source == opened ? self?.playsWhenOpen : nil
+                }
+                reopened = true
+            } catch is CancellationError {
+                // Something else opened in its place, which takes the settings as they are.
+            } catch {
+                endRebuildHold()
+                currentTime = .seconds(engine.clock.currentTime)
+            }
+            reopenings -= 1
+            guard reopened, source == opened else { return }
+            openBridgeMode = Self.bridgeMode(for: preferences.losslessAudio, outputChannels: channels)
+            // Changed meanwhile, such as by another TV or receiver.
+            reconcileBridgeMode()
+        }
+    }
+
+    /// Has `engine` open what it plays again at the playhead, on the route `preferences` say for a TV or
+    /// receiver playing `outputChannels`, then play or pause as `playing` says once it's open: as it was
+    /// last asked, or nil if something else has opened meanwhile.
+    static func reopen(
+        _ engine: some RouteReloading,
+        as preferences: PlaybackPreferences,
+        outputChannels: Int,
+        playing: () -> Bool?
+    ) async throws {
+        try await engine.reloadAtCurrentPosition { setRoute(of: &$0, as: preferences, outputChannels: outputChannels) }
+        guard let playing = playing() else { return }
+        if playing { engine.play() } else { engine.pause() }
+    }
+
     public func stop() {
         endRebuildHold()
         source = nil
         videoSize = nil
+        openBridgeMode = nil
         engine.stop()
         updateStatistics()
         liveStatistics = nil
