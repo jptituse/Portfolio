@@ -84,7 +84,7 @@ struct ProfilePreferencesTests {
         #expect(preferences.subtitleLanguage == nil)
         #expect(preferences.skipForward == .seconds(30))
         #expect(preferences.skipBack == .seconds(30))
-        #expect(MediaSegmentKind.allCases.allSatisfy { preferences.skipping($0) == .button })
+        #expect(MediaSegmentKind.skipButtonKinds.allSatisfy { preferences.skipping($0) == .button })
         #expect(preferences.credits == .upNext)
         #expect(!preferences.hidesSpoilers)
     }

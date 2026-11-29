@@ -84,6 +84,8 @@ public final class MockJellyfinServer: Sendable {
         /// When it came out, or a show first aired, and the year it was made.
         public var premiereDate: Date?
         public var productionYear: Int?
+        /// The parts of it the server has marked, such as its intro, in the order it lists them.
+        public var segments: [Segment] = []
         public var id = UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
 
         public init(
@@ -119,6 +121,20 @@ public final class MockJellyfinServer: Sendable {
             self.width = width
             self.height = height
             self.count = count
+        }
+    }
+
+    /// A part of an item the server has marked, as Jellyfin lists it: its type, such as `Intro` or
+    /// `Outro`, and where it starts and ends, in seconds.
+    public struct Segment: Sendable {
+        public var type: String
+        public var start: Double
+        public var end: Double
+
+        public init(type: String, start: Double, end: Double) {
+            self.type = type
+            self.start = start
+            self.end = end
         }
     }
 
@@ -501,6 +517,19 @@ public final class MockJellyfinServer: Sendable {
                 .sorted { ($0.seasonNumber ?? 0, $0.episodeNumber ?? 0) < ($1.seasonNumber ?? 0, $1.episodeNumber ?? 0) }
             // With their files, as asked.
             return Response(status: 200, json: ["Items": episodes.map(detailsJSON), "TotalRecordCount": episodes.count] as [String: Any])
+        case ("GET", let path) where path.hasPrefix("/MediaSegments/"):
+            guard account(for: request) != nil else { return Response(status: 401) }
+            guard let item = items.first(where: { $0.id == path.split(separator: "/")[1] }) else { return Response(status: 404) }
+            // Only the types asked for, as the server sends them, when any are asked for.
+            let query = request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }?.queryItems ?? []
+            let types = query.filter { $0.name == "includeSegmentTypes" }.compactMap(\.value)
+            let segments = item.segments.filter { types.isEmpty || types.contains($0.type) }.map { segment in
+                [
+                    "Id": UUID().uuidString.lowercased(), "ItemId": item.id, "Type": segment.type,
+                    "StartTicks": Int(segment.start * 10_000_000), "EndTicks": Int(segment.end * 10_000_000),
+                ] as [String: Any]
+            }
+            return Response(status: 200, json: ["Items": segments, "TotalRecordCount": segments.count, "StartIndex": 0] as [String: Any])
         case ("GET", let path) where path.hasPrefix("/Videos/") && path.contains("/Trickplay/"):
             // Trickplay tiles need the user signed in, unlike images.
             guard account(for: request) != nil else { return Response(status: 401) }

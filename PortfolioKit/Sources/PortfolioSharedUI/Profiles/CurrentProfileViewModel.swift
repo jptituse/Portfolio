@@ -374,7 +374,12 @@ public final class CurrentProfileViewModel {
                 images: session.map { JellyfinImageResolver(server: $0.server) },
                 details: knownDetails[item.id],
                 loadDetails: { [weak self] in try? await self?.details(of: item) }
-            )
+            ),
+            // Without them, nothing's skipped.
+            segments: { [client] _ in
+                guard let session else { return [] }
+                return (try? await client.segments(of: item, session: session)) ?? []
+            }
         )
     }
 

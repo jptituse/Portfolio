@@ -160,13 +160,30 @@ struct MainNavigationView: View {
         isPlayerUp = true
         // UI tests can shorten how long the info panel stays open without a press.
         let infoTimeout = ProcessInfo.processInfo.environment["PORTFOLIO_INFO_TIMEOUT"].flatMap(Double.init).map(Duration.seconds) ?? PlayerViewModel.infoTimeout
+        let segments = Self.testSegments(ProcessInfo.processInfo.environment["PORTFOLIO_PLAYBACK_TEST_SEGMENTS"])
         player = PlayerViewModel(
             title: title,
             source: PlaybackSource(url: url),
             info: Self.testVideoInfo(title: title),
             infoTimeout: infoTimeout,
+            playbackDefaults: PlaybackDefaults(segmentSkipping: Dictionary(segments.map { ($0.segment.kind, $0.skipping) }) { first, _ in first }),
+            segments: segments.map(\.segment),
             makeEngine: makePlaybackEngine
         )
+    }
+
+    /// The segments UI tests give the test media, and what happens at each, from a list such as
+    /// "intro:0-30:button,recap:40-50:automatic", in seconds.
+    private static func testSegments(_ list: String?) -> [(segment: MediaSegment, skipping: SegmentSkipping)] {
+        (list ?? "").split(separator: ",").compactMap { entry in
+            let parts = entry.split(separator: ":")
+            let bounds = parts.count == 3 ? parts[1].split(separator: "-").compactMap { Double($0) } : []
+            guard bounds.count == 2, let kind = MediaSegmentKind(rawValue: String(parts[0])),
+                let skipping = SegmentSkipping(rawValue: String(parts[2])) else {
+                return nil
+            }
+            return (MediaSegment(kind: kind, start: .seconds(bounds[0]), end: .seconds(bounds[1])), skipping)
+        }
     }
 
     /// What a test video's info panel shows: made up, with no artwork, so its tabs have something in

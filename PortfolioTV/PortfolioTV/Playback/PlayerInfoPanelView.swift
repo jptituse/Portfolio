@@ -11,6 +11,12 @@ import SwiftUI
 /// Focus resting on a tab chooses it (`PlayerInfoViewModel.tabFocused(_:)`): the content showing fades
 /// out where it is, and the tab's slides in from the side focus moved toward. Down from a tab goes to
 /// its content, Up from the content back to the chosen tab, and Up from the tabs closes it.
+///
+/// While playback is in a segment to skip, the skip button, such as "Skip Intro", waits at the trailing
+/// end of the tabs' row, drawn as a tab, with the controls up or the panel open (the owner's call: the
+/// system player shows its contextual actions only while its controls are hidden). In the open panel,
+/// Right from the last tab reaches it; with only the controls up, `PlayerView` moves focus to it, and Up
+/// from it goes back to the transport bar and Down opens the panel.
 struct PlayerInfoPanelView: View {
     let viewModel: PlayerInfoViewModel
     /// Whether it's open: the tabs show which is chosen, and the content shows.
@@ -38,6 +44,14 @@ struct PlayerInfoPanelView: View {
     /// A tab's content laid out at a height, as it would show: the panel rises as far as the chosen
     /// tab's needs.
     let onContentHeightChange: (PlayerInfoViewModel.Tab, CGFloat) -> Void
+    /// What the skip button says, such as "Skip Intro", while it waits at the end of the tabs' row.
+    let skipTitle: String?
+    /// Whether the skip button can take focus: in the open panel, as the tabs can, and with only the
+    /// controls up once focus has been moved to it.
+    let skipTakesFocus: Bool
+    let onSkip: () -> Void
+    /// Up from the skip button with only the controls up, back to the transport bar.
+    let onLeaveSkip: () -> Void
 
     /// When focus last came onto the tabs from elsewhere in the panel. SwiftUI hands a move command to
     /// where focus is once it has moved, so Up from the content into the tabs reached the tabs' Up too,
@@ -75,8 +89,23 @@ struct PlayerInfoPanelView: View {
                 }
                 .buttonStyle(TabButtonStyle(isSelected: isOpen && viewModel.selectedTab == tab, isShown: showsTabs, fade: tabsFade))
                 .focused(focus, equals: .tab(tab))
+                .disabled(!takesFocus)
                 .accessibilityIdentifier("player.info.\(tab.rawValue)")
                 .accessibilityAddTraits(viewModel.selectedTab == tab ? .isSelected : [])
+            }
+            if let skipTitle {
+                Spacer(minLength: 0)
+                Button {
+                    onSkip()
+                    onInput()
+                } label: {
+                    Text(skipTitle)
+                }
+                .buttonStyle(TabButtonStyle(isSelected: false, isShown: showsTabs, fade: tabsFade))
+                .focused(focus, equals: .skipInControls)
+                .disabled(!skipTakesFocus)
+                .accessibilityIdentifier("player.info.skip")
+                .transition(.opacity.animation(PlayerSkipButtonView.Metrics.fade))
             }
         }
         .padding(.top, Metrics.tabTop)
@@ -84,15 +113,20 @@ struct PlayerInfoPanelView: View {
         .focusSection()
         // Up from the content lands on the chosen tab, wherever it is.
         .defaultFocus(focus, .tab(viewModel.selectedTab), priority: .userInitiated)
-        .disabled(!takesFocus)
         .onMoveCommand { direction in
             // Focus stays on the tab as the panel falls closed: Down then opens it again, rather than
-            // being lost on content going away.
+            // being lost on content going away. So does Down from the skip button with only the
+            // controls up.
             if direction == .down, !isOpen {
                 onReopen()
                 return
             }
             guard direction == .up else { return }
+            // Up from the skip button with only the controls up goes back to the transport bar.
+            if !isOpen, focus.wrappedValue == .skipInControls {
+                onLeaveSkip()
+                return
+            }
             // Not the Up that brought focus here.
             if let arrivedOnTabs, ContinuousClock.now - arrivedOnTabs < Metrics.arrivalPressWindow { return }
             onClose()

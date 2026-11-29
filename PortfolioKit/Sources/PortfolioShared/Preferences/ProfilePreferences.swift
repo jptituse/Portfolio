@@ -7,9 +7,6 @@ import Observation
 ///
 /// **How an item played last** is kept for its group, an episode's show, so changing it for one of the
 /// group's items changes it for them all. A movie, in no group, keeps its own.
-///
-/// Some are kept before what reads them is built: the skip buttons are read by the player once it shows
-/// them.
 @MainActor
 @Observable
 public final class ProfilePreferences {
@@ -97,9 +94,11 @@ public final class ProfilePreferences {
         ratings[item.id] = halves.flatMap { $0 > 0 ? $0 / 2 : nil }
     }
 
-    /// What happens at a kind of segment: shows a button to skip it unless it's been chosen otherwise.
+    /// What happens at a kind of segment, as Skip Buttons has it: a button to skip it unless it's been
+    /// chosen otherwise. Nothing happens here at the credits, which follow `credits`.
     public func skipping(_ kind: MediaSegmentKind) -> SegmentSkipping {
-        segmentSkipping[kind] ?? .button
+        guard kind != .credits else { return .off }
+        return segmentSkipping[kind] ?? .button
     }
 
     public func setSkipping(_ skipping: SegmentSkipping, for kind: MediaSegmentKind) {
@@ -172,15 +171,6 @@ extension ProfilePreferences {
         case collection(id: String, name: String)
         case playlist(id: String, name: String)
     }
-}
-
-/// A kind of part of an episode or film that a server can mark, to skip.
-public enum MediaSegmentKind: String, Hashable, Sendable, Codable, CaseIterable, CodingKeyRepresentable {
-    case intro
-    case recap
-    /// A preview of the next episode.
-    case preview
-    case commercial
 }
 
 /// What happens when playback reaches a segment it can skip.
