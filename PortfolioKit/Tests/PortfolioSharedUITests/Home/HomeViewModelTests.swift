@@ -2,6 +2,7 @@ import Foundation
 import PortfolioShared
 import PortfolioSharedJellyfinClient
 import PortfolioSharedTestSupport
+import SwiftUI
 import Testing
 
 @testable import PortfolioSharedUI
@@ -253,6 +254,84 @@ struct HomeViewModelTests {
         #expect(home.bannerItems.map(\.name) == ["Arrival"])
         #expect(home.message == nil)
         #expect(bannerRequests(to: mock) == 1)
+    }
+
+    // MARK: Coming back to the app
+
+    /// The app going to the background and coming back, as Home's scene says it.
+    func goToTheBackgroundAndBack(_ home: HomeViewModel, isShowing: Bool = true) async {
+        for phase in [ScenePhase.inactive, .background, .inactive, .active] {
+            await home.scenePhaseChanged(to: phase, isShowing: isShowing)
+        }
+    }
+
+    @Test func loadsAgainComingBackFromTheBackground() async throws {
+        let mock = MockJellyfinServer(libraries: [movies], items: [movie("Arrival")])
+        let home = HomeViewModel(client: client, session: try await signIn(to: mock))
+        await home.load()
+
+        // Watched somewhere else meanwhile, and something new added.
+        mock.items[0].watchedMinutes = 30
+        mock.items.insert(movie("Dune"), at: 0)
+        await goToTheBackgroundAndBack(home)
+
+        #expect(bannerRequests(to: mock) == 2)
+        #expect(home.bannerItems.map(\.name) == ["Dune", "Arrival"])
+        #expect(home.groups.first?.title == "Continue Watching")
+        #expect(home.groups.first?.items.map(\.name) == ["Arrival"])
+    }
+
+    @Test func doesNotLoadAgainAfterAMomentsInterruption() async throws {
+        let mock = MockJellyfinServer(libraries: [movies], items: [movie("Arrival")])
+        let home = HomeViewModel(client: client, session: try await signIn(to: mock))
+        await home.load()
+
+        // As a system alert, or the volume showing, makes the app inactive for a moment.
+        await home.scenePhaseChanged(to: .inactive, isShowing: true)
+        await home.scenePhaseChanged(to: .active, isShowing: true)
+
+        #expect(bannerRequests(to: mock) == 1)
+    }
+
+    @Test func leavesLoadingToBeingShownWhenItIsntShowing() async throws {
+        let mock = MockJellyfinServer(libraries: [movies], items: [movie("Arrival")])
+        let home = HomeViewModel(client: client, session: try await signIn(to: mock))
+        await home.load()
+
+        await goToTheBackgroundAndBack(home, isShowing: false)
+
+        #expect(bannerRequests(to: mock) == 1)
+    }
+
+    @Test func showsWhatLoadedOnceNothingIsOpenOverIt() async throws {
+        let mock = MockJellyfinServer(libraries: [movies], items: [movie("Arrival")])
+        let home = HomeViewModel(client: client, session: try await signIn(to: mock))
+        await home.load()
+        let rows = home.groups
+
+        // A row is open, say, or the player is up.
+        home.holdsRows = true
+        mock.items.insert(movie("Dune"), at: 0)
+        await goToTheBackgroundAndBack(home)
+
+        #expect(home.groups == rows)
+        #expect(home.bannerItems.map(\.name) == ["Arrival"])
+
+        home.holdsRows = false
+
+        #expect(home.bannerItems.map(\.name) == ["Dune", "Arrival"])
+        #expect(home.groups.first?.items.map(\.name) == ["Dune", "Arrival"])
+    }
+
+    @Test func showsItsFirstRowsWhateverIsOpen() async throws {
+        let mock = MockJellyfinServer(libraries: [movies], items: [movie("Arrival")])
+        let home = HomeViewModel(client: client, session: try await signIn(to: mock))
+
+        // Nothing showing yet, nothing can be open in it.
+        home.holdsRows = true
+        await home.load()
+
+        #expect(home.bannerItems.map(\.name) == ["Arrival"])
     }
 
     // MARK: Messages

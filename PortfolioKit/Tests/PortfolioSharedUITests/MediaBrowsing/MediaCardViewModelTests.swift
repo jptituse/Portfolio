@@ -231,11 +231,12 @@ struct MediaCardViewModelTests {
         #expect(card(runtime: nil).timeLeftLabel == nil)
     }
 
-    @Test func playsFromTheBeginningWhenTheresNowhereToResumeFrom() {
+    @Test func saysPlayWhenTheresNowhereToResumeFromButResumesWhereTheServerSays() {
         let card = card(runtime: 100)
         #expect(!card.canResume)
         #expect(card.playLabel == "Play")
-        #expect(card.playStart == .beginning)
+        // The user may have played it elsewhere since the card loaded.
+        #expect(card.playStart == .resuming)
     }
 
     @Test func resumesWhereTheUserLeftOff() {

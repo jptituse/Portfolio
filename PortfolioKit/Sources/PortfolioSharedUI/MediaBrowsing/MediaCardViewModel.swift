@@ -126,9 +126,13 @@ public final class MediaCardViewModel {
         canResume ? String(localized: "Resume") : String(localized: "Play")
     }
 
-    /// Where Play starts: where the user left off, if anywhere.
+    /// Where Play starts: where the server says the user left off as it's pressed, if anywhere, whether
+    /// or not the card has anywhere to resume from. The card can be older than that: Home and the
+    /// libraries don't load again while they're showing, even coming back to the app hours later, and
+    /// the user may have played it on another device since. Going by the card, Play started those from
+    /// the beginning.
     public var playStart: PlaybackStart {
-        canResume ? .resuming : .beginning
+        .resuming
     }
 
     /// "S1E5" for an episode, else nil.

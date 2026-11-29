@@ -3,6 +3,7 @@ import Foundation
 import Observation
 import PortfolioShared
 import PortfolioSharedJellyfinClient
+import SwiftUI
 
 /// One library view: its sidebar items (Recently Added, all its items, and its genres) and a grid of
 /// the chosen sidebar item's items, which loads a page at a time as someone scrolls down.
@@ -13,7 +14,8 @@ import PortfolioSharedJellyfinClient
 /// known, and the first posters of the focused sidebar item and the ones beside it load as soon as
 /// focus reaches it. Each sidebar item's items are kept, so going back to one shows it at once, and
 /// loads its first page again if it's been a while (`refreshAfter`). The grid showing stays until the
-/// next one has loaded.
+/// next one has loaded. The library loads again each time it's shown, and as the app comes back from
+/// the background.
 ///
 /// A poster getting focus has its card load its landscape art, unseen, so it's there to cross-fade
 /// into as the card grows to full screen.
@@ -57,6 +59,19 @@ public final class LibraryViewModel {
     @ObservationIgnored private var cards: [MediaItem.ID: MediaCardViewModel] = [:]
     /// The sizes artwork is fetched at, in pixels: a poster in the grid, the screen, and a logo.
     @ObservationIgnored private var artworkSizes: (poster: CGSize, screen: CGSize, logo: CGSize)?
+    /// Whether the grid stays as it is for now: while a card has grown out of it, which shrinks back onto
+    /// its poster, and while something plays over it. A first page loaded again meanwhile waits
+    /// (`heldFirstPages`), and shows once the grid is free.
+    @ObservationIgnored public var holdsItems = false {
+        didSet {
+            guard !holdsItems else { return }
+            let held = heldFirstPages
+            heldFirstPages = [:]
+            for (sidebarItem, firstPage) in held { take(firstPage, for: sidebarItem) }
+        }
+    }
+    @ObservationIgnored private var heldFirstPages: [LibrarySidebarItem: LoadedItems] = [:]
+    @ObservationIgnored private var backgroundReturn = BackgroundReturn()
 
     private struct LoadedItems: Equatable {
         var items: [MediaItem]
@@ -137,6 +152,15 @@ public final class LibraryViewModel {
         let others = allSidebarItems.filter { loaded[$0] == nil }.map { loadFirstPage(of: $0) }
         await chosen.value
         for other in others { await other.value }
+    }
+
+    /// The app's scene went to `phase`. Back from the background, the library loads again if it's
+    /// showing, and returns once it has: it may be hours later, with things watched elsewhere and added
+    /// since. A moment's interruption, such as a system alert, which only makes the app inactive, isn't a
+    /// trip there. A library that isn't showing loads as it's next shown.
+    public func scenePhaseChanged(to phase: ScenePhase, isShowing: Bool) async {
+        guard backgroundReturn.phaseChanged(to: phase), isShowing else { return }
+        await load()
     }
 
     /// Focus moved to a sidebar item, or off the sidebar items (nil). The grid follows once focus rests
@@ -238,11 +262,11 @@ public final class LibraryViewModel {
                 warmPosters(of: page.items)
             }
             let fresh = LoadedItems(items: page.items, totalCount: page.totalCount)
-            if let current = loaded[sidebarItem], Array(current.items.prefix(firstPageSize)) == page.items {
-                // Nothing new: whatever else has loaded stays, and so does the grid's place.
-                loaded[sidebarItem]?.totalCount = page.totalCount
-            } else if loaded[sidebarItem] != fresh {
-                loaded[sidebarItem] = fresh
+            if holdsItems, loaded[sidebarItem] != nil {
+                heldFirstPages[sidebarItem] = fresh
+            } else {
+                heldFirstPages[sidebarItem] = nil
+                take(fresh, for: sidebarItem)
             }
             if sidebarItem == chosenSidebarItem { show(sidebarItem) }
         } catch is CancellationError {
@@ -252,6 +276,24 @@ public final class LibraryViewModel {
             guard sidebarItem == chosenSidebarItem, loaded[sidebarItem] == nil else { return }
             shownSidebarItem = sidebarItem
             failure = LoadingFailure.message(for: error, server: session.server.name, activity: "loading this library")
+        }
+    }
+
+    /// Takes a sidebar item's first page, loaded again. The same items as before, perhaps changed, such as
+    /// where the user got to, are brought up to date in place: whatever else has loaded stays, and so
+    /// does the grid's place. Anything new, or fewer items than have loaded, starts the sidebar item over
+    /// from that page. Cards made already show the items as they are now.
+    private func take(_ firstPage: LoadedItems, for sidebarItem: LibrarySidebarItem) {
+        if var updated = loaded[sidebarItem], !firstPage.items.isEmpty, firstPage.totalCount >= updated.items.count,
+            updated.items.prefix(firstPage.items.count).map(\.id) == firstPage.items.map(\.id) {
+            updated.items.replaceSubrange(0..<firstPage.items.count, with: firstPage.items)
+            updated.totalCount = firstPage.totalCount
+            if updated != loaded[sidebarItem] { loaded[sidebarItem] = updated }
+        } else if loaded[sidebarItem] != firstPage {
+            loaded[sidebarItem] = firstPage
+        }
+        for item in firstPage.items {
+            if let card = cards[item.id], card.item != item { card.item = item }
         }
     }
 

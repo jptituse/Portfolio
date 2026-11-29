@@ -3,6 +3,7 @@ import Foundation
 import PortfolioShared
 import PortfolioSharedJellyfinClient
 import PortfolioSharedTestSupport
+import SwiftUI
 import Testing
 
 @testable import PortfolioSharedUI
@@ -287,6 +288,72 @@ struct LibraryViewModelTests {
         await library.load()
 
         #expect(library.items.count == 10)
+    }
+
+    // MARK: Coming back to the app
+
+    /// The app going to the background and coming back, as the library's scene says it.
+    func goToTheBackgroundAndBack(_ library: LibraryViewModel, isShowing: Bool = true) async {
+        for phase in [ScenePhase.inactive, .background, .inactive, .active] {
+            await library.scenePhaseChanged(to: phase, isShowing: isShowing)
+        }
+    }
+
+    @Test func picksUpWhatsNewComingBackFromTheBackground() async throws {
+        let mock = mock()
+        let library = try await library(on: mock)
+        await library.load()
+
+        mock.items.insert(.init(name: "Movie 13", libraryID: movies.id), at: 0)
+        await goToTheBackgroundAndBack(library)
+
+        #expect(library.items.first?.name == "Movie 13")
+    }
+
+    @Test func doesNotLoadAgainAfterAMomentsInterruption() async throws {
+        let mock = mock()
+        let library = try await library(on: mock)
+        await library.load()
+        let requests = itemRequests(to: mock)
+
+        await library.scenePhaseChanged(to: .inactive, isShowing: true)
+        await library.scenePhaseChanged(to: .active, isShowing: true)
+        await goToTheBackgroundAndBack(library, isShowing: false)
+
+        #expect(itemRequests(to: mock) == requests)
+    }
+
+    @Test func showsWhereTheUserGotToElsewhereKeepingWhatsLoaded() async throws {
+        let mock = mock()
+        let library = try await library(on: mock)
+        await library.load()
+        library.itemAppeared(library.items[4])
+        await waitUntil { library.items.count == 10 }
+        let card = library.card(for: library.items[0])
+        #expect(!card.canResume)
+
+        mock.items[0].watchedMinutes = 30
+        await goToTheBackgroundAndBack(library)
+
+        #expect(library.items.count == 10)
+        #expect(library.items[0].userData.playbackPosition == .seconds(30 * 60))
+        #expect(card.canResume)
+    }
+
+    @Test func waitsToShowWhatsNewWhileACardHasGrownOutOfTheGrid() async throws {
+        let mock = mock()
+        let library = try await library(on: mock)
+        await library.load()
+
+        library.holdsItems = true
+        mock.items.insert(.init(name: "Movie 13", libraryID: movies.id), at: 0)
+        await goToTheBackgroundAndBack(library)
+
+        #expect(library.items.first?.name == "Movie 12")
+
+        library.holdsItems = false
+
+        #expect(library.items.first?.name == "Movie 13")
     }
 
     // MARK: Messages

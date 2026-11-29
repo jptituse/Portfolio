@@ -4,7 +4,8 @@ import SwiftUI
 
 /// The open profile's Home: a banner filling the screen that goes through what was added most
 /// recently, then Continue Watching, overlapping the banner's bottom, and the latest of each library.
-/// The banner's Info makes it the item's full-screen detail view. Home loads again each time it's shown.
+/// The banner's Info makes it the item's full-screen detail view. Home loads again each time it's shown,
+/// and as the app comes back from the background, once nothing is open over it.
 struct HomeView: View {
     let viewModel: HomeViewModel
     /// Whether Home is the section on screen. Sections stay alive while another one shows.
@@ -18,10 +19,13 @@ struct HomeView: View {
     /// Goes up each time focus comes up into the banner, which scrolls back to the top, so the whole
     /// banner shows.
     @State private var scrollToTopRequests = 0
+    /// Whether a row is open, a card at full screen and the pages over it included.
+    @State private var isRowOpen = false
     @FocusState private var focus: HomeFocus?
     @Environment(\.displayScale) private var displayScale
     @Environment(\.isPlayerUp) private var isPlayerUp
     @Environment(\.preparePlayback) private var preparePlayback
+    @Environment(\.scenePhase) private var scenePhase
 
     init(viewModel: HomeViewModel, isShowing: Bool, onPlay: @escaping PlayAction) {
         self.viewModel = viewModel
@@ -80,6 +84,16 @@ struct HomeView: View {
         .task(id: isShowing) {
             if isShowing { await viewModel.load() }
         }
+        .onChange(of: scenePhase) { _, phase in
+            Task { await viewModel.scenePhaseChanged(to: phase, isShowing: isShowing) }
+        }
+        .onChange(of: holdsRows, initial: true) { _, holds in viewModel.holdsRows = holds }
+    }
+
+    /// Whether what loads must wait to show: while a row or a card is open, the banner moves or shows its
+    /// item's details, or something plays over Home.
+    private var holdsRows: Bool {
+        isRowOpen || isPlayerUp || !banner.isIdle || banner.detailsAreAway
     }
 
     /// What Back does: closes the banner's detail view while it's open (and while it moves, nothing), and
@@ -118,7 +132,13 @@ struct HomeView: View {
         if viewModel.bannerItems.isEmpty && viewModel.groups.isEmpty {
             status
         } else if viewModel.bannerItems.isEmpty {
-            MediaBrowsingView(groups: viewModel.groups, images: viewModel.images, userDataUpdates: viewModel.userDataUpdates, onPlay: onPlay) {
+            MediaBrowsingView(
+                groups: viewModel.groups,
+                images: viewModel.images,
+                userDataUpdates: viewModel.userDataUpdates,
+                onPlay: onPlay,
+                onOpenChange: { isRowOpen = $0 }
+            ) {
                 EmptyView()
             }
                 .id(viewModel.groups)
@@ -133,7 +153,8 @@ struct HomeView: View {
                 scrollToTopRequests: scrollToTopRequests,
                 showsRows: !banner.showsDetails,
                 canScroll: !banner.detailsAreAway,
-                onPlay: onPlay
+                onPlay: onPlay,
+                onOpenChange: { isRowOpen = $0 }
             ) {
                 HomeBannerView(
                     viewModel: banner,
