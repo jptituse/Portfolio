@@ -29,6 +29,9 @@ struct PlayerControlsView: View {
     let rubberBand: HorizontalEdge?
     /// Whether focus is on the bar, rather than the menus: away, the bar steps back, as the system's.
     let isBarFocused: Bool
+    /// Whether the info panel is open, or still rising or falling: the menus can't take focus then, or
+    /// Up from its tabs would reach them.
+    let isInfoUp: Bool
     var focus: FocusState<PlayerView.Focus?>.Binding
     /// How subtitles would look with the caption style that has focus in a menu, if one has.
     @Binding var previewStyle: CaptionStyle?
@@ -65,7 +68,7 @@ struct PlayerControlsView: View {
                             .opacity(scrubbing ? 0 : 1)
                             // Back as the preview goes, when scrubbing ends; gone at once as it starts.
                             .animation(scrubbing ? nil : Metrics.scrubbingEnds, value: scrubbing)
-                            .disabled(!viewModel.showsControls || scrubbing)
+                            .disabled(!viewModel.showsControls || scrubbing || isInfoUp)
                     }
                     .frame(maxHeight: .infinity, alignment: .bottom)
                     // Growing about its middle: the times go down with its bottom.

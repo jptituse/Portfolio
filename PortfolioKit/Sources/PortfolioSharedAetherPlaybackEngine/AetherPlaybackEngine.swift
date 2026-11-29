@@ -23,8 +23,23 @@ public final class AetherPlaybackEngine: PlaybackEngine {
     public private(set) var status: PlaybackStatus = .idle
     public private(set) var currentTime: Duration = .zero
     public private(set) var duration: Duration = .zero
+    public private(set) var statistics = PlaybackStatistics.none
+    public private(set) var liveStatistics: PlaybackStatistics.Live?
 
     @ObservationIgnored private let engine: AetherEngine
+    /// The picture's size, from probing what's open: the engine publishes none.
+    @ObservationIgnored private var videoSize: (width: Int, height: Int)?
+    /// How many loads are opening a source, the last asked for taking the others' place: meanwhile the
+    /// session the engine has ready isn't the source's yet.
+    @ObservationIgnored private var openings = 0
+    private var isOpening: Bool { openings > 0 }
+    /// What each Profile 7 file's enhancement layer holds, by `fileKey(for:)`, probed once per file however
+    /// often it's opened, and the files being probed.
+    @ObservationIgnored private var enhancementLayerKinds: [String: PlaybackStatistics.Video.EnhancementLayer.Kind] = [:]
+    @ObservationIgnored private var probingEnhancementLayers: Set<String> = []
+    @ObservationIgnored private var receivedBitrate = ReceivedBitrate()
+    /// The route `receivedBitrate` counts the bytes of, since each counts them its own way.
+    @ObservationIgnored private var receivedBitrateRoute = VideoRoute.none
     @ObservationIgnored private let subtitlesViewModel: SubtitlesViewModel
     @ObservationIgnored private var mirroring: [Task<Void, Never>] = []
     @ObservationIgnored private let preferences: PlaybackPreferences
@@ -61,6 +76,12 @@ public final class AetherPlaybackEngine: PlaybackEngine {
                     // Rebuilding, it doesn't know for a moment.
                     if seconds > 0 || self?.rebuildHold == nil { self?.duration = .seconds(seconds) }
                 }
+            },
+            Task { [weak self, engine] in
+                for await _ in Self.statisticsChanges(of: engine).values { self?.updateStatistics() }
+            },
+            Task { [weak self, engine] in
+                for await telemetry in engine.diagnostics.$liveTelemetry.values { self?.updateLiveStatistics(telemetry) }
             },
         ]
         #if canImport(UIKit)
@@ -100,6 +121,14 @@ public final class AetherPlaybackEngine: PlaybackEngine {
         endRebuildHold()
         self.source = source
         playsWhenOpen = false
+        openings += 1
+        defer {
+            openings -= 1
+            updateStatistics()
+        }
+        // The stream as the server sends it now, the rest as last known until it's open.
+        updateStatistics()
+        receivedBitrate.reset()
         var options = Self.options(for: source, preferences, reducesLoudSounds: reducesLoudSounds)
         options.externalSubtitles = TrackNumbering.subtitleFiles(in: source).map { file in
             ExternalSubtitleTrack(
@@ -116,9 +145,10 @@ public final class AetherPlaybackEngine: PlaybackEngine {
             options.preferredAudioLanguages = [language]
         }
         let probe = try await engine.load(url: source.url, startPosition: position > .zero ? position.inSeconds : nil, options: options)
-        subtitlesViewModel.videoSize = probe.flatMap { probe in
-            probe.videoWidth > 0 && probe.videoHeight > 0 ? CGSize(width: Int(probe.videoWidth), height: Int(probe.videoHeight)) : nil
+        videoSize = probe.flatMap { probe in
+            probe.videoWidth > 0 && probe.videoHeight > 0 ? (Int(probe.videoWidth), Int(probe.videoHeight)) : nil
         }
+        subtitlesViewModel.videoSize = videoSize.map { CGSize(width: $0.width, height: $0.height) }
         if let audio, let id = engineTrackID(for: audio), id != engine.activeAudioTrackIndex {
             holdTime(at: position)
             engine.selectAudioTrack(index: id)
@@ -214,7 +244,11 @@ public final class AetherPlaybackEngine: PlaybackEngine {
     public func stop() {
         endRebuildHold()
         source = nil
+        videoSize = nil
         engine.stop()
+        updateStatistics()
+        liveStatistics = nil
+        receivedBitrate.reset()
     }
 
     private func enteredBackground() {
@@ -264,6 +298,85 @@ public final class AetherPlaybackEngine: PlaybackEngine {
             endRebuildHold()
         }
         currentTime = time
+    }
+
+    /// Reads what AetherEngine says of the session again, changing `statistics` only if that changes it.
+    private func updateStatistics() {
+        var hasFailed = false
+        if case .error = engine.playbackPhase { hasFailed = true }
+        let readings = StatisticsReadings(
+            source: source,
+            // The session still open as `load` starts is the last source's.
+            isSessionReady: engine.isSessionReady && !isOpening,
+            hasFailed: hasFailed,
+            container: engine.sourceContainerFormat,
+            videoCodec: engine.sourceVideoCodecName,
+            videoStreamFormat: engine.sourceVideoStreamFormat,
+            decodedVideoFormat: engine.decodedVideoFormat,
+            videoSize: videoSize,
+            frameRate: engine.sourceVideoFrameRate,
+            scan: engine.sourceVideoScan,
+            videoBitrate: engine.sourceVideoBitrate,
+            sourceFormat: engine.sourceVideoFormat,
+            displayedFormat: engine.videoFormat,
+            dolbyVisionProfile: engine.sourceDVProfile,
+            dolbyVisionCompatibility: engine.sourceDVBLCompatID,
+            dolbyVisionConversion: engine.dolbyVisionConversion,
+            enhancementLayerKind: source.flatMap { enhancementLayerKinds[Self.fileKey(for: $0)] },
+            route: engine.videoRoute,
+            videoDecoder: engine.activeVideoDecoder,
+            upscaling: engine.activeUpscale.map(PlaybackStatistics.Video.Upscaling.init),
+            audioTrack: engine.activeAudioTrackIndex.flatMap { index in engine.audioTracks.first { $0.id == index } },
+            audioDelivery: engine.audioDelivery,
+            audioDecoder: engine.activeAudioDecoder,
+            audioShaping: engine.audioShapingState,
+            requestedShaping: Self.requestedShaping(preferences, reducesLoudSounds: reducesLoudSounds)
+        )
+        let next = Self.statistics(from: readings, following: statistics)
+        if next != statistics { statistics = next }
+        if readings.isSessionReady, readings.dolbyVisionProfile == 7 { probeEnhancementLayer() }
+    }
+
+    /// Finds out what the Profile 7 file open holds in its enhancement layer, once per file, which the
+    /// engine reads at load but doesn't publish. Its probe opens the file again over the network and
+    /// reads its first packets, so it waits for the session to be ready, runs away from the main actor,
+    /// and isn't run for a stream the server makes, whose layer, if it kept one, isn't the file's.
+    private func probeEnhancementLayer() {
+        guard let source, source.method == .directPlay else { return }
+        let key = Self.fileKey(for: source)
+        guard enhancementLayerKinds[key] == nil, !probingEnhancementLayers.contains(key) else { return }
+        probingEnhancementLayers.insert(key)
+        Task { [weak self, url = source.url, headers = source.httpHeaders] in
+            let layer = await Task.detached(priority: .utility) {
+                try? AetherEngine.probeDolbyVisionEnhancementLayer(url: url, options: LoadOptions(httpHeaders: headers))
+            }.value
+            guard let self else { return }
+            probingEnhancementLayers.remove(key)
+            enhancementLayerKinds[key] = Self.enhancementLayerKind(layer)
+            updateStatistics()
+        }
+    }
+
+    /// Takes the engine's latest `telemetry`, with the bitrate arriving, and how far ahead of the
+    /// playhead it has the media, toward the window its segment cache fills.
+    private func updateLiveStatistics(_ telemetry: LiveTelemetry?) {
+        let route = engine.videoRoute
+        if route != receivedBitrateRoute {
+            receivedBitrate.reset()
+            receivedBitrateRoute = route
+        }
+        let received = telemetry.flatMap { Self.bytesReceived(from: $0, on: route) }
+            .flatMap { receivedBitrate.add($0, at: .now) }
+        let ahead = engine.bufferedPosition - engine.currentTime
+        let readings = LiveReadings(
+            telemetry: telemetry,
+            route: route,
+            bufferAhead: ahead > 0 ? .seconds(ahead) : nil,
+            cache: engine.diagnostics.sessionCacheStatus,
+            receivedBitrate: received
+        )
+        let next = Self.liveStatistics(from: readings, following: liveStatistics, isOpen: source != nil)
+        if next != liveStatistics { liveStatistics = next }
     }
 
     /// The audio's shaping: Settings' dialogue and stereo, with the night-mode compressor while Reduce

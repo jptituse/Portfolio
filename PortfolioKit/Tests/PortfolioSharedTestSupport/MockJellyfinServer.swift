@@ -61,6 +61,9 @@ public final class MockJellyfinServer: Sendable {
         public var episodeNumber: Int?
         /// Whether the server would send its default version as it is to a client that plays it.
         public var isDirectlyPlayable = true
+        /// Why the server won't send it as it is when it isn't directly playable, as Jellyfin names its
+        /// reasons.
+        public var transcodeReasons = ["ContainerNotSupported"]
         /// Whether the server would make a stream of it for a client, when it can't send it as it is.
         public var isTranscodable = true
         /// Its default version's streams, numbered as Jellyfin numbers them: files beside it first.
@@ -492,8 +495,8 @@ public final class MockJellyfinServer: Sendable {
     /// The item's versions, its default first, as `PlaybackInfo` lists them: its own, and another the
     /// app should never pick. Its own plays as it is if the item does, unless the client asks for less
     /// than its bitrate, or for audio or subtitles only a transcode carries (a file of its own, or
-    /// subtitles drawn as pictures in a file of their own); otherwise it's a transcode. Each answer is a
-    /// new play session.
+    /// subtitles drawn as pictures in a file of their own); otherwise it's a transcode, whose address
+    /// names why, as Jellyfin's does. Each answer is a new play session.
     private func playbackInfo(for item: Item, asked body: [String: Any], token: String) -> [String: Any] {
         let playSession = "play-session-\(playSessions.withLock { count in count += 1; return count })"
         let audio = body["AudioStreamIndex"] as? Int
@@ -529,8 +532,15 @@ public final class MockJellyfinServer: Sendable {
         version["DefaultAudioStreamIndex"] = audio
         if !directPlay && item.isTranscodable {
             let bitrate = min(maxBitrate, item.bitrate)
+            // As Jellyfin lists them, a comma and a space apart.
+            var reasons = item.isDirectlyPlayable ? [] : item.transcodeReasons
+            if maxBitrate < item.bitrate { reasons.append("ContainerBitrateExceedsLimit") }
+            if chosen.contains(where: { $0.isExternal && $0.kind == .audio }) { reasons.append("AudioIsExternal") }
+            if chosen.contains(where: { $0.isExternal && $0.kind == .subtitle && !$0.isText }) { reasons.append("SubtitleCodecNotSupported") }
+            let listed = reasons.joined(separator: ", ").addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
             version["TranscodingUrl"] = "/videos/\(item.id)/master.m3u8?MediaSourceId=\(item.id)&PlaySessionId=\(playSession)"
-                + "&AudioStreamIndex=\(audio ?? -1)&SubtitleStreamIndex=\(subtitles)&VideoBitrate=\(bitrate)&ApiKey=\(token)"
+                + "&AudioStreamIndex=\(audio ?? -1)&SubtitleStreamIndex=\(subtitles)&VideoBitrate=\(bitrate)&AudioBitrate=\(Self.streamAudioBitrate)"
+                + "&ApiKey=\(token)&TranscodeReasons=\(listed)"
             version["TranscodingSubProtocol"] = "hls"
             version["TranscodingContainer"] = "mp4"
         }
@@ -544,6 +554,9 @@ public final class MockJellyfinServer: Sendable {
     /// The play session the first `PlaybackInfo` answer names. Each after it names the next: "play-session-2",
     /// and so on.
     public static let playSessionID = "play-session-1"
+
+    /// The most a stream the server makes sends its sound at, in bits per second.
+    public static let streamAudioBitrate = 384_000
 
     private func libraryJSON(_ library: Library) -> [String: Any] {
         var json: [String: Any] = ["Id": library.id, "Name": library.name, "Type": "CollectionFolder", "ServerId": id]

@@ -131,7 +131,35 @@ struct MainNavigationView: View {
         }
         let title = url.deletingPathExtension().lastPathComponent
         isPlayerUp = true
-        player = PlayerViewModel(title: title, source: PlaybackSource(url: url), makeEngine: makePlaybackEngine)
+        // UI tests can shorten how long the info panel stays open without a press.
+        let infoTimeout = ProcessInfo.processInfo.environment["PORTFOLIO_INFO_TIMEOUT"].flatMap(Double.init).map(Duration.seconds) ?? PlayerViewModel.infoTimeout
+        player = PlayerViewModel(
+            title: title,
+            source: PlaybackSource(url: url),
+            info: Self.testVideoInfo(title: title),
+            infoTimeout: infoTimeout,
+            makeEngine: makePlaybackEngine
+        )
+    }
+
+    /// What a test video's info panel shows: made up, with no artwork, so its tabs have something in
+    /// them.
+    private static func testVideoInfo(title: String) -> PlayerInfoViewModel {
+        let item = MediaItem(
+            id: "test-video",
+            name: title,
+            kind: .movie,
+            overview: "One of Jellyfin's test videos, played without a server. "
+                + String(repeating: "Its overview runs on past three lines, to show how the Info tab cuts it off and offers the rest. ", count: 3),
+            productionYear: 2024,
+            runtime: .seconds(30),
+            officialRating: "PG-13",
+            genres: ["Documentary"]
+        )
+        let cast = ["Ada Lovelace", "Alan Turing", "Grace Hopper", "Margaret Hamilton"].enumerated().map { index, name in
+            Credit(personID: "test-person-\(index)", name: name, kind: .actor, role: "Themselves")
+        }
+        return PlayerInfoViewModel(item: item, images: nil, details: MediaItemDetails(credits: cast))
     }
     #endif
 

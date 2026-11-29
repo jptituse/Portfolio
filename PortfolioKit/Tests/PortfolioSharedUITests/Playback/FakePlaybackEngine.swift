@@ -13,6 +13,8 @@ final class FakePlaybackEngine: PlaybackEngine {
     var duration: Duration = .zero
     var surface: AnyView { AnyView(EmptyView()) }
     var subtitles: AnyView { AnyView(EmptyView()) }
+    var statistics = PlaybackStatistics.none
+    var liveStatistics: PlaybackStatistics.Live?
 
     /// What it was asked to open, and from where.
     private(set) var loads: [(source: PlaybackSource, position: Duration)] = []

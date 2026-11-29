@@ -167,6 +167,11 @@ extension MediaVersion.Audio {
 
     /// The codec's name, with its profile where that says more: "DTS-HD MA" for "dts".
     var formatName: String {
+        Self.formatName(codec: codec, profile: profile)
+    }
+
+    /// The name of `codec`, with its `profile` where that says more: "DTS-HD MA" for "dts".
+    static func formatName(codec: String?, profile: String?) -> String {
         if let profile, let codec, codec.lowercased() == "dts" { return profile }
         switch codec?.lowercased() {
         case "truehd": return "Dolby TrueHD"

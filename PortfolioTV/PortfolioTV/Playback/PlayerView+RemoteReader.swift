@@ -9,7 +9,8 @@ extension PlayerView {
     /// move by its translation and speed, then a coast once the finger lifts, until a new touch or
     /// `scrubs` turning off stops it. The remote's touches go to the focused view and the views around
     /// it, so it watches them from the window, while `reads`. A swipe up or down moves focus instead, to
-    /// the player's menus, so only one across can start scrubbing.
+    /// the player's menus, so only one across can start scrubbing; a swipe down, before the needle's on
+    /// the bar, also opens the info panel (`onSwipeDown`), which SwiftUI doesn't report.
     ///
     /// **Clicks and holds of Left and Right** (`ArrowPressRecognizer`), while `reads`. They're read on
     /// the player's own view, which the focused screen button's presses pass through, as AVKit reads
@@ -34,6 +35,8 @@ extension PlayerView {
         let onClick: (PlayerViewModel.Direction) -> Void
         /// Left or Right, held down `ArrowPressRecognizer.holdDelay`.
         let onHold: (PlayerViewModel.Direction) -> Void
+        /// A swipe down, while the needle isn't on the bar.
+        let onSwipeDown: () -> Void
 
         func makeUIView(context: Context) -> ReaderView {
             ReaderView()
@@ -41,6 +44,7 @@ extension PlayerView {
 
         func updateUIView(_ view: ReaderView, context: Context) {
             view.onBegan = onBegan
+            view.onSwipeDown = onSwipeDown
             view.needle.onMoved = onMoved
             view.needle.onInteractingChanged = onInteractingChanged
             view.needle.onRubberBand = onRubberBand
@@ -53,6 +57,7 @@ extension PlayerView {
 
         final class ReaderView: UIView {
             var onBegan: () -> Double? = { nil }
+            var onSwipeDown: () -> Void = {}
             var marker: () -> Double = { 0 }
             var reads = true {
                 didSet { arrows.isEnabled = reads }
@@ -115,8 +120,12 @@ extension PlayerView {
                     guard reads else { return }
                     recognizer.setTranslation(.zero, in: window)
                     needle.touchBegan()
-                    // Up or down moves focus, unless the needle's already on the bar.
-                    guard isPlaced || abs(velocity.x) >= abs(velocity.y) else { return }
+                    // Up or down moves focus, unless the needle's already on the bar; down also opens the
+                    // info panel.
+                    guard isPlaced || abs(velocity.x) >= abs(velocity.y) else {
+                        if !isPlaced, velocity.y > 0 { onSwipeDown() }
+                        return
+                    }
                     guard let spot = onBegan() else { return }
                     // Placed where the spot is, unless it's still moving: since the last swipe, a click,
                     // or the needle moving by itself, may have moved the spot.

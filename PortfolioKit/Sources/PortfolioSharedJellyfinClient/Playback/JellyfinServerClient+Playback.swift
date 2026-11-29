@@ -6,8 +6,9 @@ import PortfolioShared
 extension JellyfinServerClient {
     /// Where `item` plays from, for `session`'s user, as `request` asks: its default version unless it
     /// names another, sent as the file it is (direct play) wherever the server will, and otherwise as a
-    /// stream the server makes (a transcode), with the version's tracks and which of them it starts on.
-    /// The server's sign-in header goes with every request for it.
+    /// stream the server makes (a transcode), with the version's tracks and which of them it starts on,
+    /// the file as it is, and for a stream, why the server makes it and how fast. The server's sign-in
+    /// header goes with every request for it.
     ///
     /// Asked to play the original, it plays the file as it is even where the server would make a stream,
     /// such as above the server's limit for connections from outside its network: the server sends any
@@ -77,7 +78,9 @@ extension JellyfinServerClient {
             subtitleTracks: subtitleTracks,
             audioTrack: audioTrack,
             subtitleTrack: subtitleTrack,
-            bitrate: version.bitrate
+            bitrate: version.bitrate,
+            version: MediaVersion(version),
+            transcoding: method == .transcode ? PlaybackSource.Transcoding(version) : nil
         )
     }
 

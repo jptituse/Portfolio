@@ -267,6 +267,8 @@ public final class CurrentProfileViewModel {
     /// plays and where it stops; a report that fails changes nothing on screen. Once it has stopped,
     /// `userDataUpdates` has the server's word on where the user got to.
     /// Where it plays from was found already if it was prepared; if that failed, it's asked again.
+    /// Its info panel shows the item, and its cast and format once the server has said, asked once
+    /// playback has started, and shared with the item's page.
     /// Auto streams no faster than the profile's Settings say, and it starts in their audio and subtitle
     /// languages, on Style's Original if the item, or its show, played last with it, which it keeps for
     /// the item, or for the whole show (`PlaybackDefaults`).
@@ -323,7 +325,13 @@ public final class CurrentProfileViewModel {
             trickplay: { [client] source in
                 guard let session else { return nil }
                 return try? await client.trickplay(for: item, versionID: source.versionID, pixelWidth: Self.trickplayWidth, session: session)
-            }
+            },
+            info: PlayerInfoViewModel(
+                item: item,
+                images: session.map { JellyfinImageResolver(server: $0.server) },
+                details: knownDetails[item.id],
+                loadDetails: { [weak self] in try? await self?.details(of: item) }
+            )
         )
     }
 
