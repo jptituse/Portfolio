@@ -13,6 +13,8 @@ extension MediaDetailPageView {
         /// How long focus rests on an episode's text before its page is built ahead: as long as a
         /// full-screen card waits to build its own, so moving along the row doesn't build one for each.
         static let episodePageBuildDelay: Duration = .milliseconds(600)
+        /// How long focus rests on someone in Cast & Crew before their page is built ahead, as long.
+        static let personPageBuildDelay: Duration = .milliseconds(600)
 
         static let sectionsTopPadding: CGFloat = 40
         static let sectionSpacing: CGFloat = 60

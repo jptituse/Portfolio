@@ -14,7 +14,8 @@ import SwiftUI
 /// them; within the sections, tvOS scrolls to whatever has focus.
 ///
 /// A similar item grows from its poster straight to full screen, as a library's do, and its
-/// Information opens its own page over this one.
+/// Information opens its own page over this one. Someone in the cast and crew opens their page over it,
+/// and Back from there lands on them again.
 struct MediaDetailPageView: View {
     let viewModel: MediaDetailViewModel
     /// Whether it shows, rather than built ahead, hidden.
@@ -150,6 +151,32 @@ struct MediaDetailPageView: View {
         .onChange(of: episodeTextFocus) { left, _ in
             if let left, let card = viewModel.pageCard(forEpisode: left) { detailPages.discard(card) }
         }
+        // So is a person's, once focus rests on them in Cast & Crew.
+        .task(id: personFocus) {
+            guard isRevealed, let person = personFocus.flatMap(castMember(withID:)) else { return }
+            try? await Task.sleep(for: Metrics.personPageBuildDelay)
+            guard !Task.isCancelled else { return }
+            detailPages.prepare(person.credit.person)
+        }
+        .onChange(of: personFocus) { left, _ in
+            if let person = left.flatMap(castMember(withID:)) { detailPages.discard(person.credit.person) }
+        }
+    }
+
+    /// The person who has focus, in Cast & Crew.
+    private var personFocus: String? {
+        if case .person(let person) = focus { person } else { nil }
+    }
+
+    private func castMember(withID id: String) -> MediaDetailViewModel.Person? {
+        viewModel.people.first { $0.id == id }
+    }
+
+    /// Opens `person`'s page over this one, and lands on them again after.
+    private func open(_ person: MediaDetailViewModel.Person) {
+        detailPages.open(person.credit.person) { [focus = $focus] in
+            focus.wrappedValue = .person(person.id)
+        }
     }
 
     /// The episode whose text has focus, in the show's row.
@@ -216,7 +243,9 @@ struct MediaDetailPageView: View {
                             name: person.name,
                             role: person.role,
                             pictureURL: viewModel.pictureURL(of: person, pixelSize: Metrics.pictureSize * displayScale)
-                        )
+                        ) {
+                            open(person)
+                        }
                         .focused($focus, equals: .person(person.id))
                     }
                 }

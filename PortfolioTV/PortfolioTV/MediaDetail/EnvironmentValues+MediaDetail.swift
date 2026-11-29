@@ -3,7 +3,7 @@ import PortfolioSharedUI
 import SwiftUI
 
 extension EnvironmentValues {
-    /// Builds, opens and lets go of full-screen cards' pages, over the section.
+    /// Builds, opens and lets go of full-screen cards' pages and people's, over the section.
     @Entry var detailPages = DetailPagesAction()
     /// Asks for a card's details, so it shows its format badges and credits, and its page opens on them.
     @Entry var prepareDetails = PrepareDetailsAction()
@@ -11,8 +11,9 @@ extension EnvironmentValues {
     @Entry var profilePreferences: ProfilePreferences?
 }
 
-/// Builds, opens and lets go of full-screen cards' pages, over the section, from the open profile's
-/// server. It's equal for the same profile, so the views that read it don't update each time it's set.
+/// Builds, opens and lets go of full-screen cards' pages and people's, over the section, from the open
+/// profile's server. It's equal for the same profile, so the views that read it don't update each time
+/// it's set.
 struct DetailPagesAction: Equatable {
     private let navigation: MainNavigationViewModel?
     private let profile: CurrentProfileViewModel?
@@ -58,6 +59,26 @@ struct DetailPagesAction: Equatable {
             making: { profile.makeDetail(for: card, listsEpisodes: destination != .card) },
             returnFocus: returnFocus
         )
+    }
+
+    /// Builds `person`'s page ahead, hidden, once focus has rested on them: in an item page's Cast &
+    /// Crew, or among the people Search finds.
+    @MainActor func prepare(_ person: Person) {
+        guard let navigation, let profile else { return }
+        navigation.preparePage(of: person) { profile.makePersonDetail(for: person) }
+    }
+
+    /// Lets go of `person`'s page, built ahead, once focus has left them.
+    @MainActor func discard(_ person: Person) {
+        navigation?.discardPage(of: person)
+    }
+
+    /// Shows `person`'s page over what's showing, fading in over it.
+    ///
+    /// - Parameter returnFocus: puts focus back on them once their page has gone.
+    @MainActor func open(_ person: Person, returnFocus: @escaping () -> Void) {
+        guard let navigation, let profile else { return }
+        navigation.openPage(of: person, making: { profile.makePersonDetail(for: person) }, returnFocus: returnFocus)
     }
 
     static func == (lhs: Self, rhs: Self) -> Bool {
