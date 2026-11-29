@@ -30,6 +30,11 @@ final class FakePlaybackEngine: PlaybackEngine {
     var loadFailure: String?
     /// Whether it comes out of a seek playing, as AetherEngine can.
     var playsAfterSeeking = false
+    /// Where it was asked to seek to, in order.
+    private(set) var seeks: [Duration] = []
+    /// Whether it lets go of seeks, staying where it is, as AetherEngine does of one made just as it
+    /// starts playing.
+    var ignoresSeeks = false
     /// Holds `load` until `finishLoading()`, saying it's paused meanwhile, as AetherEngine does while the
     /// TV switches modes.
     var holdsLoad = false
@@ -83,6 +88,8 @@ final class FakePlaybackEngine: PlaybackEngine {
     }
 
     func seek(to position: Duration) async {
+        seeks.append(position)
+        guard !ignoresSeeks else { return }
         currentTime = position
         if playsAfterSeeking { status = .playing }
     }

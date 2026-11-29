@@ -23,6 +23,14 @@ import SwiftUI
 /// background, it pauses. While a caption style has focus in a menu, how subtitles would look with it
 /// shows near the top, as in the system player. Closing stops playback at once, rather than once the
 /// player has faded away, and lets go of the media.
+///
+/// While playback is in a segment the server marked, such as an intro, whose kind Settings has offer a
+/// button, the skip button (`PlayerSkipButtonView`) shows while the controls are hidden, as the system
+/// player's contextual actions do, with focus: Select skips, Play/Pause pauses and the controls come
+/// back over it, Menu puts it away until the controls next hide, Down opens the info panel, and any
+/// other move brings up the controls, focus going to the transport bar. With the controls up, it waits
+/// at the trailing end of the info panel's tabs (the owner's call: the system player hides it then):
+/// Down from the transport bar moves to it, Up from it goes back, and Down from it opens the panel.
 struct PlayerView: View {
     let viewModel: PlayerViewModel
     /// Closes the player.
@@ -35,6 +43,11 @@ struct PlayerView: View {
     /// Whether focus is on the menus, or in one: the screen-sized button can't take it then, or tvOS
     /// moves focus there from them, since it's all around them.
     @State private var isOnMenus = false
+    /// Whether focus is on the skip button among the tabs, with only the controls up. Neither the
+    /// screen-sized button nor the menus can take it then, so Up reaches the skip button's own move
+    /// command, which puts focus back on the transport bar: moved there by tvOS, the screen-sized
+    /// button would have had the same Up, and gone on to the menus.
+    @State private var isOnSkip = false
     /// How far up from the bottom of the screen the controls reach.
     @State private var controlsHeight: CGFloat = 0
     /// How subtitles would look with the caption style that has focus in a menu, if one has.
@@ -64,7 +77,8 @@ struct PlayerView: View {
                 Color.black
             }
             .buttonStyle(ScreenButtonStyle())
-            .disabled(isOnMenus || isInPanel)
+            // Nor while the skip button has focus, which nothing else can take then.
+            .disabled(isOnMenus || isInPanel || viewModel.showsSkipButton || isOnSkip)
             .focused($focus, equals: .screen)
             .onMoveCommand(perform: moved)
             Group {
@@ -105,7 +119,7 @@ struct PlayerView: View {
                     isInteracting: isScrubbingInteractively,
                     rubberBand: rubberBand,
                     isBarFocused: !isOnMenus,
-                    isInfoUp: viewModel.showsInfo || isInPanel,
+                    keepsMenusOut: viewModel.showsInfo || isInPanel || isOnSkip,
                     focus: $focus,
                     previewStyle: $previewStyle,
                     onLeaveMenus: leaveMenus,
@@ -136,19 +150,21 @@ struct PlayerView: View {
             }
             .animation(MediaDetailPageView.Metrics.panelMotion, value: openStatsColumn)
             .zIndex(1)
+            skipButton
         }
         .animation(Metrics.previewFade, value: previewStyle)
         .background {
             RemoteReader(
-                reads: !isOnMenus && !isInPanel && !viewModel.showsInfo,
+                // With focus on the skip button among the tabs, clicks and swipes are its moves.
+                reads: !isOnMenus && !isInPanel && !viewModel.showsInfo && !isOnSkip,
                 scrubs: viewModel.isScrubbing,
                 marker: { viewModel.playbackProgress },
                 onBegan: swipeBegan,
                 onMoved: viewModel.scrub(to:),
                 onInteractingChanged: { isScrubbingInteractively = $0 },
                 onRubberBand: { rubberBand = $0 },
-                onClick: viewModel.click(_:),
-                onHold: viewModel.hold(_:),
+                onClick: clicked(_:),
+                onHold: held(_:),
                 onSwipeDown: openInfo
             )
         }
@@ -178,6 +194,12 @@ struct PlayerView: View {
         .onChange(of: viewModel.isStopRequested) { _, stops in
             if stops { close() }
         }
+        .onChange(of: viewModel.showsSkipButton) { _, shows in
+            skipButtonMoved(shows: shows)
+        }
+        .onChange(of: viewModel.showsSkipInControls) { _, shows in
+            if !shows { skipLeftControls() }
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { viewModel.enteredBackground() }
         }
@@ -206,9 +228,78 @@ struct PlayerView: View {
                 let next = PanelMetrics.contentHeight(showing: contentHeight, measured: height, isAnotherTab: tab != contentHeightTab)
                 contentHeightTab = tab
                 if next != contentHeight { contentHeight = next }
-            }
+            },
+            skipTitle: viewModel.showsSkipInControls ? viewModel.skipTitle : nil,
+            skipTakesFocus: isInPanel && openStatsColumn == nil || isOnSkip,
+            onSkip: viewModel.skipSegment,
+            onLeaveSkip: leaveSkip
         )
         .offset(x: PlayerControlsView.Metrics.sideInset, y: PanelMetrics.closedTop)
+    }
+
+    /// The skip button, such as "Skip Intro", at the bottom trailing corner while playback is in a
+    /// segment whose kind offers one, showing only while the controls are hidden. It arrives as it is,
+    /// shown or not, and fades as it goes, as the system's contextual actions do.
+    @ViewBuilder private var skipButton: some View {
+        if let title = viewModel.skipTitle {
+            PlayerSkipButtonView(title: title, isShown: viewModel.showsSkipButton, focus: $focus, action: viewModel.skipSegment)
+                .padding(.trailing, PlayerSkipButtonView.Metrics.trailingInset)
+                .padding(.bottom, PlayerSkipButtonView.Metrics.bottomInset)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                .transition(.asymmetric(insertion: .identity, removal: .opacity.animation(PlayerSkipButtonView.Metrics.fade)))
+                .onMoveCommand(perform: skipButtonMoveCommand)
+        }
+    }
+
+    /// A move on the skip button at the corner: Down opens the info panel, as it does from anywhere, and
+    /// any other move brings up the controls, focus going to the transport bar as the button goes to
+    /// wait among the tabs.
+    private func skipButtonMoveCommand(_ direction: MoveCommandDirection) {
+        if direction == .down, viewModel.info != nil {
+            openInfo()
+        } else {
+            viewModel.showControls()
+        }
+    }
+
+    /// Down from the transport bar, with a segment to skip: focus moves to the skip button among the
+    /// tabs, once nothing else can take it.
+    private func moveToSkip() {
+        isOnSkip = true
+        viewModel.showControls()
+        Task { focus = .skipInControls }
+    }
+
+    /// Up from the skip button among the tabs, or Menu on it: back to the transport bar.
+    private func leaveSkip() {
+        isOnSkip = false
+        viewModel.showControls()
+        Task { focus = .screen }
+    }
+
+    /// The skip button among the tabs has gone: skipped, the segment over, or the controls hidden.
+    /// Focus on it goes to the chosen tab in the open panel, else to the transport bar, unless the skip
+    /// button at the corner is taking it, with the controls gone.
+    private func skipLeftControls() {
+        let hadFocus = focus == .skipInControls || isOnSkip
+        isOnSkip = false
+        guard hadFocus, !viewModel.showsSkipButton else { return }
+        if isInPanel, let tab = viewModel.info?.selectedTab {
+            focus = .tab(tab)
+        } else {
+            Task { focus = .screen }
+        }
+    }
+
+    /// The skip button has come or gone, with the controls or on its own. Focus goes to it as it comes,
+    /// as the system's does, once it can take it, and back to the screen-sized button as it goes, once
+    /// that can take it again.
+    private func skipButtonMoved(shows: Bool) {
+        if shows {
+            Task { focus = .skipButton }
+        } else if focus == .skipButton || focus == nil {
+            Task { focus = .screen }
+        }
     }
 
     /// How the darkened bottom, the transport bar and the info panel's tabs come and go: quickly as the
@@ -224,6 +315,11 @@ struct PlayerView: View {
     /// it waits.
     private func moved(_ direction: MoveCommandDirection) {
         guard !viewModel.showsInfo, !isInPanel else { return }
+        // With the controls up and a segment to skip, Down reaches the skip button among the tabs first.
+        if direction == .down, viewModel.showsControls, viewModel.showsSkipInControls {
+            moveToSkip()
+            return
+        }
         if direction == .down, !viewModel.isScrubbing, viewModel.info != nil {
             openInfo()
             return
@@ -259,6 +355,7 @@ struct PlayerView: View {
             guard move == panelMoves else { return }
             if open {
                 isInPanel = true
+                isOnSkip = false
                 await settleFocus(on: .tab(viewModel.info?.selectedTab ?? .info), after: move)
             } else {
                 showsOverview = false
@@ -325,8 +422,28 @@ struct PlayerView: View {
         return viewModel.showsControls ? controlsHeight + Metrics.subtitlesClearance : 0
     }
 
-    /// A swipe picks a spot while paused, and otherwise shows the controls. Gives where the spot is, if
-    /// it's picking one.
+    /// A click skips, or moves the spot, as `PlayerViewModel.click(_:)` says, except on the skip button
+    /// at the corner, where it only brings up the controls: SwiftUI's move commands don't hear clicks on
+    /// an Apple TV, so the button's own can't.
+    private func clicked(_ direction: PlayerViewModel.Direction) {
+        if viewModel.showsSkipButton {
+            viewModel.showControls()
+        } else {
+            viewModel.click(direction)
+        }
+    }
+
+    /// Holding a click drives the needle, except on the skip button at the corner, as `clicked(_:)`.
+    private func held(_ direction: PlayerViewModel.Direction) {
+        if viewModel.showsSkipButton {
+            viewModel.showControls()
+        } else {
+            viewModel.hold(direction)
+        }
+    }
+
+    /// A swipe picks a spot while paused, and otherwise shows the controls, the skip button at the corner
+    /// going to wait among the tabs. Gives where the spot is, if it's picking one.
     private func swipeBegan() -> Double? {
         if viewModel.isPaused {
             viewModel.beginScrubbing()
@@ -337,7 +454,10 @@ struct PlayerView: View {
     }
 
     private func back() {
-        if let openStatsColumn {
+        if viewModel.showsSkipButton {
+            // It goes, until the controls next hide, playback and the controls as they are.
+            viewModel.putAwaySkipButton()
+        } else if let openStatsColumn {
             closeStatsColumn(openStatsColumn)
         } else if showsOverview {
             closeOverview()
@@ -345,6 +465,8 @@ struct PlayerView: View {
             viewModel.hideInfo()
         } else if viewModel.openMenuRoot != nil {
             viewModel.goBackInMenu()
+        } else if isOnSkip {
+            leaveSkip()
         } else if viewModel.isScrubbing {
             // The spot collapses back into where playback paused as the preview goes.
             var transaction = Transaction(animation: PlayerControlsView.Metrics.scrubbingEnds)
@@ -387,6 +509,10 @@ extension PlayerView {
         case person(String)
         /// A column of the Stats tab, by its title.
         case statsColumn(String)
+        /// The skip button, such as "Skip Intro", at the corner with the controls hidden.
+        case skipButton
+        /// The skip button at the end of the info panel's tabs, with the controls.
+        case skipInControls
     }
 
     /// An action on the info panel's Info tab.
