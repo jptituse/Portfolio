@@ -138,6 +138,22 @@ public final class PlayerViewModel: Identifiable {
     private var failure: String?
     /// Whether it's still starting: from `start()` until it's asked to play.
     private var isStarting = false
+    /// The parts of the media its server has marked, such as its intro, once it's said, in the order
+    /// they play.
+    @ObservationIgnored private var segments: [MediaSegment] = []
+    @ObservationIgnored private let findSegments: ((PlaybackSource) async -> [MediaSegment])?
+    @ObservationIgnored private var loadingSegments: Task<Void, Never>?
+    /// Where playback had got to by playing, as last followed, or where a seek took it: playback moving
+    /// on from there into a segment plays into it, rather than landing in it.
+    @ObservationIgnored private var segmentCursor: Duration?
+    /// The segments skipped by themselves (`SegmentSkipping.automatic`), which aren't again.
+    @ObservationIgnored private var skippedSegments: Set<MediaSegment> = []
+    /// The skip by itself on its way, and how many times it's been made, until playback is seen past it.
+    @ObservationIgnored private var automaticSkip: (segment: MediaSegment, attempts: Int)?
+    /// The segment playback is in whose kind offers a button to skip it, while it is.
+    private var skippableSegment: MediaSegment?
+    /// Whether Menu has put the skip button away, until the controls next hide.
+    private var isSkipButtonPutAway = false
 
     /// - Parameters:
     ///   - makeEngine: the engine to play it in.
@@ -163,6 +179,8 @@ public final class PlayerViewModel: Identifiable {
     ///   - pipeline: loads those pictures.
     ///   - info: what the info panel shows of it.
     ///   - infoTimeout: how long the info panel stays open without a press.
+    ///   - segments: finds the parts of what a source plays that its server has marked, such as its
+    ///     intro, to skip as `playbackDefaults` says, once it plays.
     init(
         title: String,
         subtitle: String? = nil,
@@ -184,10 +202,12 @@ public final class PlayerViewModel: Identifiable {
         trickplay: ((PlaybackSource) async -> Trickplay?)? = nil,
         pipeline: ImagePipeline = .shared,
         info: PlayerInfoViewModel? = nil,
-        infoTimeout: Duration = PlayerViewModel.infoTimeout
+        infoTimeout: Duration = PlayerViewModel.infoTimeout,
+        segments: ((PlaybackSource) async -> [MediaSegment])? = nil
     ) {
         self.info = info
         self.infoTimeout = infoTimeout
+        self.findSegments = segments
         self.findTrickplay = trickplay
         self.pipeline = pipeline
         self.title = title
@@ -225,15 +245,26 @@ public final class PlayerViewModel: Identifiable {
     static let originalStyleID = "original"
 
     /// Plays `source` as it is from the beginning, such as a test video, with nothing to ask a server
-    /// first.
+    /// first: `segments` are its marked parts, skipped as `playbackDefaults` says.
     public convenience init(
         title: String,
         source: PlaybackSource,
         info: PlayerInfoViewModel? = nil,
         infoTimeout: Duration = PlayerViewModel.infoTimeout,
+        playbackDefaults: PlaybackDefaults = PlaybackDefaults(),
+        segments: [MediaSegment] = [],
         makeEngine: () throws -> any PlaybackEngine
     ) {
-        self.init(title: title, makeEngine: makeEngine, source: { _ in source }, describe: { _ in "Couldn't open \(title)." }, info: info, infoTimeout: infoTimeout)
+        self.init(
+            title: title,
+            makeEngine: makeEngine,
+            source: { _ in source },
+            describe: { _ in "Couldn't open \(title)." },
+            playbackDefaults: playbackDefaults,
+            info: info,
+            infoTimeout: infoTimeout,
+            segments: { _ in segments }
+        )
     }
 
     /// What it's doing.
@@ -318,6 +349,7 @@ public final class PlayerViewModel: Identifiable {
                 }
                 if let reportStarted { send { await reportStarted(found, position) } }
                 startReportingProgress()
+                loadSegments(of: found, playingFrom: position)
                 info?.load()
                 if let findTrickplay {
                     trickplay = await findTrickplay(found)
@@ -421,7 +453,8 @@ public final class PlayerViewModel: Identifiable {
     /// How many steps the bar moves in: more than a TV's bar has points.
     nonisolated static let barSteps = 2_000
 
-    /// Keeps `shownTime` and `lastPosition` as the engine plays.
+    /// Keeps `shownTime` and `lastPosition` as the engine plays, and follows playback through the
+    /// segments the server has marked.
     private func followPlayback() {
         let times = Observations { @MainActor [weak self] in
             self?.engine?.currentTime
@@ -432,6 +465,8 @@ public final class PlayerViewModel: Identifiable {
                 if let status = engine?.status, Self.saysWherePlaybackIs(status) { lastPosition = time }
                 if let length = engine?.duration, length > .zero, length != knownDuration { knownDuration = length }
                 if Self.shows(time, otherwiseThan: shownTime, in: duration) { shownTime = time }
+                // Not on the way somewhere: a seek says where it's going itself.
+                if let status = engine?.status, Self.saysWherePlaybackIs(status), seekTarget == nil { followSegments(playingTo: time) }
             }
         }
     }
@@ -483,9 +518,11 @@ public final class PlayerViewModel: Identifiable {
         if showsInfo { scheduleClosingInfo() }
     }
 
+    /// Hides the controls. A skip button put away comes back with them gone.
     public func hideControls() {
         hidingControls?.cancel()
         if showsControls { showsControls = false }
+        if isSkipButtonPutAway { isSkipButtonPutAway = false }
     }
 
     /// Keeps the controls up while `held`, such as while focus is on their menus, then counts down to
@@ -589,6 +626,7 @@ public final class PlayerViewModel: Identifiable {
     private func seek(to target: Duration) -> Task<Void, Never> {
         guard let engine else { return Task {} }
         seekTarget = target
+        landInSegments(at: target)
         return Task { [weak self] in
             await engine.seek(to: target)
             guard let self, self.seekTarget == target else { return }
@@ -887,6 +925,121 @@ public final class PlayerViewModel: Identifiable {
             guard let index = all.firstIndex(of: rate) else { return self }
             let next = min(max(index + (direction == .forward ? 1 : -1), 0), all.count - 1)
             return Drive(rate: all[next])
+        }
+    }
+
+    // MARK: Segments
+
+    /// What the skip button says while playback is in a segment whose kind offers one, such as "Skip
+    /// Intro", else nil.
+    public var skipTitle: String? {
+        skippableSegment.map { Self.skipTitle(for: $0.kind) }
+    }
+
+    /// Whether the skip button shows: while there's a segment to skip, and only while the controls are
+    /// hidden, as the system player shows its contextual actions, unless Menu has put it away.
+    public var showsSkipButton: Bool {
+        skippableSegment != nil && !showsControls && !isSkipButtonPutAway
+    }
+
+    /// The skip button: plays from the end of the segment playback is in, telling the server, as Start
+    /// Over does.
+    public func skipSegment() {
+        guard let segment = skippableSegment else { return }
+        isPausedUntouched = false
+        seek(to: duration > .zero ? min(segment.end, duration) : segment.end)
+        sendProgress()
+    }
+
+    /// Menu on the skip button: it goes, until the controls next hide, as the system player's contextual
+    /// actions do.
+    public func putAwaySkipButton() {
+        guard showsSkipButton else { return }
+        isSkipButtonPutAway = true
+    }
+
+    /// Asks for the segments of `source` once it plays, in the background, so playing never waits for
+    /// them, then follows playback through them from where it is. Playback starting at `position`
+    /// plays into a segment that starts there.
+    private func loadSegments(of source: PlaybackSource, playingFrom position: Duration) {
+        guard let findSegments else { return }
+        segmentCursor = position
+        loadingSegments = Task { [weak self] in
+            let found = await findSegments(source)
+            guard let self, !Task.isCancelled, !found.isEmpty else { return }
+            segments = found
+            if let seekTarget {
+                landInSegments(at: seekTarget)
+            } else {
+                followSegments(playingTo: playbackPosition)
+            }
+        }
+    }
+
+    /// Playback has played on to `time`: a segment it has just played into from before its start, of a
+    /// kind skipped by itself, is skipped, once; and the skip button follows the segment playback is in.
+    /// It skips only while the engine says it plays.
+    private func followSegments(playingTo time: Duration) {
+        guard !segments.isEmpty else { return }
+        let isPlaying = engine?.status == .playing
+        if let skip = automaticSkip, isPlaying {
+            automaticSkip = nil
+            // Still in it: the engine let go of the seek, as AetherEngine does of one made just as it
+            // starts playing. Again, a few times at most.
+            if skip.segment.contains(time), skip.attempts < Self.automaticSkipAttempts {
+                skipAutomatically(skip.segment, attempts: skip.attempts + 1)
+                return
+            }
+        }
+        if isPlaying, let cursor = segmentCursor, let entered = segments.first(where: { segment in
+            playbackDefaults.skipping(segment.kind) == .automatic && !skippedSegments.contains(segment)
+                && cursor <= segment.start && segment.contains(time)
+        }) {
+            skippedSegments.insert(entered)
+            skipAutomatically(entered, attempts: 1)
+            sendProgress()
+            return
+        }
+        segmentCursor = time
+        showSkipButton(at: time)
+    }
+
+    /// Plays from the end of `segment`, which playback has played into, making sure it gets there.
+    private func skipAutomatically(_ segment: MediaSegment, attempts: Int) {
+        seek(to: duration > .zero ? min(segment.end, duration) : segment.end)
+        automaticSkip = (segment, attempts)
+    }
+
+    /// How many times a skip by itself is made before it's left: AetherEngine let go of one made as it
+    /// started playing, but took the next.
+    nonisolated static let automaticSkipAttempts = 3
+
+    /// A seek is taking playback to `target`: landing there isn't playing into a segment, so nothing is
+    /// skipped by itself, and a skip by itself on its way is overtaken; the skip button follows it at
+    /// once. So it is before the segments have come.
+    private func landInSegments(at target: Duration) {
+        automaticSkip = nil
+        segmentCursor = target
+        showSkipButton(at: target)
+    }
+
+    /// The skip button for the segment playback at `time` is in, whose kind offers one, if any. Each new
+    /// one shows even if Menu put the last away.
+    private func showSkipButton(at time: Duration) {
+        let skippable = segments.first { playbackDefaults.skipping($0.kind) == .button && $0.contains(time) }
+        guard skippable != skippableSegment else { return }
+        skippableSegment = skippable
+        if isSkipButtonPutAway { isSkipButtonPutAway = false }
+    }
+
+    /// "Skip Intro", and the like.
+    static func skipTitle(for kind: MediaSegmentKind) -> String {
+        switch kind {
+        case .intro: "Skip Intro"
+        case .recap: "Skip Recap"
+        case .preview: "Skip Preview"
+        case .commercial: "Skip Commercial"
+        case .credits: "Skip Credits"
         }
     }
 
@@ -1408,6 +1561,7 @@ public final class PlayerViewModel: Identifiable {
         driving?.cancel()
         clearingSkipHint?.cancel()
         loadingPreview?.cancel()
+        loadingSegments?.cancel()
         followingPlayback?.cancel()
         loading?.cancel()
         changingStream?.cancel()
