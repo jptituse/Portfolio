@@ -274,6 +274,7 @@ public final class PlayerViewModel: Identifiable {
                 let found = try await Self.startingTracks(in: first, playbackDefaults, source: source, stopTranscoding: stopTranscoding)
                 let position = await startPosition()
                 try Task.checkCancellation()
+                self?.lastPosition = position
                 try await engine.load(found, startingAt: position)
                 engine.play()
                 guard let self else { return }
@@ -354,9 +355,28 @@ public final class PlayerViewModel: Identifiable {
     }
 
     /// Where playback is exactly, or where a seek is taking it, whatever spot scrubbing has picked: what
-    /// the server hears, and where another stream starts.
+    /// the server hears, and where another stream starts. While the engine opens a stream, or once it
+    /// has failed, it's where playback was last (`lastPosition`), since the engine's time can say the
+    /// start then.
     private var playbackPosition: Duration {
-        seekTarget ?? engine?.currentTime ?? .zero
+        if let seekTarget { return seekTarget }
+        guard let engine, Self.saysWherePlaybackIs(engine.status) else { return lastPosition }
+        return engine.currentTime
+    }
+
+    /// Where the engine last said playback was while it played, paused or waited for media, else where
+    /// it started. AetherEngine clears its clock as it opens a stream, as it does again on the way back
+    /// from the background, and keeps it cleared if the stream doesn't open, such as when the network
+    /// isn't back yet: a report of that put where the user got to back at the start.
+    @ObservationIgnored private var lastPosition = Duration.zero
+
+    /// Whether an engine `status` says where playback is: not while it opens a stream, has failed or
+    /// has nothing open.
+    private nonisolated static func saysWherePlaybackIs(_ status: PlaybackStatus) -> Bool {
+        switch status {
+        case .playing, .paused, .buffering, .ended: true
+        case .idle, .loading, .failed: false
+        }
     }
 
     /// Whether the controls would show `time` otherwise than `shown`, in media `duration` long: in
@@ -370,7 +390,7 @@ public final class PlayerViewModel: Identifiable {
     /// How many steps the bar moves in: more than a TV's bar has points.
     nonisolated static let barSteps = 2_000
 
-    /// Keeps `shownTime` as the engine plays.
+    /// Keeps `shownTime` and `lastPosition` as the engine plays.
     private func followPlayback() {
         let times = Observations { @MainActor [weak self] in
             self?.engine?.currentTime
@@ -378,6 +398,7 @@ public final class PlayerViewModel: Identifiable {
         followingPlayback = Task { [weak self] in
             for await time in times {
                 guard let self, let time else { return }
+                if let status = engine?.status, Self.saysWherePlaybackIs(status) { lastPosition = time }
                 if let length = engine?.duration, length > .zero, length != knownDuration { knownDuration = length }
                 if Self.shows(time, otherwiseThan: shownTime, in: duration) { shownTime = time }
             }

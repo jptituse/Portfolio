@@ -7,7 +7,8 @@ import SwiftUI
 /// more as it's scrolled. Selecting a poster grows it straight into the item's full-screen card, and
 /// Back shrinks it back onto the poster (`MediaCardExpansionViewModel`). Back from a poster goes to
 /// the sidebar item showing; Back from the sidebar items brings in the sidebar, as usual. The library
-/// loads again each time it's shown.
+/// loads again each time it's shown, and as the app comes back from the background, the grid waiting
+/// while a card has grown out of it.
 struct LibraryView: View {
     let viewModel: LibraryViewModel
     /// Whether this library is the section on screen. Sections stay alive while another one shows.
@@ -16,6 +17,8 @@ struct LibraryView: View {
     let onPlay: PlayAction
 
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.isPlayerUp) private var isPlayerUp
+    @Environment(\.scenePhase) private var scenePhase
     /// The screen's safe area, which the grid runs past to the edges.
     @State private var safeArea = EdgeInsets()
     @FocusState private var focus: LibraryFocus?
@@ -82,6 +85,11 @@ struct LibraryView: View {
         .task(id: isShowing) {
             if isShowing { await viewModel.load() }
         }
+        .onChange(of: scenePhase) { _, phase in
+            Task { await viewModel.scenePhaseChanged(to: phase, isShowing: isShowing) }
+        }
+        // A card shrinks back onto its poster, which mustn't move meanwhile.
+        .onChange(of: expansion.card != nil || isPlayerUp, initial: true) { _, holds in viewModel.holdsItems = holds }
     }
 }
 

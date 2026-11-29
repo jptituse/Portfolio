@@ -102,6 +102,10 @@ final class HomeBannerViewModel {
         guard items != self.items else { return }
         let showing = current?.id
         self.items = items
+        // Cards made already show the items as they loaded now, such as where the user got to elsewhere.
+        for item in items {
+            if let card = cards[item.id], card.item != item { card.item = item }
+        }
         index = items.firstIndex { $0.id == showing } ?? 0
         incomingIndex = nil
         incomingHasSlidIn = false

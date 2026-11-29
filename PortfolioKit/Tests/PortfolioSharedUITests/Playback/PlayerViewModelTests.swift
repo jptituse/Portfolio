@@ -254,6 +254,55 @@ struct PlayerViewModelTests {
         #expect(reports.stopped.map(\.position) == [.seconds(5_400)])
     }
 
+    @Test func reportsWherePlaybackWasOnceTheEngineFailsToOpenItAgain() async {
+        let player = player(startingAt: .seconds(1_800), progressInterval: .milliseconds(20)) { stream }
+        player.start()
+        await waitUntil { engine.isPlaying }
+        engine.currentTime = .seconds(2_400)
+        await waitUntil { player.position == .seconds(2_400) }
+
+        // As AetherEngine opening the file again on the way back from the background, before the network
+        // is back: it clears its clock, and the file doesn't open.
+        engine.status = .loading
+        engine.currentTime = .zero
+        engine.status = .failed("Couldn't open the file.")
+        let reported = reports.progress.count
+        await waitUntil { reports.progress.count >= reported + 2 }
+        player.close()
+        await waitUntil { !reports.stopped.isEmpty }
+
+        #expect(reports.progress.dropFirst(reported).allSatisfy { $0.position == .seconds(2_400) })
+        #expect(reports.stopped.map(\.position) == [.seconds(2_400)])
+    }
+
+    @Test func reportsWherePlaybackWasWhileTheEngineOpensItAgain() async {
+        let player = player(startingAt: .seconds(1_800)) { stream }
+        player.start()
+        await waitUntil { engine.isPlaying }
+        engine.currentTime = .seconds(1_850)
+        await waitUntil { player.position == .seconds(1_850) }
+
+        engine.status = .loading
+        engine.currentTime = .zero
+        player.close()
+        await waitUntil { !reports.stopped.isEmpty }
+
+        #expect(reports.stopped.map(\.position) == [.seconds(1_850)])
+    }
+
+    @Test func reportsWhereItStartedUntilTheEngineSaysWherePlaybackIs() async {
+        let player = player(startingAt: .seconds(1_800)) { stream }
+        player.start()
+        await waitUntil { engine.isPlaying }
+
+        // Its clock not there yet, the engine opens it again.
+        engine.status = .loading
+        player.close()
+        await waitUntil { !reports.stopped.isEmpty }
+
+        #expect(reports.stopped.map(\.position) == [.seconds(1_800)])
+    }
+
     @Test func closesOnce() async {
         let player = player { stream }
         player.start()
@@ -946,6 +995,22 @@ struct PlayerViewModelTests {
         let item = MediaItem(id: arrival.id, name: "Arrival", kind: .movie, userData: UserData(playbackPosition: .seconds(600)))
 
         let player = profile.makePlayer(for: item, from: .resuming) { engine }
+        player.start()
+        await waitUntil { engine.isPlaying }
+
+        #expect(engine.loads.map(\.position) == [.seconds(25 * 60)])
+    }
+
+    @Test func playResumesWhereTheServerSaysEvenWhenTheCardHadNowhereToResumeFrom() async throws {
+        var arrival = MockJellyfinServer.Item(name: "Arrival")
+        arrival.watchedMinutes = 25
+        let mock = MockJellyfinServer(items: [arrival])
+        let profile = try await profile(on: mock)
+        // Loaded before they played it on another TV.
+        let card = MediaCardViewModel(item: MediaItem(id: arrival.id, name: "Arrival", kind: .movie))
+        #expect(!card.canResume)
+
+        let player = profile.makePlayer(for: card.item, from: card.playStart) { engine }
         player.start()
         await waitUntil { engine.isPlaying }
 

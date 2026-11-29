@@ -1,11 +1,13 @@
 import Observation
 import PortfolioShared
 import PortfolioSharedJellyfinClient
+import SwiftUI
 
 /// The open profile's Home: a banner of what was added most recently, or of the collection or playlist
 /// the profile chose in Settings (its Hero), then Continue Watching (what they're partway through, and
 /// the next episode of each show they're watching), then the latest of each library. It loads again
-/// each time it's shown, so it keeps up with the server and with Settings.
+/// each time it's shown, and as the app comes back from the background, so it keeps up with the server
+/// and with Settings.
 @MainActor
 @Observable
 public final class HomeViewModel {
@@ -33,6 +35,20 @@ public final class HomeViewModel {
     @ObservationIgnored private let preferences: ProfilePreferences?
     /// The load under way. It's Home's own, so the view that asked for it going away doesn't cancel it.
     @ObservationIgnored private var loading: Task<Void, Never>?
+    /// Whether what Home shows stays as it is for now, its banner and rows both: while something is open
+    /// over it, such as a row, a card or an item's page, while the banner moves or shows its item's
+    /// details, and while something plays over it. `MediaBrowsingView` takes new rows by identity, and
+    /// rows replaced then would build it again around what's open. What loads meanwhile waits (`held`),
+    /// and shows once Home is free.
+    @ObservationIgnored public var holdsRows = false {
+        didSet {
+            guard !holdsRows, let held else { return }
+            self.held = nil
+            show(held.bannerItems, held.groups)
+        }
+    }
+    @ObservationIgnored private var held: (bannerItems: [MediaItem], groups: [RelatedMediaGroup])?
+    @ObservationIgnored private var backgroundReturn = BackgroundReturn()
 
     init(client: JellyfinServerClient, session: UserSession?, userDataUpdates: UserDataUpdates? = nil, preferences: ProfilePreferences? = nil) {
         self.client = client
@@ -50,6 +66,15 @@ public final class HomeViewModel {
     /// stay empty. So the load carries on, whatever happens to the caller.
     public func load() async {
         await startLoading().value
+    }
+
+    /// The app's scene went to `phase`. Back from the background, Home loads again if it's showing, and
+    /// returns once it has: it may be hours later, with things watched elsewhere and added since. A
+    /// moment's interruption, such as a system alert, which only makes the app inactive, isn't a trip
+    /// there. A Home that isn't showing loads as it's next shown.
+    public func scenePhaseChanged(to phase: ScenePhase, isShowing: Bool) async {
+        guard backgroundReturn.phaseChanged(to: phase), isShowing else { return }
+        await load()
     }
 
     private func startLoading() -> Task<Void, Never> {
@@ -81,16 +106,25 @@ public final class HomeViewModel {
             let latest = await latestRows(for: try await libraries, leavingOut: await leftOut, session: session)
             let bannerItems = try await banner
             let groups = (continueWatching.map { [$0] } ?? []) + latest
-            // Unchanged rows stay as they are, so the browsing view keeps its place.
-            if bannerItems != self.bannerItems { self.bannerItems = bannerItems }
-            if groups != self.groups { self.groups = groups }
-            message = bannerItems.isEmpty && groups.isEmpty ? String(localized: "Nothing has been added to your libraries yet.") : nil
+            if holdsRows, !(self.bannerItems.isEmpty && self.groups.isEmpty) {
+                held = (bannerItems, groups)
+            } else {
+                held = nil
+                show(bannerItems, groups)
+            }
             canRetry = false
         } catch {
             // Rows already showing stay, with why they couldn't be brought up to date.
             message = LoadingFailure.message(for: error, server: session.server.name, activity: "loading what's new")
             canRetry = true
         }
+    }
+
+    private func show(_ bannerItems: [MediaItem], _ groups: [RelatedMediaGroup]) {
+        // Unchanged rows stay as they are, so the browsing view keeps its place.
+        if bannerItems != self.bannerItems { self.bannerItems = bannerItems }
+        if groups != self.groups { self.groups = groups }
+        message = bannerItems.isEmpty && groups.isEmpty ? String(localized: "Nothing has been added to your libraries yet.") : nil
     }
 
     /// The items the banner goes through for the profile's Hero.

@@ -19,6 +19,7 @@ struct MediaBrowsingView<Header: View>: View {
     let scrollToTopRequests: Int
     let showsRows: Bool
     let canScroll: Bool
+    let onOpenChange: ((Bool) -> Void)?
 
     @State private var viewModel: MediaBrowsingViewModel
     @FocusState private var focus: BrowsingFocus?
@@ -40,6 +41,9 @@ struct MediaBrowsingView<Header: View>: View {
     ///   - canScroll: whether the view scrolls, including to show what gets focus.
     ///   - onPlay: plays an item, as its card's actions ask, and resuming from Continue Watching.
     ///     Without it, nothing plays, as on the sample rows.
+    ///   - onOpenChange: told whether a row is open, from a poster's selection until its cards have
+    ///     closed back onto it, a card at full screen and the pages over it included: new rows then would
+    ///     build the view again around them.
     init(
         groups: [RelatedMediaGroup],
         images: (any MediaImageResolver)? = nil,
@@ -49,6 +53,7 @@ struct MediaBrowsingView<Header: View>: View {
         showsRows: Bool = true,
         canScroll: Bool = true,
         onPlay: PlayAction? = nil,
+        onOpenChange: ((Bool) -> Void)? = nil,
         @ViewBuilder header: () -> Header
     ) {
         _viewModel = State(initialValue: MediaBrowsingViewModel(groups: groups, images: images, userDataUpdates: userDataUpdates, onPlay: onPlay))
@@ -56,6 +61,7 @@ struct MediaBrowsingView<Header: View>: View {
         self.scrollToTopRequests = scrollToTopRequests
         self.showsRows = showsRows
         self.canScroll = canScroll
+        self.onOpenChange = onOpenChange
         self.header = header()
     }
 
@@ -107,7 +113,9 @@ struct MediaBrowsingView<Header: View>: View {
         }
         .onChange(of: openGroup == nil) { _, isClosed in
             if isClosed { viewModel.groupDidClose() }
+            onOpenChange?(!isClosed)
         }
+        .onDisappear { onOpenChange?(false) }
     }
 
     private var browsing: some View {
