@@ -1,9 +1,10 @@
 import Observation
+import PortfolioShared
 import PortfolioSharedUI
 import SwiftUI
 
 /// The sidebar's sections, which one is on screen, whether the sidebar is showing, and the item pages
-/// open over the section.
+/// and people's pages open over the section.
 ///
 /// The sidebar lists Search and Home, then an entry for each standard kind of library the profile
 /// has (Movies, TV Shows and so on), then a separator, then libraries on their own, and Settings last.
@@ -45,14 +46,15 @@ final class MainNavigationViewModel {
     }
 
     /// The item pages over the section, the one showing last: one from a full-screen card, and one more
-    /// for each similar item opened from a page. The last may be built ahead and hidden, for the
-    /// full-screen card showing, so Information or Down only reveals it: built as it opened, it held
+    /// for each similar item opened from a page, and a person's page for each person opened from a
+    /// page's Cast & Crew or Search. The last may be built ahead and hidden, for the full-screen card
+    /// showing, or the person focus rests on, so opening it only reveals it: built as it opened, it held
     /// up the scroll.
     private(set) var detailPages: [DetailPage] = []
 
-    /// An item page, and how to give focus back to the full-screen card it opens from.
+    /// An item's page or a person's, and how to give focus back to what it opens from.
     struct DetailPage: Identifiable {
-        let viewModel: MediaDetailViewModel
+        let content: Content
         /// Whether it's showing, rather than built ahead, hidden.
         var isRevealed = false
         /// The card's action that had focus as it opened, which the page's starts on.
@@ -64,7 +66,44 @@ final class MainNavigationViewModel {
         /// in place as it fades out (`isLeaving`).
         var opacity = 1.0
         var isLeaving = false
-        var id: MediaDetailViewModel.ID { viewModel.id }
+
+        /// What a page shows: an item, below its full-screen card, or a person.
+        enum Content {
+            case item(MediaDetailViewModel)
+            case person(PersonDetailViewModel)
+        }
+
+        init(viewModel: MediaDetailViewModel, destination: MediaDetailDestination) {
+            content = .item(viewModel)
+            self.destination = destination
+        }
+
+        init(person: PersonDetailViewModel) {
+            content = .person(person)
+        }
+
+        var id: UUID {
+            switch content {
+            case .item(let page): page.id
+            case .person(let page): page.id
+            }
+        }
+
+        /// An item's page, if it is one.
+        var viewModel: MediaDetailViewModel? {
+            if case .item(let page) = content { page } else { nil }
+        }
+
+        /// A person's page, if it is one.
+        var person: PersonDetailViewModel? {
+            if case .person(let page) = content { page } else { nil }
+        }
+
+        /// Whether it has no card under it, so it fades in and out over what's there: an episode's page,
+        /// opened from its show's row, or a person's.
+        var fadesOver: Bool {
+            destination == .card || person != nil
+        }
     }
 
     /// Whether a page shows over the section, which then takes no focus.
@@ -76,7 +115,7 @@ final class MainNavigationViewModel {
     /// full-screen card's, or an episode's in its show's row. One still fading out doesn't count: it's
     /// on its way out.
     func prepareDetails(of card: MediaCardViewModel, opensAt destination: MediaDetailDestination = .sections, making makePage: () -> MediaDetailViewModel) {
-        guard !detailPages.contains(where: { $0.viewModel.card === card && !$0.isLeaving }) else { return }
+        guard !detailPages.contains(where: { $0.viewModel?.card === card && !$0.isLeaving }) else { return }
         // Pages built ahead for other cards; not one still fading out.
         detailPages.removeAll { !$0.isRevealed && !$0.isLeaving }
         detailPages.append(DetailPage(viewModel: makePage(), destination: destination))
@@ -84,7 +123,7 @@ final class MainNavigationViewModel {
 
     /// Lets go of the page built ahead for `card`, which is no longer full screen.
     func discardDetails(of card: MediaCardViewModel) {
-        detailPages.removeAll { $0.viewModel.card === card && !$0.isRevealed }
+        detailPages.removeAll { $0.viewModel?.card === card && !$0.isRevealed }
     }
 
     /// Shows the page of `card` over what's showing, building it if it isn't already, from the card
@@ -97,31 +136,59 @@ final class MainNavigationViewModel {
         returnFocus: @escaping (MediaDetailAction?) -> Void
     ) {
         prepareDetails(of: card, opensAt: destination, making: makePage)
-        guard let index = detailPages.lastIndex(where: { $0.viewModel.card === card && !$0.isLeaving }) else { return }
+        guard let index = detailPages.lastIndex(where: { $0.viewModel?.card === card && !$0.isLeaving }) else { return }
         detailPages[index].isRevealed = true
         detailPages[index].openedFrom = action
         detailPages[index].destination = destination
         detailPages[index].returnFocus = returnFocus
-        // With no card under it, it fades in over what's there, from as faint as still takes focus.
-        if destination == .card {
-            detailPages[index].opacity = Self.faintest
-            let page = detailPages[index].id
-            Task { @MainActor in
-                withAnimation(Self.fade) { setOpacity(1, of: page) }
-            }
+        if destination == .card { fadeIn(at: index) }
+    }
+
+    /// Builds `person`'s page, hidden, unless it's built already, while focus rests on them: in an item
+    /// page's Cast & Crew, or among the people Search finds. A page of theirs showing further down
+    /// doesn't count: one opened from a page over it is a page of its own.
+    func preparePage(of person: Person, making makePage: () -> PersonDetailViewModel) {
+        guard !detailPages.contains(where: { $0.isWaiting(for: person) }) else { return }
+        // Pages built ahead for anything else; not one still fading out.
+        detailPages.removeAll { !$0.isRevealed && !$0.isLeaving }
+        detailPages.append(DetailPage(person: makePage()))
+    }
+
+    /// Lets go of `person`'s page, built ahead, once focus has left them.
+    func discardPage(of person: Person) {
+        detailPages.removeAll { $0.isWaiting(for: person) }
+    }
+
+    /// Shows `person`'s page over what's showing, building it if it isn't already. It fades in over
+    /// what's there, and `returnFocus` puts focus back on them once it has gone.
+    func openPage(of person: Person, making makePage: () -> PersonDetailViewModel, returnFocus: @escaping () -> Void) {
+        preparePage(of: person, making: makePage)
+        guard let index = detailPages.lastIndex(where: { $0.isWaiting(for: person) }) else { return }
+        detailPages[index].isRevealed = true
+        detailPages[index].returnFocus = { _ in returnFocus() }
+        fadeIn(at: index)
+    }
+
+    /// With no card under it, a page fades in over what's there, from as faint as still takes focus.
+    private func fadeIn(at index: Int) {
+        detailPages[index].opacity = Self.faintest
+        let page = detailPages[index].id
+        Task { @MainActor in
+            withAnimation(Self.fade) { setOpacity(1, of: page) }
         }
     }
 
     /// Hides `page`, back at its top, which its full-screen card looks just like, and gives that card's
-    /// actions focus, on `action` if the page's had it. It stays built for the card's next Down.
-    func closeDetails(_ page: MediaDetailViewModel.ID, focusing action: MediaDetailAction?) {
+    /// actions focus, on `action` if the page's had it. It stays built for the card's next Down. A page
+    /// with no card under it, such as a person's, gives focus back to what opened it, and goes.
+    func closeDetails(_ page: DetailPage.ID, focusing action: MediaDetailAction?) {
         guard let index = detailPages.firstIndex(where: { $0.id == page }) else { return }
         detailPages[index].isRevealed = false
         // In the same update, so tvOS doesn't pick something to focus itself first: it chose the card's
         // Play, which lit up for a moment on its way to the action that had focus.
         detailPages[index].returnFocus?(action)
         // With no card under it, it fades out over what's there, and goes: nothing reveals it again.
-        if detailPages[index].destination == .card {
+        if detailPages[index].fadesOver {
             detailPages[index].isLeaving = true
             withAnimation(Self.fade, completionCriteria: .removed) {
                 setOpacity(0, of: page)
@@ -131,7 +198,7 @@ final class MainNavigationViewModel {
         }
     }
 
-    private func setOpacity(_ opacity: Double, of page: MediaDetailViewModel.ID) {
+    private func setOpacity(_ opacity: Double, of page: DetailPage.ID) {
         guard let index = detailPages.firstIndex(where: { $0.id == page }) else { return }
         detailPages[index].opacity = opacity
     }
@@ -141,4 +208,11 @@ final class MainNavigationViewModel {
     /// The least a page shows as it fades in: one that starts out entirely transparent never takes
     /// focus.
     private static let faintest = 0.02
+}
+
+private extension MainNavigationViewModel.DetailPage {
+    /// Whether it's `person`'s page, built ahead and waiting to open: neither showing nor fading out.
+    func isWaiting(for person: Person) -> Bool {
+        self.person?.person.id == person.id && !isRevealed && !isLeaving
+    }
 }

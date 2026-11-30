@@ -94,15 +94,25 @@ struct MainNavigationView: View {
                 // be built ahead, until the card's Information or Down reveals it: it waits off screen, not
                 // faded out, as a view that starts out transparent never takes focus, even once it shows.
                 let top = viewModel.detailPages.last(where: \.isRevealed)?.id
+                // A person's page fades in over what's showing, as an episode's does.
                 ForEach(viewModel.detailPages) { page in
-                    MediaDetailPageView(
-                        viewModel: page.viewModel,
-                        isRevealed: page.isRevealed,
-                        destination: page.destination,
-                        openedFrom: page.openedFrom,
-                        onPlay: play
-                    ) { action in
-                        viewModel.closeDetails(page.id, focusing: action)
+                    Group {
+                        switch page.content {
+                        case .item(let item):
+                            MediaDetailPageView(
+                                viewModel: item,
+                                isRevealed: page.isRevealed,
+                                destination: page.destination,
+                                openedFrom: page.openedFrom,
+                                onPlay: play
+                            ) { action in
+                                viewModel.closeDetails(page.id, focusing: action)
+                            }
+                        case .person(let person):
+                            PersonDetailPageView(viewModel: person, isRevealed: page.isRevealed, onPlay: play) {
+                                viewModel.closeDetails(page.id, focusing: nil)
+                            }
+                        }
                     }
                     .offset(x: page.isRevealed || page.isLeaving ? 0 : Metrics.offScreen)
                     .opacity(page.opacity)

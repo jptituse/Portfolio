@@ -97,6 +97,73 @@ struct MainNavigationViewModelTests {
         viewModel.discardDetails(of: episode)
         viewModel.discardDetails(of: show)
 
-        #expect(viewModel.detailPages.map(\.viewModel.card.item.id) == ["show"])
+        #expect(viewModel.detailPages.map(\.viewModel?.card.item.id) == ["show"])
+    }
+
+    // MARK: People's pages
+
+    let margot = Person(id: "margot", name: "Margot Ellery")
+
+    func page(of person: Person) -> PersonDetailViewModel {
+        PersonDetailViewModel(person: person, loadDetails: { throw CancellationError() }, loadMovies: { [] }, loadShows: { [] })
+    }
+
+    @Test func opensThePageBuiltAheadForAPersonOverWhatsShowing() {
+        let viewModel = viewModel()
+        var built = 0
+
+        viewModel.preparePage(of: margot) { built += 1; return page(of: margot) }
+        viewModel.preparePage(of: margot) { built += 1; return page(of: margot) }
+        #expect(viewModel.detailPages.map(\.isRevealed) == [false])
+        #expect(!viewModel.showsDetailPage)
+
+        viewModel.openPage(of: margot, making: { built += 1; return page(of: margot) }) {}
+
+        #expect(built == 1)
+        #expect(viewModel.detailPages.map(\.isRevealed) == [true])
+        #expect(viewModel.detailPages.first?.person?.person == margot)
+        #expect(viewModel.showsDetailPage)
+    }
+
+    @Test func givesFocusBackToThePersonAndLetsTheirPageGo() throws {
+        let viewModel = viewModel()
+        var focusedPerson = false
+        viewModel.openPage(of: margot, making: { page(of: margot) }) { focusedPerson = true }
+        let opened = try #require(viewModel.detailPages.first?.id)
+
+        viewModel.closeDetails(opened, focusing: nil)
+
+        #expect(focusedPerson)
+        #expect(!viewModel.showsDetailPage)
+        // It fades out over what's there, and nothing reveals it again: their next page is built anew.
+        viewModel.openPage(of: margot, making: { page(of: margot) }) {}
+        #expect(viewModel.detailPages.last?.id != opened)
+        #expect(viewModel.detailPages.last?.isRevealed == true)
+    }
+
+    @Test func opensAPersonsPageOverAnotherOfTheirsFurtherDown() {
+        let viewModel = viewModel()
+        let arrival = MediaCardViewModel(item: MediaItem(id: "arrival", name: "Arrival", kind: .movie))
+        // Their page, then a movie's from it, whose Cast & Crew has them again.
+        viewModel.openPage(of: margot, making: { page(of: margot) }) {}
+        viewModel.openDetails(of: arrival, at: .sections, from: .information, making: { page(of: arrival) }) { _ in }
+
+        viewModel.openPage(of: margot, making: { page(of: margot) }) {}
+
+        #expect(viewModel.detailPages.count == 3)
+        #expect(viewModel.detailPages.map(\.isRevealed) == [true, true, true])
+        #expect(viewModel.detailPages.map { $0.person?.person.id } == ["margot", nil, "margot"])
+    }
+
+    @Test func letsGoOfAPersonsPageBuiltAheadButNotOneShowing() {
+        let viewModel = viewModel()
+        let noor = Person(id: "noor", name: "Noor Halvorsen")
+        viewModel.openPage(of: margot, making: { page(of: margot) }) {}
+        viewModel.preparePage(of: noor) { page(of: noor) }
+
+        viewModel.discardPage(of: noor)
+        viewModel.discardPage(of: margot)
+
+        #expect(viewModel.detailPages.map { $0.person?.person.id } == ["margot"])
     }
 }

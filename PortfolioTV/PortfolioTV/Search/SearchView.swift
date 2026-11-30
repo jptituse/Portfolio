@@ -8,7 +8,8 @@ import SwiftUI
 /// Results, each kind, then the server's genres. Top Results is a grid of movies, shows, music videos
 /// and collections, with the episodes and people found in rows below; a kind's or a genre's filter is
 /// a grid of its own. Selecting a poster grows it straight into the item's full-screen card, as a
-/// library's does, and Back shrinks it back onto the poster.
+/// library's does, and Back shrinks it back onto the poster. Selecting someone opens their page over
+/// Search, and Back from there lands on them again.
 ///
 /// With the one-line keyboard, the keyboard scrolls away as focus goes down into the results. With the
 /// grid keyboard, the system puts the results beside it, where they stay within their bounds, so they
@@ -20,6 +21,7 @@ struct SearchView: View {
     let onPlay: PlayAction
 
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.detailPages) private var detailPages
     @FocusState private var focus: SearchFocus?
     @State private var expansion = MediaCardExpansionViewModel()
     /// Whether the system put the results beside the grid keyboard, rather than under the one-line one.
@@ -94,6 +96,25 @@ struct SearchView: View {
         }
         .onExitCommand(perform: exitAction)
         .onAppear { viewModel.loadGenres() }
+        // Someone's page is built ahead once focus rests on them, so selecting them only reveals it.
+        .task(id: personFocus) {
+            guard let person = personFocus.flatMap(foundPerson(withID:)) else { return }
+            try? await Task.sleep(for: MediaDetailPageView.Metrics.personPageBuildDelay)
+            guard !Task.isCancelled else { return }
+            detailPages.prepare(person)
+        }
+        .onChange(of: personFocus) { left, _ in
+            if let person = left.flatMap(foundPerson(withID:)) { detailPages.discard(person) }
+        }
+    }
+
+    /// The person found who has focus.
+    private var personFocus: Person.ID? {
+        if case .person(let person) = focus { person } else { nil }
+    }
+
+    private func foundPerson(withID id: Person.ID) -> Person? {
+        viewModel.people.first { $0.id == id }
     }
 
     /// What Search says in place of results: what it finds, before anything's typed, or why it found
@@ -224,7 +245,8 @@ struct SearchView: View {
         }
     }
 
-    /// Someone found, as in an item's Cast & Crew. Selecting them does nothing until #44.
+    /// Someone found, as in an item's Cast & Crew. Selecting them opens their page over Search, and Back
+    /// from there lands on them again.
     private func person(_ person: Person) -> some View {
         MediaDetailPersonView(
             name: person.name,
@@ -233,7 +255,11 @@ struct SearchView: View {
                 of: person,
                 pixelSize: CGSize(width: Metrics.pictureSize.width * displayScale, height: Metrics.pictureSize.height * displayScale)
             )
-        )
+        ) {
+            detailPages.open(person) { [focus = $focus] in
+                focus.wrappedValue = .person(person.id)
+            }
+        }
         .focused($focus, equals: .person(person.id))
     }
 

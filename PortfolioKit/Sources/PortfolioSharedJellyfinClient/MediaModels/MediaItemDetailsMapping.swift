@@ -33,6 +33,25 @@ extension Person {
     }
 }
 
+extension PersonDetails {
+    /// A person as their own item (`/Items/{id}`) has them: Jellyfin keeps their birth as the item's
+    /// premiere date, their death as its end date, and their birthplace as its production location.
+    init(_ dto: BaseItemDto) {
+        self.init(
+            biography: dto.overview.flatMap(Self.text),
+            birthDate: dto.premiereDate,
+            deathDate: dto.endDate,
+            birthplace: dto.productionLocations?.lazy.compactMap(Self.text).first
+        )
+    }
+
+    /// `text` without spaces around it, or nil if that leaves nothing.
+    private static func text(_ text: String) -> String? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+}
+
 extension Credit.Kind {
     init(_ kind: PersonKind?) {
         switch kind {
