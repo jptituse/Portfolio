@@ -280,7 +280,7 @@ extension SettingsViewModel {
             submenu(.skipBack, title: "Skip Back", value: Self.name(ofSkip: profilePreferences.skipBack),
                     description: "How far clicking Left on the remote skips back."),
         ]
-        let buttons = MediaSegmentKind.allCases.map { kind in
+        let buttons = MediaSegmentKind.skipButtonKinds.map { kind in
             submenu(.segment(kind), title: Self.name(of: kind), value: Self.name(of: profilePreferences.skipping(kind)),
                     description: Self.segmentDescription(kind))
         } + [
@@ -404,6 +404,7 @@ extension SettingsViewModel {
         case .recap: "What happens at a “previously on”, when the server has marked it."
         case .preview: "What happens at a preview of the next episode, when the server has marked it."
         case .commercial: "What happens at a commercial break, when the server has marked it."
+        case .credits: creditsSummary
         }
     }
 
@@ -700,6 +701,7 @@ extension SettingsViewModel {
         case .recap: "Recap"
         case .preview: "Previews"
         case .commercial: "Commercials"
+        case .credits: "Credits"
         }
     }
 

@@ -23,6 +23,11 @@ import SwiftUI
 /// background, it pauses. While a caption style has focus in a menu, how subtitles would look with it
 /// shows near the top, as in the system player. Closing stops playback at once, rather than once the
 /// player has faded away, and lets go of the media.
+///
+/// While playback is in a segment the server marked, such as an intro, whose kind Settings has offer a
+/// button, the skip button (`PlayerSkipButtonView`) shows while the controls are hidden, as the system
+/// player's contextual actions do, with focus: Select skips, Play/Pause pauses and the controls come
+/// back over it, Menu puts it away until the controls next hide, and swipes and clicks do nothing.
 struct PlayerView: View {
     let viewModel: PlayerViewModel
     /// Closes the player.
@@ -64,7 +69,8 @@ struct PlayerView: View {
                 Color.black
             }
             .buttonStyle(ScreenButtonStyle())
-            .disabled(isOnMenus || isInPanel)
+            // Nor while the skip button shows, which has focus then, and nothing else can.
+            .disabled(isOnMenus || isInPanel || viewModel.showsSkipButton)
             .focused($focus, equals: .screen)
             .onMoveCommand(perform: moved)
             Group {
@@ -136,11 +142,13 @@ struct PlayerView: View {
             }
             .animation(MediaDetailPageView.Metrics.panelMotion, value: openStatsColumn)
             .zIndex(1)
+            skipButton
         }
         .animation(Metrics.previewFade, value: previewStyle)
         .background {
             RemoteReader(
-                reads: !isOnMenus && !isInPanel && !viewModel.showsInfo,
+                // With the skip button up, clicks do nothing, as with the system's, and swipes with them.
+                reads: !isOnMenus && !isInPanel && !viewModel.showsInfo && !viewModel.showsSkipButton,
                 scrubs: viewModel.isScrubbing,
                 marker: { viewModel.playbackProgress },
                 onBegan: swipeBegan,
@@ -178,6 +186,9 @@ struct PlayerView: View {
         .onChange(of: viewModel.isStopRequested) { _, stops in
             if stops { close() }
         }
+        .onChange(of: viewModel.showsSkipButton) { _, shows in
+            skipButtonMoved(shows: shows)
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { viewModel.enteredBackground() }
         }
@@ -209,6 +220,30 @@ struct PlayerView: View {
             }
         )
         .offset(x: PlayerControlsView.Metrics.sideInset, y: PanelMetrics.closedTop)
+    }
+
+    /// The skip button, such as "Skip Intro", at the bottom trailing corner while playback is in a
+    /// segment whose kind offers one, showing only while the controls are hidden. It arrives as it is,
+    /// shown or not, and fades as it goes, as the system's contextual actions do.
+    @ViewBuilder private var skipButton: some View {
+        if let title = viewModel.skipTitle {
+            PlayerSkipButtonView(title: title, isShown: viewModel.showsSkipButton, focus: $focus, action: viewModel.skipSegment)
+                .padding(.trailing, PlayerSkipButtonView.Metrics.trailingInset)
+                .padding(.bottom, PlayerSkipButtonView.Metrics.bottomInset)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                .transition(.asymmetric(insertion: .identity, removal: .opacity.animation(PlayerSkipButtonView.Metrics.fade)))
+        }
+    }
+
+    /// The skip button has come or gone, with the controls or on its own. Focus goes to it as it comes,
+    /// as the system's does, once it can take it, and back to the screen-sized button as it goes, once
+    /// that can take it again.
+    private func skipButtonMoved(shows: Bool) {
+        if shows {
+            Task { focus = .skipButton }
+        } else if focus == .skipButton || focus == nil {
+            Task { focus = .screen }
+        }
     }
 
     /// How the darkened bottom, the transport bar and the info panel's tabs come and go: quickly as the
@@ -337,7 +372,10 @@ struct PlayerView: View {
     }
 
     private func back() {
-        if let openStatsColumn {
+        if viewModel.showsSkipButton {
+            // It goes, until the controls next hide, playback and the controls as they are.
+            viewModel.putAwaySkipButton()
+        } else if let openStatsColumn {
             closeStatsColumn(openStatsColumn)
         } else if showsOverview {
             closeOverview()
@@ -387,6 +425,8 @@ extension PlayerView {
         case person(String)
         /// A column of the Stats tab, by its title.
         case statsColumn(String)
+        /// The skip button, such as "Skip Intro".
+        case skipButton
     }
 
     /// An action on the info panel's Info tab.

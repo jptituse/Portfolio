@@ -3,7 +3,8 @@ import PortfolioShared
 /// What a player starts on, from the profile's Settings: how fast Auto streams at most, and the languages
 /// to play audio and show subtitles in, in place of what the server would pick for the account; and
 /// whether Style is Original, as the item, or its show, played last, without which picture subtitles
-/// don't show. Also how far clicking Left and Right skips.
+/// don't show. Also how far clicking Left and Right skips, and what happens at the parts the server has
+/// marked, such as an intro.
 public struct PlaybackDefaults: Hashable, Sendable {
     /// The most Auto streams at, in bits per second, or nil to play the file as it is wherever it can.
     public var autoMaxBitrate: Int?
@@ -18,6 +19,9 @@ public struct PlaybackDefaults: Hashable, Sendable {
     public var skipBack: Duration
     /// How far clicking Right skips on.
     public var skipForward: Duration
+    /// What happens at each kind of segment, as Settings' Skip Buttons has it. A kind left out plays as
+    /// it is.
+    public var segmentSkipping: [MediaSegmentKind: SegmentSkipping]
 
     public init(
         autoMaxBitrate: Int? = nil,
@@ -25,7 +29,8 @@ public struct PlaybackDefaults: Hashable, Sendable {
         subtitleLanguage: String? = nil,
         showsOriginalSubtitles: Bool = false,
         skipBack: Duration = ProfilePreferences.defaultSkip,
-        skipForward: Duration = ProfilePreferences.defaultSkip
+        skipForward: Duration = ProfilePreferences.defaultSkip,
+        segmentSkipping: [MediaSegmentKind: SegmentSkipping] = [:]
     ) {
         self.autoMaxBitrate = autoMaxBitrate
         self.audioLanguage = audioLanguage
@@ -33,6 +38,7 @@ public struct PlaybackDefaults: Hashable, Sendable {
         self.showsOriginalSubtitles = showsOriginalSubtitles
         self.skipBack = skipBack
         self.skipForward = skipForward
+        self.segmentSkipping = segmentSkipping
     }
 
     /// From the profile's Settings, for `item`.
@@ -44,8 +50,19 @@ public struct PlaybackDefaults: Hashable, Sendable {
             subtitleLanguage: preferences?.subtitleLanguage,
             showsOriginalSubtitles: preferences?.showsOriginalSubtitles(for: item) ?? false,
             skipBack: preferences?.skipBack ?? ProfilePreferences.defaultSkip,
-            skipForward: preferences?.skipForward ?? ProfilePreferences.defaultSkip
+            skipForward: preferences?.skipForward ?? ProfilePreferences.defaultSkip,
+            segmentSkipping: preferences.map { preferences in
+                Dictionary(uniqueKeysWithValues: MediaSegmentKind.allCases.map { ($0, preferences.skipping($0)) })
+            } ?? [:]
         )
+    }
+
+    /// What happens at `kind` of segment: nothing, unless Settings says otherwise. Nothing happens at the
+    /// credits yet, which Settings' Credits will have count down to the next episode.
+    // FIXME: Credits and Up Next (roadmap 3.8, no issue yet).
+    func skipping(_ kind: MediaSegmentKind) -> SegmentSkipping {
+        guard kind != .credits else { return .off }
+        return segmentSkipping[kind] ?? .off
     }
 
     /// What a player asks for first.

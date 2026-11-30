@@ -43,6 +43,32 @@ struct PlaybackDefaultsTests {
         #expect(defaults.skipForward == .seconds(60))
     }
 
+    @Test @MainActor func skipsEachKindOfSegmentAsSettingsSay() {
+        let suite = UserDefaults(suiteName: "PlaybackDefaultsTests-\(UUID().uuidString)")!
+        let preferences = ProfilePreferences(profile: ProfileID(serverID: "server-1", userID: "alex"), defaults: suite)
+        preferences.setSkipping(.automatic, for: .intro)
+        preferences.setSkipping(.off, for: .recap)
+        preferences.credits = .automatic
+
+        let defaults = PlaybackDefaults(preferences, item: MediaItem(id: "arrival", name: "Arrival", kind: .movie))
+
+        #expect(defaults.skipping(.intro) == .automatic)
+        #expect(defaults.skipping(.recap) == .off)
+        // As they come: a button.
+        #expect(defaults.skipping(.preview) == .button)
+        #expect(defaults.skipping(.commercial) == .button)
+        // The credits are Up Next's, later.
+        #expect(defaults.skipping(.credits) == .off)
+    }
+
+    @Test func skipsNoSegmentsWithoutSettings() {
+        let defaults = PlaybackDefaults()
+
+        #expect(MediaSegmentKind.allCases.allSatisfy { defaults.skipping($0) == .off })
+        // Nor the credits, whatever it's told.
+        #expect(PlaybackDefaults(segmentSkipping: [.credits: .automatic]).skipping(.credits) == .off)
+    }
+
     @Test func picksTheTrackTheFileMarksAmongSeveralInALanguageWhateverItsCase() {
         #expect(PlaybackDefaults(audioLanguage: .language("fre")).audioTrack(in: source) == 3)
     }
