@@ -8,7 +8,7 @@ import SwiftUI
 ///
 /// The sidebar lists Search and Home, then an entry for each standard kind of library the profile
 /// has (Movies, TV Shows and so on), then a separator, then libraries on their own, Discover while Seerr
-/// is available to the profile, and Settings last.
+/// is available to the profile, Requests for a profile who can manage them in Seerr, and Settings last.
 @MainActor
 @Observable
 final class MainNavigationViewModel {
@@ -25,6 +25,8 @@ final class MainNavigationViewModel {
     }
 
     let libraries: LibrariesViewModel
+    /// Everyone's requests in Seerr, listed while the profile can manage them there.
+    let requests: MediaRequestsViewModel?
 
     /// The sections opened so far, in the order they were.
     private var openedSections: [MainSection] = [.home]
@@ -32,9 +34,10 @@ final class MainNavigationViewModel {
     /// Read as the sidebar is drawn, so it follows the sign-in and Settings as they change.
     @ObservationIgnored private let seerrIsAvailable: () -> Bool
 
-    init(libraries: LibrariesViewModel, seerrIsAvailable: @escaping () -> Bool = { false }) {
+    init(libraries: LibrariesViewModel, seerrIsAvailable: @escaping () -> Bool = { false }, requests: MediaRequestsViewModel? = nil) {
         self.libraries = libraries
         self.seerrIsAvailable = seerrIsAvailable
+        self.requests = requests
     }
 
     /// The sections above the separator: Search, Home, and the standard kinds of library.
@@ -42,10 +45,13 @@ final class MainNavigationViewModel {
         [.search, .home] + libraries.standard.map(MainSection.library)
     }
 
-    /// The sections below the separator: libraries on their own, Discover while it's listed, and
-    /// Settings.
+    /// The sections below the separator: libraries on their own, Discover while it's listed, Requests
+    /// while the profile can manage them, and Settings.
     var otherSections: [MainSection] {
-        libraries.special.map(MainSection.library) + (listsDiscover ? [.discover] : []) + [.settings]
+        libraries.special.map(MainSection.library)
+            + (listsDiscover ? [.discover] : [])
+            + (listsRequests ? [.requests] : [])
+            + [.settings]
     }
 
     /// Whether the sidebar lists Discover: only while Seerr is available to the profile.
@@ -60,6 +66,19 @@ final class MainNavigationViewModel {
         guard !listsDiscover else { return }
         openedSections.removeAll { $0 == .discover }
         if selection == .discover { selection = .home }
+    }
+
+    /// Whether the sidebar lists Requests: while the profile can manage requests in Seerr.
+    var listsRequests: Bool {
+        requests?.isListed ?? false
+    }
+
+    /// Requests stopped being listed, such as once Seerr was turned off for the profile: showing, it gives
+    /// way to Home, and it isn't kept, so it takes no focus and shows afresh if it's listed again.
+    func requestsListingChanged() {
+        guard !listsRequests else { return }
+        openedSections.removeAll { $0 == .requests }
+        if selection == .requests { selection = .home }
     }
 
     /// The sections to keep alive: each one opened so far, so moving between them keeps your place.

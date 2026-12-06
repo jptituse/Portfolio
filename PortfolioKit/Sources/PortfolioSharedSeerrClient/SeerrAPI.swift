@@ -180,6 +180,8 @@ enum SeerrAPI {
         /// nothing's downloading.
         let downloadStatus: [Download]?
         let downloadStatus4k: [Download]?
+        /// Its TMDb ID, which a request's media carries.
+        let tmdbId: Int?
 
         static let pending = 2
         static let processing = 3
@@ -192,8 +194,18 @@ enum SeerrAPI {
         /// for the version asked for, else for the 4K one, if only that's downloading. 0 while Radarr
         /// doesn't know the sizes yet; nil while nothing's downloading.
         var downloadProgress: Double? {
-            let downloads = (downloadStatus ?? []).isEmpty ? (downloadStatus4k ?? []) : (downloadStatus ?? [])
-            guard !downloads.isEmpty else { return nil }
+            Self.progress(of: (downloadStatus ?? []).isEmpty ? downloadStatus4k : downloadStatus)
+        }
+
+        /// How much of what's downloading for one version has arrived, from 0 to 1: the 4K one's for a
+        /// request for 4K, else the other's. 0 while Radarr doesn't know the sizes yet; nil while nothing's
+        /// downloading for it.
+        func downloadProgress(is4K: Bool) -> Double? {
+            Self.progress(of: is4K ? downloadStatus4k : downloadStatus)
+        }
+
+        private static func progress(of downloads: [Download]?) -> Double? {
+            guard let downloads, !downloads.isEmpty else { return nil }
             let sizes = downloads.map { max($0.size ?? 0, 0) }
             let left = zip(downloads, sizes).map { download, size in min(max(download.sizeLeft ?? size, 0), size) }
             let total = sizes.reduce(0, +)
@@ -216,6 +228,13 @@ enum SeerrAPI {
         let status: Int
         let is4k: Bool?
         let media: MediaInfo?
+        /// "movie" or "tv". The spec leaves it out; Seerr's server sends it (`MediaRequest.type`).
+        let type: String?
+        /// When it was made, as ISO 8601 with milliseconds: "2020-09-12T10:00:27.000Z".
+        let createdAt: String?
+        let requestedBy: User?
+        /// For a show, the seasons asked for. The spec leaves it out; Seerr's server sends it.
+        let seasons: [SeasonRequest]?
 
         static let pending = 1
         static let approved = 2

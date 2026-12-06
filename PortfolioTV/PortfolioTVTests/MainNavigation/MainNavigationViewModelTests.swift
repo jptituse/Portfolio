@@ -99,6 +99,57 @@ struct MainNavigationViewModelTests {
         #expect(viewModel.sectionsToKeep == [.home, .search])
     }
 
+    // MARK: Requests
+
+    @Test func listsRequestsBelowTheSeparatorBeforeSettingsForAProfileWhoManagesThem() async throws {
+        let music = Library(id: "music", name: "Music", kind: .music)
+        let requests = MediaRequestsViewModel.sample()
+        let viewModel = MainNavigationViewModel(libraries: .preview(libraries: [music]), requests: requests)
+        #expect(viewModel.otherSections == [.library(.library(music)), .settings])
+
+        requests.start()
+        for _ in 0..<200 where !viewModel.listsRequests {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+
+        #expect(viewModel.listsRequests)
+        #expect(viewModel.otherSections == [.library(.library(music)), .requests, .settings])
+        #expect(viewModel.mainSections == [.search, .home])
+    }
+
+    @Test func doesntListRequestsWithoutThem() {
+        #expect(!viewModel().listsRequests)
+        #expect(viewModel().otherSections == [.settings])
+    }
+
+    @Test func listsDiscoverThenRequestsBeforeSettingsEachByItsOwnRule() async throws {
+        let seerr = Seerr()
+        let music = Library(id: "music", name: "Music", kind: .music)
+        let requests = MediaRequestsViewModel.sample()
+        let viewModel = MainNavigationViewModel(libraries: .preview(libraries: [music]), seerrIsAvailable: { seerr.isAvailable }, requests: requests)
+        requests.start()
+        for _ in 0..<200 where !viewModel.listsRequests {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        // Requests with the permission, though Seerr isn't available for Discover.
+        #expect(viewModel.otherSections == [.library(.library(music)), .requests, .settings])
+
+        seerr.isAvailable = true
+
+        #expect(viewModel.otherSections == [.library(.library(music)), .discover, .requests, .settings])
+    }
+
+    @Test func goesHomeOnceRequestsIsntListedAnyMore() {
+        let viewModel = viewModel()
+        viewModel.selection = .requests
+        #expect(viewModel.sectionsToKeep == [.home, .requests])
+
+        viewModel.requestsListingChanged()
+
+        #expect(viewModel.selection == .home)
+        #expect(viewModel.sectionsToKeep == [.home])
+    }
+
     // MARK: Item pages
 
     func page(of card: MediaCardViewModel) -> MediaDetailViewModel {
