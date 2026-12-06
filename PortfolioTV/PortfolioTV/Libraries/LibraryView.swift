@@ -23,6 +23,8 @@ struct LibraryView: View {
     @State private var safeArea = EdgeInsets()
     @FocusState private var focus: LibraryFocus?
     @State private var expansion = MediaCardExpansionViewModel()
+    /// Behind everything: the art of the poster focus rests on, frosted.
+    @State private var backdrop = BrowsingBackdropViewModel()
 
     var body: some View {
         ZStack {
@@ -61,6 +63,7 @@ struct LibraryView: View {
             }
             .ignoresSafeArea()
         }
+        .background { BrowsingBackdropView(viewModel: backdrop) }
         .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { safeArea = $0 }
         // The detail card's artwork fills the screen, so it's fetched at the screen's size.
         .onGeometryChange(for: CGSize.self, of: \.screenSize) { screen in
@@ -76,7 +79,11 @@ struct LibraryView: View {
             case .sidebarItem(let sidebarItem):
                 viewModel.sidebarItemFocused(sidebarItem)
             case .poster(let id):
-                if let item = viewModel.items.first(where: { $0.id == id }) { viewModel.posterFocused(item) }
+                guard let item = viewModel.items.first(where: { $0.id == id }) else { break }
+                viewModel.posterFocused(item)
+                // Once focus rests there, the backdrop follows, with the art the poster has loaded to
+                // grow into.
+                backdrop.focusMoved(toArtworkAt: viewModel.card(for: item).landscapeArtworkURL)
             case .detail, nil:
                 break
             }

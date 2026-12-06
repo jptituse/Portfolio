@@ -284,7 +284,7 @@ struct MediaDetailPageView: View {
     private func sectionTitle(_ title: String) -> some View {
         Text(title)
             .font(Metrics.sectionTitleFont)
-            .foregroundStyle(.secondary)
+            .vibrantTitle()
             .padding(.horizontal, Metrics.margin)
     }
 

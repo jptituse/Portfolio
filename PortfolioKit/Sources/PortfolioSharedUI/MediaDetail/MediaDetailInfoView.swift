@@ -63,8 +63,7 @@ public struct MediaDetailInfoView: View {
                 // Vibrant: lightening the art behind it rather than laid over it in gray.
                 Text(viewModel.title)
                     .font(Metrics.showTitleFont)
-                    .foregroundStyle(.white.opacity(Metrics.showTitleOpacity))
-                    .blendMode(.plusLighter)
+                    .vibrant(opacity: Metrics.showTitleOpacity)
                 Text(episode)
                     .font(.title2)
                     .bold()

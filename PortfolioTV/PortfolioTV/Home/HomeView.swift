@@ -3,9 +3,12 @@ import PortfolioSharedUI
 import SwiftUI
 
 /// The open profile's Home: a banner filling the screen that goes through what was added most
-/// recently, then Continue Watching, overlapping the banner's bottom, and the latest of each library.
+/// recently, then Continue Watching, overlapping the banner's bottom, movies recommended to the profile,
+/// and the latest of each library, over the frosted art of the item focus rests on (`BrowsingBackdropView`),
+/// which shows once the banner's artwork has moved up out of the way.
 /// The banner's Info makes it the item's full-screen detail view. Home loads again each time it's shown,
-/// and as the app comes back from the background, once nothing is open over it.
+/// and as the app comes back from the background, once nothing is open over it, and loads the rows below
+/// a few ahead of focus as it comes down into them.
 struct HomeView: View {
     let viewModel: HomeViewModel
     /// Whether Home is the section on screen. Sections stay alive while another one shows.
@@ -21,6 +24,9 @@ struct HomeView: View {
     @State private var scrollToTopRequests = 0
     /// Whether a row is open, a card at full screen and the pages over it included.
     @State private var isRowOpen = false
+    /// Behind everything: the art of the item focus rests on, frosted, which shows under the banner's
+    /// artwork once Home has scrolled down from it.
+    @State private var backdrop = BrowsingBackdropViewModel()
     @FocusState private var focus: HomeFocus?
     @Environment(\.displayScale) private var displayScale
     @Environment(\.isPlayerUp) private var isPlayerUp
@@ -36,6 +42,7 @@ struct HomeView: View {
 
     var body: some View {
         content
+        .background { BrowsingBackdropView(viewModel: backdrop) }
         .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { safeArea = $0 }
         .onGeometryChange(for: CGSize.self, of: \.screenSize) { size in
             screen = size
@@ -72,6 +79,11 @@ struct HomeView: View {
         // Play on the banner starts sooner for having asked where its item plays from while it had focus.
         .onChange(of: focus == .bannerPlay ? banner.current : nil) { _, item in
             if let item { preparePlayback(item) }
+        }
+        // While focus is on the banner, the backdrop behind Home follows the banner's item, so it's
+        // there as the banner's artwork moves up out of the way.
+        .onChange(of: Self.isInBanner(focus) ? banner.current : nil, initial: true) { _, item in
+            if let item { backdrop.focusMoved(toArtworkAt: banner.card(for: item).landscapeArtworkURL) }
         }
         .onChange(of: advances, initial: true) { _, advances in
             if advances {
@@ -118,7 +130,7 @@ struct HomeView: View {
     @ViewBuilder private var content: some View {
         #if DEBUG
         if Self.showsSampleRow {
-            MediaBrowsingView(groups: [.sample], isShowing: isShowing) { EmptyView() }
+            MediaBrowsingView(groups: [.sample], isShowing: isShowing, backdrop: backdrop) { EmptyView() }
         } else {
             loadedContent
         }
@@ -142,12 +154,14 @@ struct HomeView: View {
                 images: viewModel.images,
                 userDataUpdates: viewModel.userDataUpdates,
                 isShowing: isShowing,
+                backdrop: backdrop,
                 onPlay: onPlay,
-                onOpenChange: { isRowOpen = $0 }
+                onOpenChange: { isRowOpen = $0 },
+                onRowFocus: loadRows(aheadOf:)
             ) {
                 EmptyView()
             }
-                .id(viewModel.groups)
+                .id(viewModel.rowsIdentity)
         } else {
             // The rows fade while the banner is its item's detail view, and the page holds still until
             // the banner's back.
@@ -157,11 +171,16 @@ struct HomeView: View {
                 userDataUpdates: viewModel.userDataUpdates,
                 topPadding: 0,
                 scrollToTopRequests: scrollToTopRequests,
+                // A third of the way down the screen, past where tvOS's own focus scroll stops. The
+                // browsing view starts at the safe area, where the banner's top is at rest.
+                firstRowTop: HomeBannerView.Metrics.firstRowTop(onScreenOfHeight: screen.height) - safeArea.top,
                 showsRows: !banner.showsDetails,
                 canScroll: !banner.detailsAreAway,
                 isShowing: isShowing,
+                backdrop: backdrop,
                 onPlay: onPlay,
-                onOpenChange: { isRowOpen = $0 }
+                onOpenChange: { isRowOpen = $0 },
+                onRowFocus: loadRows(aheadOf:)
             ) {
                 HomeBannerView(
                     viewModel: banner,
@@ -179,9 +198,16 @@ struct HomeView: View {
                     // The first row overlaps the banner's bottom.
                     .padding(.bottom, -HomeBannerView.Metrics.rowOverlap)
             }
-            // The browsing view starts over with the rows once they've loaded, or when they change.
-            .id(viewModel.groups)
+            // The browsing view starts over only when rows showing are replaced: rows loaded after them
+            // join them as they are.
+            .id(viewModel.rowsIdentity)
         }
+    }
+
+    /// Focus came into a row: Home loads rows ahead of it, so they're there before focus reaches them.
+    /// The load is Home's own, and goes on whatever happens to this task.
+    private func loadRows(aheadOf row: RelatedMediaGroup.ID) {
+        Task { await viewModel.focusEntered(row: row) }
     }
 
     /// While there's nothing to show: loading, or why not, and a way to try again.

@@ -179,6 +179,449 @@ struct HomeViewModelTests {
         #expect(home.groups.map(\.title) == ["Continue Watching", "Latest Movies"])
     }
 
+    // MARK: Recommendations
+
+    /// When the most recent of the movies watched below was played.
+    let lastNight = Date(timeIntervalSince1970: 1_780_000_000)
+
+    /// A movie the user watched to the end `daysBefore` last night.
+    func watchedMovie(_ name: String, genres: [String] = [], daysBefore: Double = 0, people: [MockJellyfinServer.Person] = []) -> MockJellyfinServer.Item {
+        var item = movie(name)
+        item.genres = genres
+        item.people = people
+        item.isPlayed = true
+        item.playCount = 1
+        item.lastPlayed = lastNight.addingTimeInterval(-daysBefore * 24 * 60 * 60)
+        return item
+    }
+
+    func unwatchedMovie(_ name: String, genres: [String] = [], people: [MockJellyfinServer.Person] = [], rating: Double? = nil) -> MockJellyfinServer.Item {
+        var item = movie(name)
+        item.genres = genres
+        item.people = people
+        item.communityRating = rating
+        return item
+    }
+
+    /// `count` movies the user hasn't watched, named "`name` 1" and on, each rated a little less than the
+    /// last, from 7.0.
+    func unwatchedMovies(_ name: String, count: Int, genres: [String] = [], people: [MockJellyfinServer.Person] = []) -> [MockJellyfinServer.Item] {
+        (1...count).map { unwatchedMovie("\(name) \($0)", genres: genres, people: people, rating: 7 - Double($0) / 10) }
+    }
+
+    func names(_ items: [MockJellyfinServer.Item]) -> [String] {
+        items.map(\.name)
+    }
+
+    /// Requests for the movies Tailored for You picks from: those with the people or in the genres that
+    /// count most with the profile.
+    func tailoringRequests(to mock: MockJellyfinServer) -> Int {
+        mock.requests.count { request in
+            let names = request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }?.queryItems?.map(\.name) ?? []
+            return request.url?.path == "/Items" && (names.contains("personIds") || names.contains("genres"))
+        }
+    }
+
+    @Test func showsRecommendationsAfterContinueWatchingAndBeforeTheLatest() async throws {
+        let similar = unwatchedMovies("Space", count: 6, genres: ["Science Fiction"])
+        var arrival = watchedMovie("Arrival", genres: ["Science Fiction"])
+        arrival.similar = similar.map(\.id)
+        let mock = MockJellyfinServer(libraries: [movies], items: [movie("Heat", watched: 30)] + similar + [arrival])
+        let home = HomeViewModel(client: client, session: try await signIn(to: mock))
+
+        await home.load()
+
+        #expect(home.groups.map(\.title) == ["Continue Watching", "We Think You'll Love These", "Because You Watched Arrival", "Latest Movies"])
+        #expect(home.groups[1].id == HomeViewModel.tailoredForYouID)
+        #expect(home.groups[2].items.map(\.name) == names(similar))
+        #expect(home.groups[1...2].allSatisfy { $0.style == .posters })
+    }
+
+    @Test func showsARowForEachRecommendationInTheServersOrder() async throws {
+        let director = MockJellyfinServer.Person(name: "Denis Villeneuve", type: "Director")
+        let likeArrival = unwatchedMovies("Like Arrival", count: 6)
+        let likeDune = unwatchedMovies("Like Dune", count: 6)
+        let directed = unwatchedMovies("Directed", count: 6, people: [director])
+        var arrival = watchedMovie("Arrival", people: [director])
+        arrival.similar = likeArrival.map(\.id)
+        var dune = movie("Dune")
+        dune.isFavorite = true
+        dune.similar = likeDune.map(\.id)
+        let mock = MockJellyfinServer(libraries: [movies], items: [arrival, dune] + likeArrival + likeDune + directed)
+        let home = HomeViewModel(client: client, session: try await signIn(to: mock))
+
+        await home.load()
+
+        let recommended = home.groups.filter { $0.id.hasPrefix("recommendation-") }
+        #expect(recommended.map(\.title) == ["Because You Watched Arrival", "Because You Liked Dune", "Directed by Denis Villeneuve"])
+        // Without Arrival, which they've watched.
+        #expect(recommended.last?.items.map(\.name) == names(directed))
+    }
+
+    @Test func asksForFewRecommendationsOfMoreMoviesThanARowShows() async throws {
+        let mock = MockJellyfinServer(libraries: [movies], items: [movie("Arrival")])
+        let home = HomeViewModel(client: client, session: try await signIn(to: mock))
+
+        await home.load()
+
+        let request = try #require(mock.requests.first { $0.url?.path == "/Movies/Recommendations" })
+        let query = try #require(request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }?.queryItems)
+        #expect(query.contains(URLQueryItem(name: "categoryLimit", value: "\(HomeViewModel.recommendationCount)")))
+        #expect(query.contains(URLQueryItem(name: "itemLimit", value: "\(HomeViewModel.recommendedMoviesAsked)")))
+        #expect(HomeViewModel.recommendedMoviesAsked > HomeViewModel.recommendedMovieCount)
+    }
+
+    @Test func fillsARecommendationsRowPastTheMoviesWatched() async throws {
+        var similar = unwatchedMovies("Like Arrival", count: 25)
+        for index in 0..<3 {
+            similar[index].isPlayed = true
+        }
+        var arrival = watchedMovie("Arrival")
+        arrival.similar = similar.map(\.id)
+        let mock = MockJellyfinServer(libraries: [movies], items: [arrival] + similar)
+        let home = HomeViewModel(client: client, session: try await signIn(to: mock))
+
+        await home.load()
+
+        let watched = try #require(home.groups.first { $0.title == "Because You Watched Arrival" })
+        #expect(watched.items.map(\.name) == names(Array(similar[3..<18])))
+        #expect(watched.items.count == HomeViewModel.recommendedMovieCount)
+    }
+
+    @Test func leavesOutRecommendationsOfFewerThanSixMovies() async throws {
+        let likeArrival = unwatchedMovies("Like Arrival", count: 5)
+        let likeDune = unwatchedMovies("Like Dune", count: 6)
+        var arrival = watchedMovie("Arrival")
+        arrival.similar = likeArrival.map(\.id)
+        var dune = movie("Dune")
+        dune.isFavorite = true
+        dune.similar = likeDune.map(\.id)
+        let mock = MockJellyfinServer(libraries: [movies], items: [arrival, dune] + likeArrival + likeDune)
+        let home = HomeViewModel(client: client, session: try await signIn(to: mock))
+
+        await home.load()
+
+        #expect(home.groups.map(\.title) == ["Because You Liked Dune", "Latest Movies"])
+    }
+
+    @Test func showsARecommendationOnlyWithSixMoviesTheProfileHasntWatched() {
+        let movies = (1...7).map { MediaItem(id: "m\($0)", name: "Movie \($0)", kind: .movie) }
+        let watched = MediaItem(id: "w", name: "Watched", kind: .movie, userData: UserData(isPlayed: true))
+        let reason = Recommendation.Reason.watched(movieID: "arrival", name: "Arrival")
+
+        #expect(HomeViewModel.minimumRowCount == 6)
+        #expect(HomeViewModel.recommendationRow(Recommendation(reason: reason, items: Array(movies.prefix(5)))) == nil)
+        #expect(HomeViewModel.recommendationRow(Recommendation(reason: reason, items: Array(movies.prefix(6))))?.items.count == 6)
+        // Five left once the one watched is left out.
+        #expect(HomeViewModel.recommendationRow(Recommendation(reason: reason, items: [watched] + movies.prefix(5))) == nil)
+        #expect(HomeViewModel.recommendationRow(Recommendation(reason: reason, items: [watched] + movies))?.items == movies)
+    }
+
+    @Test(arguments: [
+        (Recommendation.Reason.watched(movieID: "arrival", name: "Arrival"), "Because You Watched Arrival"),
+        (.liked(movieID: nil, name: "Dune"), "Because You Liked Dune"),
+        (.directedBy(name: "Greta Gerwig"), "Directed by Greta Gerwig"),
+        (.starring(name: "Amy Adams"), "Starring Amy Adams"),
+    ])
+    func titlesEachRecommendationForWhyItsRecommended(_ reason: Recommendation.Reason, _ title: String) {
+        #expect(HomeViewModel.title(for: reason) == title)
+    }
+
+    @Test func tailorsARowOfUnwatchedMoviesSharingWhatWasWatchedRecently() async throws {
+        let director = MockJellyfinServer.Person(name: "Denis Villeneuve", type: "Director")
+        let mock = MockJellyfinServer(libraries: [movies], items: [
+            watchedMovie("Arrival", genres: ["Science Fiction"], people: [director]),
+            watchedMovie("Notting Hill", genres: ["Romance"], daysBefore: 365),
+            unwatchedMovie("Love Actually", genres: ["Romance"]),
+            unwatchedMovie("Prisoners", genres: ["Thriller"], people: [director], rating: 8.1),
+            unwatchedMovie("Heat", genres: ["Crime"]),
+            unwatchedMovie("Interstellar", genres: ["Science Fiction"], rating: 8.7),
+            unwatchedMovie("Moon", genres: ["Science Fiction"], rating: 7.9),
+            unwatchedMovie("Gravity", genres: ["Science Fiction"], rating: 7.7),
+            unwatchedMovie("Contact", genres: ["Science Fiction"], rating: 7.5),
+        ])
+        let home = HomeViewModel(client: client, session: try await signIn(to: mock))
+
+        await home.load()
+
+        let tailored = try #require(home.groups.first { $0.id == HomeViewModel.tailoredForYouID })
+        // The genre and the director of the most recent count most, the same, so the better rated goes
+        // first; what shares nothing is left out.
+        #expect(tailored.items.map(\.name) == ["Interstellar", "Prisoners", "Moon", "Gravity", "Contact", "Love Actually"])
+    }
+
+    @Test func leavesOutTailoredForYouWithFewerThanSixMovies() async throws {
+        let mock = MockJellyfinServer(libraries: [movies], items: [watchedMovie("Arrival", genres: ["Science Fiction"])]
+            + unwatchedMovies("Space", count: 5, genres: ["Science Fiction"]))
+        let home = HomeViewModel(client: client, session: try await signIn(to: mock))
+
+        await home.load()
+
+        #expect(home.groups.map(\.title) == ["Latest Movies"])
+    }
+
+    @Test func hasNoTailoredRowWithoutAnythingWatched() async throws {
+        let mock = MockJellyfinServer(libraries: [movies], items: [movie("Arrival"), movie("Dune")])
+        let home = HomeViewModel(client: client, session: try await signIn(to: mock))
+
+        await home.load()
+
+        #expect(!home.groups.contains { $0.id == HomeViewModel.tailoredForYouID })
+        #expect(tailoringRequests(to: mock) == 0)
+    }
+
+    @Test func picksTailoredForYouAgainOnlyOnceSomethingElseIsWatched() async throws {
+        let others = unwatchedMovies("Space", count: 6, genres: ["Science Fiction"])
+        let mock = MockJellyfinServer(libraries: [movies], items: [
+            watchedMovie("Arrival", genres: ["Science Fiction"]),
+            unwatchedMovie("Interstellar", genres: ["Science Fiction"], rating: 8.7),
+        ] + others)
+        let home = HomeViewModel(client: client, session: try await signIn(to: mock))
+        await home.load()
+        let picks = tailoringRequests(to: mock)
+        let rows = home.groups
+
+        await home.load()
+
+        #expect(tailoringRequests(to: mock) == picks)
+        #expect(home.groups == rows)
+
+        // Watched somewhere since.
+        let interstellar = try #require(mock.items.firstIndex { $0.name == "Interstellar" })
+        mock.items[interstellar].isPlayed = true
+        mock.items[interstellar].lastPlayed = lastNight.addingTimeInterval(60 * 60)
+        await home.load()
+
+        #expect(tailoringRequests(to: mock) > picks)
+        #expect(home.groups.first { $0.id == HomeViewModel.tailoredForYouID }?.items.map(\.name) == names(others))
+    }
+
+    @Test func picksTailoredForYouAgainAfterAWhile() async throws {
+        let others = unwatchedMovies("Space", count: 6, genres: ["Science Fiction"])
+        let mock = MockJellyfinServer(libraries: [movies], items: [watchedMovie("Arrival", genres: ["Science Fiction"])] + others)
+        let home = HomeViewModel(client: client, session: try await signIn(to: mock), tailoringRefreshAfter: .zero)
+        await home.load()
+        let picks = tailoringRequests(to: mock)
+
+        // Added since.
+        mock.items.insert(unwatchedMovie("Contact", genres: ["Science Fiction"], rating: 9), at: 0)
+        await home.load()
+
+        #expect(tailoringRequests(to: mock) > picks)
+        #expect(home.groups.first { $0.id == HomeViewModel.tailoredForYouID }?.items.map(\.name) == ["Contact"] + names(others))
+    }
+
+    @Test func leavesOutOfTailoredForYouWhatsBeenStartedSince() {
+        let started = MediaItem(id: "interstellar", name: "Interstellar", kind: .movie)
+        let continueWatching = RelatedMediaGroup(id: HomeViewModel.continueWatchingID, title: "Continue Watching", items: [started])
+        let others = (1...6).map { MediaItem(id: "m\($0)", name: "Movie \($0)", kind: .movie) }
+
+        #expect(HomeViewModel.tailoredForYou([started] + others, leavingOut: continueWatching)?.items == others)
+        // Five left once the one started is left out.
+        #expect(HomeViewModel.tailoredForYou([started] + others.prefix(5), leavingOut: continueWatching) == nil)
+        #expect(HomeViewModel.tailoredForYou(Array(others.prefix(5)), leavingOut: nil) == nil)
+        #expect(HomeViewModel.tailoredForYou([], leavingOut: nil) == nil)
+    }
+
+    // MARK: Loading ahead of focus
+
+    /// Libraries "Library 1" and on, each with a movie of its own, the newest in the last.
+    func librariesEachWithAMovie(_ count: Int) -> (libraries: [MockJellyfinServer.Library], items: [MockJellyfinServer.Item]) {
+        let libraries = (1...count).map { MockJellyfinServer.Library(name: "Library \($0)", collectionType: "movies") }
+        let items = libraries.reversed().map { MockJellyfinServer.Item(name: "Newest in \($0.name)", libraryID: $0.id) }
+        return (libraries, items)
+    }
+
+    func latestTitles(_ range: ClosedRange<Int>) -> [String] {
+        range.map { "Latest Library \($0)" }
+    }
+
+    /// Requests for a library's latest items.
+    func latestRequests(to mock: MockJellyfinServer) -> Int {
+        mock.requests.count { $0.url?.path == "/Items/Latest" && $0.url?.query()?.contains("parentId") == true }
+    }
+
+    /// Waits for `condition`, for far longer than the mock server takes to answer.
+    func waitUntil(_ condition: () -> Bool) async {
+        for _ in 0..<500 where !condition() {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
+    /// Focus goes down Home's rows one by one to the last, each loaded by the time it gets there.
+    func goDownToTheLastRow(of home: HomeViewModel) async {
+        var row = 0
+        while row < home.groups.count {
+            await home.focusEntered(row: home.groups[row].id)
+            row += 1
+        }
+    }
+
+    @Test func showsTheBannerAndContinueWatchingBeforeTheRowsBelow() async throws {
+        let similar = unwatchedMovies("Like Arrival", count: 6)
+        var arrival = watchedMovie("Arrival")
+        arrival.similar = similar.map(\.id)
+        let mock = MockJellyfinServer(libraries: [movies], items: [movie("Heat", watched: 30), arrival] + similar)
+        let home = HomeViewModel(client: client, session: try await signIn(to: mock))
+        mock.hold("/Movies/Recommendations")
+
+        let loading = Task { await home.load() }
+        await waitUntil { !home.bannerItems.isEmpty }
+
+        #expect(home.groups.map(\.title) == ["Continue Watching"])
+        #expect(!home.isLoading)
+        // What comes after the recommendations, which are still on their way, waits for them.
+        mock.release("/Movies/Recommendations")
+        await loading.value
+        #expect(home.groups.map(\.title) == ["Continue Watching", "Because You Watched Arrival", "Latest Movies"])
+    }
+
+    @Test func loadsRowsAheadOfTheRowFocusIsIn() async throws {
+        let (libraries, items) = librariesEachWithAMovie(8)
+        let mock = MockJellyfinServer(libraries: libraries, items: items)
+        let home = HomeViewModel(client: client, session: try await signIn(to: mock))
+
+        // Before focus comes into the rows, as many past the first, so the first moves never wait.
+        await home.load()
+        try #require(home.groups.map(\.title) == latestTitles(1...(HomeViewModel.rowsAhead + 1)))
+        #expect(latestRequests(to: mock) == 4)
+
+        await home.focusEntered(row: home.groups[1].id)
+        try #require(home.groups.map(\.title) == latestTitles(1...5))
+
+        await home.focusEntered(row: home.groups[4].id)
+        #expect(home.groups.map(\.title) == latestTitles(1...8))
+
+        // Back up, nothing more to load.
+        await home.focusEntered(row: home.groups[0].id)
+        #expect(latestRequests(to: mock) == 8)
+    }
+
+    @Test func goesOnPastSourcesWithNothingToShow() async throws {
+        let (libraries, items) = librariesEachWithAMovie(4)
+        // Nothing watched: no Tailored for You or recommendations, which leaves the Latest rows to load.
+        let mock = MockJellyfinServer(libraries: libraries, items: items)
+        let home = HomeViewModel(client: client, session: try await signIn(to: mock))
+
+        await home.load()
+
+        #expect(home.groups.map(\.title) == latestTitles(1...4))
+    }
+
+    @Test func addsRowsAfterTheOthersInOrderWhateverLoadsFirst() async throws {
+        let similar = unwatchedMovies("Like Arrival", count: 6)
+        var arrival = watchedMovie("Arrival")
+        arrival.similar = similar.map(\.id)
+        let mock = MockJellyfinServer(libraries: [movies], items: [arrival] + similar)
+        let home = HomeViewModel(client: client, session: try await signIn(to: mock))
+        mock.hold("/Movies/Recommendations")
+
+        let loading = Task { await home.load() }
+        await waitUntil { latestRequests(to: mock) > 0 }
+        try await Task.sleep(for: .milliseconds(100))
+
+        // The latest movies have loaded, but wait for the recommendations before them.
+        #expect(home.groups.isEmpty)
+        #expect(!home.bannerItems.isEmpty)
+        let identity = home.rowsIdentity
+        mock.release("/Movies/Recommendations")
+        await loading.value
+
+        #expect(home.groups.map(\.title) == ["Because You Watched Arrival", "Latest Movies"])
+        // Added, not replaced: the browsing view keeps what it has.
+        #expect(home.rowsIdentity == identity)
+    }
+
+    @Test func loadsTheRowsItHadAgainTogether() async throws {
+        let (libraries, items) = librariesEachWithAMovie(8)
+        let mock = MockJellyfinServer(libraries: libraries, items: items)
+        let home = HomeViewModel(client: client, session: try await signIn(to: mock))
+        await home.load()
+        await goDownToTheLastRow(of: home)
+        let rows = home.groups
+        let identity = home.rowsIdentity
+        let requests = latestRequests(to: mock)
+        #expect(rows.count == 8)
+
+        await home.load()
+
+        // As many as it had, every one asked again, and nothing replaced.
+        #expect(home.groups == rows)
+        #expect(home.rowsIdentity == identity)
+        #expect(latestRequests(to: mock) == requests + 8)
+
+        // Added to the last library since: its row is replaced, along with the rest, at rest.
+        mock.items.insert(MockJellyfinServer.Item(name: "Added", libraryID: libraries[7].id), at: 0)
+        await home.load()
+
+        #expect(home.groups.map(\.title) == latestTitles(1...8))
+        #expect(home.groups.last?.items.map(\.name) == ["Added", "Newest in Library 8"])
+        #expect(home.rowsIdentity != identity)
+    }
+
+    @Test func keepsWhatsShowingWhileItLoadsAgain() async throws {
+        let (libraries, items) = librariesEachWithAMovie(8)
+        let mock = MockJellyfinServer(libraries: libraries, items: items)
+        let home = HomeViewModel(client: client, session: try await signIn(to: mock))
+        await home.load()
+        await goDownToTheLastRow(of: home)
+        let rows = home.groups
+        mock.items.insert(MockJellyfinServer.Item(name: "Added", libraryID: libraries[0].id), at: 0)
+        mock.hold("/Items/Latest")
+
+        let loading = Task { await home.load() }
+        await waitUntil { mock.requests.count { $0.url?.path == "/UserItems/Resume" } > 1 }
+        try await Task.sleep(for: .milliseconds(100))
+
+        #expect(home.groups == rows)
+        mock.release("/Items/Latest")
+        await loading.value
+        #expect(home.groups.count == rows.count)
+        #expect(home.groups.first?.items.map(\.name) == ["Added", "Newest in Library 1"])
+    }
+
+    @Test func holdsRowsAddedWhileSomethingIsOpenOverHome() async throws {
+        let (libraries, items) = librariesEachWithAMovie(8)
+        let mock = MockJellyfinServer(libraries: libraries, items: items)
+        let home = HomeViewModel(client: client, session: try await signIn(to: mock))
+        await home.load()
+        let identity = home.rowsIdentity
+        try #require(home.groups.count == 4)
+
+        // A row is open, say.
+        home.holdsRows = true
+        await home.focusEntered(row: home.groups[3].id)
+
+        #expect(home.groups.map(\.title) == latestTitles(1...4))
+
+        home.holdsRows = false
+
+        #expect(home.groups.map(\.title) == latestTitles(1...7))
+        #expect(home.rowsIdentity == identity)
+    }
+
+    @Test func loadsAgainWhenShownWhileLoadingRowsAhead() async throws {
+        let (libraries, items) = librariesEachWithAMovie(8)
+        let mock = MockJellyfinServer(libraries: libraries, items: items)
+        let home = HomeViewModel(client: client, session: try await signIn(to: mock))
+        await home.load()
+        mock.hold("/Items/Latest")
+        let loadingAhead = Task { await home.focusEntered(row: home.groups[1].id) }
+        await waitUntil { mock.heldRequests(for: "/Items/Latest") == 1 }
+        try #require(mock.heldRequests(for: "/Items/Latest") == 1)
+
+        // Shown again meanwhile, with something added.
+        mock.items.insert(MockJellyfinServer.Item(name: "Added", libraryID: libraries[0].id), at: 0)
+        let loading = Task { await home.load() }
+        try await Task.sleep(for: .milliseconds(100))
+        mock.release("/Items/Latest")
+        await loadingAhead.value
+        await loading.value
+
+        #expect(home.groups.map(\.title) == latestTitles(1...5))
+        #expect(home.groups.first?.items.map(\.name) == ["Added", "Newest in Library 1"])
+    }
+
     // MARK: Loading again
 
     @Test func drawsArtworkFromTheProfilesServer() async throws {

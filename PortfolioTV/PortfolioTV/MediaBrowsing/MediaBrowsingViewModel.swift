@@ -19,7 +19,8 @@ import SwiftUI
 final class MediaBrowsingViewModel {
     typealias Focus = FocusState<BrowsingFocus?>.Binding
 
-    let groups: [RelatedMediaGroupViewModel]
+    /// The groups browsed, a view model each. Rows added after them keep each one's (`setGroups(_:)`).
+    private(set) var groups: [RelatedMediaGroupViewModel] = []
     /// The layer the browsing view is in. Every view inside it inherits it.
     private(set) var viewState: ViewState = .root
     /// The group whose row is open as a carousel.
@@ -37,8 +38,15 @@ final class MediaBrowsingViewModel {
     /// round partway, a row of wide cards' pictures would jump, since they move one way opening and
     /// another closing.
     @ObservationIgnored private var closesOnceGrown = false
+    /// Whether the page is at its top, showing the whole header, as it starts and as focus comes back up
+    /// into the header, until focus comes down into the first row.
+    @ObservationIgnored private var isAtTop = true
 
     @ObservationIgnored private let onPlay: PlayAction?
+    @ObservationIgnored private let images: (any MediaImageResolver)?
+    @ObservationIgnored private let userDataUpdates: UserDataUpdates?
+    /// The screen's scale and size, which each group's artwork is fetched for, rows added later included.
+    @ObservationIgnored private var screen: (scale: CGFloat, size: CGSize)?
 
     /// - Parameters:
     ///   - images: where the items' artwork comes from.
@@ -50,8 +58,37 @@ final class MediaBrowsingViewModel {
         userDataUpdates: UserDataUpdates? = nil,
         onPlay: PlayAction? = nil
     ) {
-        self.groups = groups.map { RelatedMediaGroupViewModel(group: $0, images: images, userDataUpdates: userDataUpdates) }
+        self.images = images
+        self.userDataUpdates = userDataUpdates
         self.onPlay = onPlay
+        self.groups = groups.map { makeViewModel(for: $0) }
+    }
+
+    /// Takes `groups` in place of the groups it has, as rows are added after them: each group it has
+    /// already keeps its view model, and with it its row's state (the card it's on, the posters drawn,
+    /// the cards themselves), and the rest get new ones. Home holds new rows while one is open, so the
+    /// open row is never one replaced.
+    func setGroups(_ groups: [RelatedMediaGroup]) {
+        guard groups != self.groups.map(\.group) else { return }
+        let kept = Dictionary(self.groups.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        self.groups = groups.map { group in
+            if let viewModel = kept[group.id], viewModel.group == group { return viewModel }
+            return makeViewModel(for: group)
+        }
+    }
+
+    private func makeViewModel(for group: RelatedMediaGroup) -> RelatedMediaGroupViewModel {
+        let viewModel = RelatedMediaGroupViewModel(group: group, images: images, userDataUpdates: userDataUpdates)
+        if let screen { viewModel.setScreen(scale: screen.scale, size: screen.size) }
+        return viewModel
+    }
+
+    /// The row focus came into, moving from `old` to `new`: a poster's, from anywhere but that row. Nil
+    /// within a row, and on the open cards.
+    func rowEntered(from old: BrowsingFocus?, to new: BrowsingFocus?) -> RelatedMediaGroup.ID? {
+        guard case .poster(_, let row) = new else { return nil }
+        if case .poster(_, let previous) = old, previous == row { return nil }
+        return row
     }
 
     /// Plays an item as a card's actions ask, if anything plays. The card's detail view is behind the
@@ -63,6 +100,7 @@ final class MediaBrowsingViewModel {
     /// Sets the screen the cards' artwork is fetched for: its scale, and its size in points, which is the
     /// size of a platter's artwork.
     func setScreen(scale: CGFloat, size: CGSize) {
+        screen = (scale, size)
         groups.forEach { $0.setScreen(scale: scale, size: size) }
     }
 
@@ -94,6 +132,16 @@ final class MediaBrowsingViewModel {
         guard onPlay != nil, case .poster(let item, let groupID) = focus,
               let group = groups.first(where: { $0.id == groupID }), group.isInProgress else { return nil }
         return group.group.items.first { $0.id == item }
+    }
+
+    /// The card of the poster or platter at `focus`, once focus has moved there: its row's highlighted
+    /// card. Nil for anything else, such as a full-screen card's actions.
+    func card(at focus: BrowsingFocus?) -> MediaCardViewModel? {
+        switch focus {
+        case .poster(_, let groupID): groups.first { $0.id == groupID }?.highlightedCard
+        case .platter: openGroup?.highlightedCard
+        case .detail, nil: nil
+        }
     }
 
     /// Where focus belongs while the open card fills the screen and its actions hold focus: on them.
@@ -162,6 +210,32 @@ final class MediaBrowsingViewModel {
             // A card that went straight to full screen gives focus to its actions.
             moveFocus(focus, to: group.highlightedCard?.viewState == .root ? .detail(item) : .platter(item))
             withAnimation(MediaCardView.Metrics.labelFadeIn) { group.setLabelsShowing(true) }
+        }
+    }
+
+    /// The page is scrolling back to its top, as focus comes up into the header.
+    func scrolledToTop() {
+        isAtTop = true
+    }
+
+    /// Whether focus moving from `old` to `new` comes into the first row so that the page scrolls it to
+    /// where it rests (`MediaBrowsingView`'s `firstRowTop`), the same both ways (the owner's call): down
+    /// from the header, the page at its top (from outside the rows, such as Home's banner), or up from
+    /// another row, where tvOS's own scroll left the row's title near the screen's top. Not as cards
+    /// close back onto a poster, nor coming back into the row from the sidebar once the page has left
+    /// its top. Coming down, the page has left its top.
+    func scrollsToFirstRow(from old: BrowsingFocus?, to new: BrowsingFocus?) -> Bool {
+        guard !isReturningFocusToPoster, openGroup == nil,
+              case .poster(_, let groupID) = new, groupID == groups.first?.id else { return false }
+        switch old {
+        case nil:
+            guard isAtTop else { return false }
+            isAtTop = false
+            return true
+        case .poster(_, let previousGroup):
+            return previousGroup != groupID
+        case .platter, .detail:
+            return false
         }
     }
 

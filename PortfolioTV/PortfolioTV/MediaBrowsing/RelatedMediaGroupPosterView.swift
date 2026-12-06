@@ -16,6 +16,8 @@ struct RelatedMediaGroupPosterView: View {
             Text(viewModel.group.title)
                 .font(.callout)
                 .fontWeight(.semibold)
+                // See-through, taking on the colors of the banner or the backdrop behind it.
+                .vibrantTitle()
             ScrollViewReader { scroller in
                 ScrollView(.horizontal) {
                     // Not lazy: a lazy stack estimates where the posters it isn't drawing are from the ones
@@ -37,6 +39,11 @@ struct RelatedMediaGroupPosterView: View {
                     .padding(.vertical, Metrics.verticalPadding)
                 }
                 .scrollClipDisabled()
+                // Moving on from a wide poster, the row scrolls where tvOS would with the poster narrow.
+                .scrollTargetBehavior(ScrollBehavior(viewModel: viewModel))
+                .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { _, geometry in
+                    viewModel.rowScrolled(geometry)
+                }
                 // Keeps the wide poster in view. While the row is open it's hidden, and it must already
                 // be in place when the cards close back onto it, so that doesn't animate. It does wait
                 // for the row to be laid out at its new width, or the last poster has nowhere to go.
@@ -84,5 +91,17 @@ struct RelatedMediaGroupPosterView: View {
         let size = viewModel.posterSize(of: viewModel.card(for: item))
         return Color.clear
             .frame(width: size.width, height: size.height)
+    }
+}
+
+extension RelatedMediaGroupPosterView {
+    /// Where the row scrolls when tvOS scrolls it to show what gets focus: see
+    /// `RelatedMediaGroupViewModel.scrollTarget(for:)`.
+    struct ScrollBehavior: ScrollTargetBehavior {
+        let viewModel: RelatedMediaGroupViewModel
+
+        func updateTarget(_ target: inout ScrollTarget, context: TargetContext) {
+            target.rect = viewModel.scrollTarget(for: target.rect)
+        }
     }
 }

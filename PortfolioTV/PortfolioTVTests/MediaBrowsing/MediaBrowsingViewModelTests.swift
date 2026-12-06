@@ -15,6 +15,69 @@ struct MediaBrowsingViewModelTests {
         #expect(viewModel.groups.map(\.group) == [group, other])
     }
 
+    // MARK: Rows added
+
+    @Test func rowsAddedAfterTheOthersJoinThemKeepingEachRowsState() {
+        let viewModel = MediaBrowsingViewModel(groups: [group])
+        let first = viewModel.groups[0]
+        viewModel.focusMoved(to: .poster(group.items[1].id, group: group.id))
+        let card = first.card(for: group.items[1])
+
+        viewModel.setGroups([group, other])
+
+        #expect(viewModel.groups.map(\.group) == [group, other])
+        #expect(viewModel.groups[0] === first)
+        #expect(first.highlightedItem == group.items[1].id)
+        #expect(first.card(for: group.items[1]) === card)
+    }
+
+    @Test func rowsAddedFetchTheirArtworkForTheScreen() throws {
+        let viewModel = MediaBrowsingViewModel(groups: [group])
+        viewModel.setScreen(scale: 2, size: CGSize(width: 1920, height: 1080))
+
+        viewModel.setGroups([group, other])
+
+        let card = try #require(viewModel.groups.last?.card(for: other.items[0]))
+        #expect(card.posterArtworkSize != nil)
+        #expect(card.landscapeArtworkSize == viewModel.groups[0].card(for: group.items[0]).landscapeArtworkSize)
+    }
+
+    @Test func focusComingBackAfterRowsWereAddedLandsOnThePosterItLeft() {
+        let viewModel = MediaBrowsingViewModel(groups: [group])
+        viewModel.focusMoved(to: .poster(group.items[2].id, group: group.id))
+        viewModel.focusMoved(to: nil)
+
+        viewModel.setGroups([group, other])
+
+        #expect(viewModel.posterToComeBack(to: viewModel.groups[0]) == .poster(group.items[2].id, group: group.id))
+    }
+
+    @Test func aRowThatChangedGetsANewViewModel() {
+        let viewModel = MediaBrowsingViewModel(groups: [group, other])
+        let first = viewModel.groups[0]
+        let second = viewModel.groups[1]
+        let changed = RelatedMediaGroup(id: other.id, title: other.title, items: Array(MediaItem.samples.prefix(1)))
+
+        viewModel.setGroups([group, changed])
+
+        #expect(viewModel.groups[0] === first)
+        #expect(viewModel.groups[1] !== second)
+        #expect(viewModel.groups[1].group == changed)
+    }
+
+    @Test func tellsTheRowFocusCameInto() {
+        let viewModel = MediaBrowsingViewModel(groups: [group, other])
+        let poster = BrowsingFocus.poster(group.items[0].id, group: group.id)
+
+        // From outside the rows, such as Home's banner, and from another row.
+        #expect(viewModel.rowEntered(from: nil, to: poster) == group.id)
+        #expect(viewModel.rowEntered(from: .poster(other.items[0].id, group: other.id), to: poster) == group.id)
+        // Not along a row, nor onto the open cards or out of the rows.
+        #expect(viewModel.rowEntered(from: .poster(group.items[1].id, group: group.id), to: poster) == nil)
+        #expect(viewModel.rowEntered(from: poster, to: .platter(group.items[0].id)) == nil)
+        #expect(viewModel.rowEntered(from: poster, to: nil) == nil)
+    }
+
     @Test func selectingAPosterOpensItsRowWhileTheBrowsingViewIsStillAtTheRoot() {
         let viewModel = MediaBrowsingViewModel(groups: [group])
         let first = viewModel.groups[0]
@@ -119,6 +182,71 @@ struct MediaBrowsingViewModelTests {
 
         #expect(viewModel.groups[0].highlightedItem == nil)
         #expect(viewModel.groups[1].highlightedItem == other.items[0].id)
+    }
+
+    @Test func theCardFocusIsOnIsTheFocusedPostersForTheBackdrop() {
+        let viewModel = MediaBrowsingViewModel(groups: [group, other])
+        let focus = BrowsingFocus.poster(other.items[1].id, group: other.id)
+        viewModel.focusMoved(to: focus)
+
+        #expect(viewModel.card(at: focus)?.item == other.items[1])
+        #expect(viewModel.card(at: focus)?.isWarm == true)
+    }
+
+    @Test func theOpenRowsPlatterIsTheCardFocusIsOn() {
+        let viewModel = MediaBrowsingViewModel(groups: [group])
+        viewModel.select(group.items[1], in: viewModel.groups[0])
+
+        #expect(viewModel.card(at: .platter(group.items[1].id))?.item == group.items[1])
+    }
+
+    @Test func nothingButAPosterOrPlatterHasACardForTheBackdrop() {
+        let viewModel = MediaBrowsingViewModel(groups: [group])
+        viewModel.focusMoved(to: .poster(group.items[0].id, group: group.id))
+
+        #expect(viewModel.card(at: .detail(group.items[0].id)) == nil)
+        #expect(viewModel.card(at: nil) == nil)
+    }
+
+    @Test func focusComingDownIntoTheFirstRowFromTheHeaderScrollsToIt() {
+        let viewModel = MediaBrowsingViewModel(groups: [group, other])
+
+        #expect(viewModel.scrollsToFirstRow(from: nil, to: .poster(group.items[1].id, group: group.id)))
+    }
+
+    @Test func focusComingIntoAnotherRowLeavesTheScrollingToTVOS() {
+        let viewModel = MediaBrowsingViewModel(groups: [group, other])
+
+        #expect(!viewModel.scrollsToFirstRow(from: nil, to: .poster(other.items[0].id, group: other.id)))
+        #expect(!viewModel.scrollsToFirstRow(from: .poster(group.items[0].id, group: group.id), to: .poster(other.items[0].id, group: other.id)))
+    }
+
+    @Test func focusComingUpFromTheNextRowScrollsTheFirstRowToWhereItRests() {
+        let viewModel = MediaBrowsingViewModel(groups: [group, other])
+        _ = viewModel.scrollsToFirstRow(from: nil, to: .poster(group.items[0].id, group: group.id))
+
+        #expect(viewModel.scrollsToFirstRow(from: .poster(other.items[0].id, group: other.id), to: .poster(group.items[0].id, group: group.id)))
+        // Not moving along the first row.
+        #expect(!viewModel.scrollsToFirstRow(from: .poster(group.items[0].id, group: group.id), to: .poster(group.items[1].id, group: group.id)))
+    }
+
+    @Test func comingBackIntoTheFirstRowOnceThePageHasLeftItsTopLeavesTheScrollingToTVOS() {
+        let viewModel = MediaBrowsingViewModel(groups: [group, other])
+        let firstRow = BrowsingFocus.poster(group.items[0].id, group: group.id)
+        _ = viewModel.scrollsToFirstRow(from: nil, to: firstRow)
+
+        // From the sidebar, say, with the page scrolled down already.
+        #expect(!viewModel.scrollsToFirstRow(from: nil, to: firstRow))
+    }
+
+    @Test func comingDownAgainAfterGoingBackUpToTheHeaderScrollsToTheFirstRowAgain() {
+        let viewModel = MediaBrowsingViewModel(groups: [group, other])
+        let firstRow = BrowsingFocus.poster(group.items[0].id, group: group.id)
+        _ = viewModel.scrollsToFirstRow(from: nil, to: firstRow)
+
+        viewModel.scrolledToTop()
+
+        #expect(viewModel.scrollsToFirstRow(from: nil, to: firstRow))
     }
 
     @Test func comingBackFromTheNextRowLandsOnThePosterFocusLeft() {

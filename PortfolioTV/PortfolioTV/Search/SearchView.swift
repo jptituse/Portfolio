@@ -28,6 +28,8 @@ struct SearchView: View {
     @State private var expansion = MediaCardExpansionViewModel()
     /// Whether the system put the results beside the grid keyboard, rather than under the one-line one.
     @State private var isBesideKeyboard = false
+    /// Behind everything, the keyboard too: the art of the poster focus rests on, frosted.
+    @State private var backdrop = BrowsingBackdropViewModel()
 
     var body: some View {
         ScrollView {
@@ -70,6 +72,7 @@ struct SearchView: View {
         }
         .disabled(expansion.blocksFocus)
         .overlay { expandedCard }
+        .background { BrowsingBackdropView(viewModel: backdrop) }
         // The full-screen card's artwork fills the screen, so it's fetched at the screen's size.
         .onGeometryChange(for: CGSize.self, of: \.screenSize) { screen in
             viewModel.setArtworkSizes(
@@ -91,7 +94,11 @@ struct SearchView: View {
                     self.focus = .filter(viewModel.chosenFilter)
                 }
             case .poster(let id):
-                if let item = (viewModel.items + viewModel.episodes).first(where: { $0.id == id }) { viewModel.posterFocused(item) }
+                guard let item = (viewModel.items + viewModel.episodes).first(where: { $0.id == id }) else { break }
+                viewModel.posterFocused(item)
+                // Once focus rests there, the backdrop follows, with the art the poster has loaded to
+                // grow into.
+                backdrop.focusMoved(toArtworkAt: viewModel.card(for: item).landscapeArtworkURL)
             case .person, .detail, nil:
                 break
             }
@@ -201,7 +208,7 @@ struct SearchView: View {
         VStack(alignment: .leading, spacing: Metrics.titleSpacing) {
             Text(title)
                 .font(Metrics.rowTitleFont)
-                .foregroundStyle(.secondary)
+                .vibrantTitle()
             ScrollView(.horizontal) {
                 HStack(alignment: .top, spacing: Metrics.itemSpacing) {
                     content()
