@@ -24,6 +24,16 @@ import SwiftUI
 /// removed with one only faded, late.
 ///
 /// While a caption style has focus, `previewStyle` is how subtitles would look with it.
+///
+/// The player's menus hang off their buttons' trailing edges, so they grow and spring about their bottom
+/// trailing corners. A panel hung off a button's leading edge, as Request's options on a movie's page
+/// are (`MovieRequestOptionsView`), grows and springs about its bottom leading corner instead (`edge`).
+///
+/// A panel can have a button at its bottom, under its menu's sections (`footer`), as Request's options
+/// have Request: a capsule as wide as the panel's rows, its title bold and larger than theirs, white with
+/// dark text and lifted with focus, as the system's capsule buttons are. It stays where it is while a
+/// submenu pushes in above it, the panel springing to the submenu's size above it too, and Up and Down
+/// move between it and the rows. The player's menus have none.
 struct PlayerMenuView: View {
     let menu: PlayerMenu
     /// How deep `menu` is: 1 for a menu, 2 for a submenu opened from it.
@@ -31,6 +41,10 @@ struct PlayerMenuView: View {
     /// Where focus goes as the menu, or a submenu, opens or comes back.
     let focusTarget: PlayerMenu.Item.ID?
     let isClosing: Bool
+    /// The side of its button it hangs off, whose bottom corner it grows out of and springs about.
+    let edge: HorizontalEdge
+    /// The button at its bottom, under whichever menu is open, if it has one.
+    let footer: PlayerMenu.Item?
     let onClosed: () -> Void
     let onChoose: (PlayerMenu.Item) -> Void
     @Binding var previewStyle: CaptionStyle?
@@ -57,6 +71,8 @@ struct PlayerMenuView: View {
         depth: Int,
         focusTarget: PlayerMenu.Item.ID?,
         isClosing: Bool,
+        growsFrom edge: HorizontalEdge = .trailing,
+        footer: PlayerMenu.Item? = nil,
         onClosed: @escaping () -> Void,
         onChoose: @escaping (PlayerMenu.Item) -> Void,
         previewStyle: Binding<CaptionStyle?>
@@ -65,6 +81,8 @@ struct PlayerMenuView: View {
         self.depth = depth
         self.focusTarget = focusTarget
         self.isClosing = isClosing
+        self.edge = edge
+        self.footer = footer
         self.onClosed = onClosed
         self.onChoose = onChoose
         _previewStyle = previewStyle
@@ -72,19 +90,34 @@ struct PlayerMenuView: View {
     }
 
     var body: some View {
-        Panel(current: shown.id) {
+        Panel(current: shown.id, edge: edge, widestFooter: Metrics.maxWidth) {
             LayerView(
                 // The open menu as it is now.
                 menu: shown.menu.id == menu.id ? menu : shown.menu,
                 layer: shown.id,
                 showsFocus: shown.id == settledLayer,
                 scrollTarget: shown.scrollTarget,
+                // As tall as fits with the footer under it.
+                maxHeight: Metrics.maxHeight - (footer == nil ? 0 : Metrics.footerSpacing + Metrics.footerHeight + Metrics.footerInset),
                 focusedItem: $focusedItem,
                 onChoose: onChoose
             )
             .id(shown.id)
             .layoutValue(key: Panel.LayerKey.self, value: shown.id)
             .transition(.push(from: isGoingDeeper ? .trailing : .leading))
+            if let footer {
+                let footerFocus = focusedItem(for: footer.id)
+                Button(footer.title) { onChoose(footer) }
+                    .buttonStyle(FooterButtonStyle(showsFocus: shown.id == settledLayer))
+                    .focused($focusedItem, equals: footerFocus)
+                    // Not while a menu arrives, but with focus on it: tvOS moves focus out of the menu
+                    // leaving as it goes, and would land on the footer, which stays, where Select would ask.
+                    .disabled(isArriving && focusedItem != footerFocus)
+                    .accessibilityIdentifier("menu.footer")
+                    .padding(.top, Metrics.footerSpacing)
+                    .padding([.horizontal, .bottom], Metrics.footerInset)
+                    .layoutValue(key: Panel.FooterKey.self, value: true)
+            }
         }
         .clipShape(.rect(cornerRadius: Metrics.cornerRadius))
         .glassEffect(.regular, in: .rect(cornerRadius: Metrics.cornerRadius))
@@ -92,8 +125,8 @@ struct PlayerMenuView: View {
         .disabled(isClosing)
         // Grown, opening and closing look the same, so it can change from one to the other.
         .modifier(isClosing
-            ? Growth(progress: growth, smallest: Metrics.closedScale, shows: Metrics.showsClosing, faintest: 0)
-            : Growth(progress: growth, smallest: Metrics.openingScale, shows: Metrics.showsOpening))
+            ? Growth(progress: growth, smallest: Metrics.closedScale, shows: Metrics.showsClosing, faintest: 0, edge: edge)
+            : Growth(progress: growth, smallest: Metrics.openingScale, shows: Metrics.showsOpening, edge: edge))
         .onChange(of: isClosing) { _, closing in
             guard closing else { return }
             Task {
@@ -147,13 +180,13 @@ struct PlayerMenuView: View {
         }
     }
 
-    /// Focus on the item the view model names in the open menu, else its first, unless a menu has taken
-    /// another's place since `move`. Asked again until it's there, and shown once it is, or wherever it is
-    /// if it never gets there.
+    /// Focus on the item the view model names in the open menu, or the footer, else the menu's first,
+    /// unless a menu has taken another's place since `move`. Asked again until it's there, and shown once
+    /// it is, or wherever it is if it never gets there.
     private func settle(after move: Int) async {
         for _ in 0..<Metrics.focusAttempts {
             guard move == moves, let item = focusTarget ?? menu.sections.first?.items.first?.id else { return }
-            let target = FocusedItem(layer: shown.id, item: item)
+            let target = focusedItem(for: item)
             // tvOS may have put it there already, as on a menu's first item.
             if focusedItem == target { break }
             focusing = target
@@ -163,6 +196,16 @@ struct PlayerMenuView: View {
         }
         guard move == moves else { return }
         showFocus()
+    }
+
+    /// `item` in the open menu, or the footer, which is in none.
+    private func focusedItem(for item: PlayerMenu.Item.ID) -> FocusedItem {
+        FocusedItem(layer: item == footer?.id ? FocusedItem.footer : shown.id, item: item)
+    }
+
+    /// Whether a menu has taken another's place and focus hasn't been put in it yet.
+    private var isArriving: Bool {
+        moves > 0 && settledLayer == nil
     }
 
     /// Shows the open menu's focus, wherever it is.
@@ -192,10 +235,13 @@ extension PlayerMenuView {
     }
 
     /// Which item has focus, in which of the panel's menus: a menu leaving and the one arriving can have
-    /// items of the same name.
+    /// items of the same name. The footer is in none of them.
     struct FocusedItem: Hashable {
         let layer: Int
         let item: PlayerMenu.Item.ID
+
+        /// The footer's layer: menus' count up from 0.
+        static let footer = -1
     }
 
     /// A menu's sections, scrolling where they're taller than fits.
@@ -205,6 +251,8 @@ extension PlayerMenuView {
         /// Whether its focus shows: only the open menu's, once focus has been put in it.
         let showsFocus: Bool
         let scrollTarget: PlayerMenu.Item.ID?
+        /// How tall it gets before it scrolls.
+        let maxHeight: CGFloat
         var focusedItem: FocusState<FocusedItem?>.Binding
         let onChoose: (PlayerMenu.Item) -> Void
 
@@ -243,7 +291,7 @@ extension PlayerMenuView {
                     }
                     .padding(.bottom, Metrics.verticalPadding)
                 }
-                .frame(maxHeight: Metrics.maxHeight)
+                .frame(maxHeight: maxHeight)
                 .onAppear {
                     // Only as far as shows it, at once rather than in the motion arriving.
                     guard let scrollTarget else { return }
@@ -255,35 +303,74 @@ extension PlayerMenuView {
         }
     }
 
-    /// As big as the open menu, placing each menu in it on its bottom trailing corner at its own size, so
-    /// a menu leaving stays where its items are as the panel takes the next one's size.
+    /// As big as the open menu, placing each menu in it on its bottom trailing corner (or leading, for
+    /// one hung off its button's leading edge) at its own size, so a menu leaving stays where its items
+    /// are as the panel takes the next one's size.
+    ///
+    /// A footer goes under the menus, as wide as the panel, which stays where it is as the panel takes
+    /// the next menu's size above it. Every menu is at least as wide as the footer's title needs, up to
+    /// `widestFooter`, so a long one isn't cut short.
     struct Panel: Layout {
         /// The layer of the open menu.
         let current: Int?
+        let edge: HorizontalEdge
+        /// The widest a footer makes the panel.
+        let widestFooter: CGFloat
 
         struct LayerKey: LayoutValueKey {
             static let defaultValue = -1
         }
 
-        /// Each menu's size, measured once a layout.
-        func makeCache(subviews: Subviews) -> [CGSize] {
-            subviews.map { $0.sizeThatFits(.unspecified) }
+        /// Marks the footer, which goes under the menus rather than among them.
+        struct FooterKey: LayoutValueKey {
+            static let defaultValue = false
         }
 
-        func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout [CGSize]) -> CGSize {
-            let open = subviews.firstIndex { $0[LayerKey.self] == current } ?? subviews.indices.last
-            return open.map { cache[$0] } ?? .zero
+        /// Measured once a layout.
+        struct Cache {
+            /// Each one's own size.
+            var sizes: [CGSize]
+            /// The footer's: the least wide each menu is, and how tall it is under them. Nothing without
+            /// one.
+            var footer: CGSize
         }
 
-        func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout [CGSize]) {
-            for (subview, size) in zip(subviews, cache) {
-                subview.place(at: CGPoint(x: bounds.maxX, y: bounds.maxY), anchor: .bottomTrailing, proposal: ProposedViewSize(size))
+        func makeCache(subviews: Subviews) -> Cache {
+            let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+            let footer = subviews.indices.first { subviews[$0][FooterKey.self] }.map { sizes[$0] } ?? .zero
+            return Cache(sizes: sizes, footer: CGSize(width: min(footer.width, widestFooter), height: footer.height))
+        }
+
+        func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
+            let menus = subviews.indices.filter { !subviews[$0][FooterKey.self] }
+            guard let open = menus.first(where: { subviews[$0][LayerKey.self] == current }) ?? menus.last else { return .zero }
+            let size = size(ofMenu: open, cache)
+            return CGSize(width: size.width, height: size.height + cache.footer.height)
+        }
+
+        func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
+            let menusBottom = bounds.maxY - cache.footer.height
+            for index in subviews.indices {
+                if subviews[index][FooterKey.self] {
+                    subviews[index].place(
+                        at: CGPoint(x: bounds.minX, y: menusBottom),
+                        proposal: ProposedViewSize(width: bounds.width, height: cache.footer.height)
+                    )
+                } else {
+                    let x = edge == .trailing ? bounds.maxX : bounds.minX
+                    subviews[index].place(at: CGPoint(x: x, y: menusBottom), anchor: edge.bottomCorner, proposal: ProposedViewSize(size(ofMenu: index, cache)))
+                }
             }
+        }
+
+        /// A menu's own size, as wide as the footer if that's wider.
+        private func size(ofMenu index: Int, _ cache: Cache) -> CGSize {
+            CGSize(width: max(cache.sizes[index].width, cache.footer.width), height: cache.sizes[index].height)
         }
     }
 
-    /// A menu part of the way out of its button: as big, about its bottom trailing corner, and as faded,
-    /// as `progress` says, from `smallest` at 0 to its size at 1.
+    /// A menu part of the way out of its button: as big, about the bottom corner on its `edge`, and as
+    /// faded, as `progress` says, from `smallest` at 0 to its size at 1.
     struct Growth: ViewModifier, Animatable {
         var progress: Double
         let smallest: CGFloat
@@ -291,6 +378,7 @@ extension PlayerMenuView {
         let shows: ClosedRange<Double>
         /// The least it shows: growing, enough that focus can move into it.
         var faintest = Metrics.faintest
+        var edge = HorizontalEdge.trailing
 
         var animatableData: Double {
             get { progress }
@@ -299,7 +387,7 @@ extension PlayerMenuView {
 
         func body(content: Content) -> some View {
             content
-                .scaleEffect(smallest + (1 - smallest) * progress, anchor: .bottomTrailing)
+                .scaleEffect(smallest + (1 - smallest) * progress, anchor: edge.bottomCorner)
                 .opacity(min(1, max(faintest, (progress - shows.lowerBound) / (shows.upperBound - shows.lowerBound))))
         }
     }
@@ -321,8 +409,10 @@ extension PlayerMenuView {
             return Cache(width: width, heights: subviews.map { $0.sizeThatFits(ProposedViewSize(width: width, height: nil)).height })
         }
 
+        /// As wide as they want to be, or wider if asked, as under a wider footer, within limits.
         func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
-            CGSize(width: cache.width, height: cache.heights.reduce(0, +))
+            let asked = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? cache.width
+            return CGSize(width: min(maxWidth, max(cache.width, asked)), height: cache.heights.reduce(0, +))
         }
 
         func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
@@ -403,6 +493,72 @@ extension PlayerMenuView {
         }
     }
 
+    /// A footer, such as Request under its choices: a capsule over the panel's glass, white at 20%, its
+    /// bold title in white, as wide as the rows and concentric with the panel's bottom corners; white
+    /// with dark text with focus, growing a few points on every side, its title with it, over a soft
+    /// shadow, as the skip button and the info panel's tabs do. As the rows, it shows focus only once
+    /// focus has been put where it belongs.
+    struct FooterButtonStyle: ButtonStyle {
+        let showsFocus: Bool
+
+        func makeBody(configuration: Configuration) -> some View {
+            FooterLabel(label: configuration.label, isPressed: configuration.isPressed, showsFocus: showsFocus)
+        }
+    }
+
+    struct FooterLabel<Label: View>: View {
+        let label: Label
+        let isPressed: Bool
+        let showsFocus: Bool
+        @Environment(\.isFocused) private var isFocused
+
+        var body: some View {
+            let highlighted = isFocused && showsFocus
+            // Read here, as the scales are worked out where SwiftUI draws, off the main actor.
+            let growth = Metrics.footerFocusGrowth
+            return label
+                .foregroundStyle(.white)
+                // Dark over the white, with focus, fading as the white does.
+                .overlay {
+                    label
+                        .foregroundStyle(.black)
+                        .animation(Metrics.footerFocusMotion) { $0.opacity(highlighted ? 1 : 0) }
+                        .accessibilityHidden(true)
+                }
+                .font(Metrics.footerFont)
+                .lineLimit(1)
+                .padding(.horizontal, Metrics.footerTextInset)
+                .frame(maxWidth: .infinity)
+                .frame(height: Metrics.footerHeight)
+                // The title grows with the capsule, in proportion.
+                .animation(Metrics.footerFocusMotion) { content in
+                    content.visualEffect { content, proxy in
+                        content.scaleEffect(highlighted ? 1 + 2 * growth / max(proxy.size.width, 1) : 1)
+                    }
+                }
+                .background {
+                    ZStack {
+                        Capsule()
+                            .fill(.white.opacity(Metrics.footerOpacity))
+                        Capsule()
+                            .fill(.white)
+                            .shadow(color: .black.opacity(Metrics.footerShadowOpacity), radius: Metrics.footerShadowRadius, y: Metrics.footerShadowOffset)
+                            .animation(Metrics.footerFocusMotion) { $0.opacity(highlighted ? 1 : 0) }
+                    }
+                    // The same few points past it on every side.
+                    .animation(Metrics.footerFocusMotion) { content in
+                        content.visualEffect { content, proxy in
+                            content.scaleEffect(
+                                x: highlighted ? 1 + 2 * growth / max(proxy.size.width, 1) : 1,
+                                y: highlighted ? 1 + 2 * growth / max(proxy.size.height, 1) : 1
+                            )
+                        }
+                    }
+                }
+                .animation(Metrics.footerFocusMotion) { $0.scaleEffect(isPressed ? Metrics.footerPressedScale : 1) }
+        }
+    }
+
     /// Measured from the TV app's menus at 1080p, ink against ink, and their motion from AVKit's at
     /// 60 fps.
     struct Metrics {
@@ -445,6 +601,25 @@ extension PlayerMenuView {
         static var checkmarkFont: Font { .caption.weight(.semibold) }
         static var chevronFont: Font { .system(size: 21, weight: .semibold) }
         static var focusMotion: Animation { .easeOut(duration: 0.15) }
+        /// The footer: as tall as a row, as far in from the panel's edges and bottom as makes its ends
+        /// concentric with the panel's corners, and below the rows by as much.
+        static let footerHeight: CGFloat = rowHeight
+        static let footerInset: CGFloat = cornerRadius - footerHeight / 2
+        static let footerSpacing: CGFloat = footerInset - verticalPadding
+        /// Its title, bold body as the skip button's (`UIFontTextStyleEmphasizedBody`, 29 points), at least
+        /// as far in from its ends as the skip button's.
+        static var footerFont: Font { .body.bold() }
+        static let footerTextInset: CGFloat = 30
+        static let footerOpacity = 0.2
+        /// With focus, as the info panel's tabs: 4 points past it on every side, over a shadow close
+        /// enough under it to stay inside the panel.
+        static let footerFocusGrowth: CGFloat = 4
+        static let footerShadowOpacity = 0.3
+        static let footerShadowRadius: CGFloat = 10
+        static let footerShadowOffset: CGFloat = 6
+        static let footerPressedScale: CGFloat = 0.973
+        /// The system's lift, 0.12 s.
+        static var footerFocusMotion: Animation { .easeOut(duration: 0.12) }
         /// A menu grows from nothing, a little past its size (1%) and back, nine-tenths there in 0.2 s,
         /// showing entirely once it's grown 60% of the way.
         static let openingScale: CGFloat = 0.01
@@ -471,5 +646,12 @@ extension PlayerMenuView {
         /// How often, and how many times, focus is asked for until it's there.
         static let focusRetry = Duration.milliseconds(50)
         static let focusAttempts = 30
+    }
+}
+
+private extension HorizontalEdge {
+    /// The bottom corner on this side.
+    nonisolated var bottomCorner: UnitPoint {
+        self == .trailing ? .bottomTrailing : .bottomLeading
     }
 }

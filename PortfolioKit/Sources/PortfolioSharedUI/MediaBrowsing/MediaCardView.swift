@@ -48,6 +48,9 @@ public struct MediaCardView: View {
                 LinearGradient(colors: [.clear, .black.opacity(Metrics.progressScrimOpacity)], startPoint: .center, endPoint: .bottom)
                     .opacity(viewModel.showsProgressIndicator(in: layer) ? 1 : 0)
             }
+            .overlay(alignment: .topTrailing) {
+                requestIndicator
+            }
             .overlay(alignment: .bottomLeading) {
                 // Drawn ahead of time along with the landscape art, so it's there as the poster widens.
                 if viewModel.loadsLandscapeArtwork(in: layer) {
@@ -89,6 +92,19 @@ public struct MediaCardView: View {
                 Color.black.opacity(viewModel.isDimmed(in: layer) ? Metrics.dimmedOpacity : 0)
             }
             .clipShape(UnevenRoundedRectangle(cornerRadii: Metrics.cornerRadii(for: form)))
+    }
+
+    /// In the top trailing corner of the poster of something beyond the server, which Seerr suggested,
+    /// where asking for it has got to (`MediaRequestIndicatorView`): a plus, binoculars, or the ring of
+    /// an approved download, drawn to read over bright artwork. Like the card's other labels, it stays
+    /// out of the motion. The card's button carries its name, and the same in words as its value
+    /// (`MediaCardViewModel.requestLabel`), so the indicator itself is left out of accessibility.
+    @ViewBuilder private var requestIndicator: some View {
+        if let indicator = viewModel.requestIndicator {
+            MediaRequestIndicatorView(indicator)
+                .overArtwork()
+                .opacity(viewModel.showsRequestIndicator(in: layer) ? 1 : 0)
+        }
     }
 
     /// The item's poster, filling the card. It and the landscape art over it are always laid out with the

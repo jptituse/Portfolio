@@ -1,0 +1,309 @@
+import Foundation
+
+/// What the client reads of Seerr's API (`/api/v1`), as its OpenAPI spec (`seerr-api.yml` in the
+/// seerr-team/seerr repository) and its server describe it. Internal on purpose: no Seerr type crosses
+/// this module's public API. Everything but an identifier is optional, as Seerr leaves out what it
+/// doesn't know, and TMDb's paths and dates can be null.
+enum SeerrAPI {
+    /// `GET /status`, which needs no sign-in.
+    struct Status: Decodable {
+        let version: String
+    }
+
+    /// `User`. Seerr names someone `displayName`, worked out as it loads them, which a user it has just
+    /// made doesn't have yet: their Seerr username, else their Jellyfin or Plex one.
+    struct User: Decodable {
+        let id: Int
+        let displayName: String?
+        let username: String?
+        let jellyfinUsername: String?
+        let plexUsername: String?
+        /// What they may do, as bits of Seerr's `Permission` (`server/lib/permissions.ts`).
+        let permissions: Int?
+
+        var name: String? {
+            [displayName, username, jellyfinUsername, plexUsername].lazy.compactMap { $0 }.first { !$0.isEmpty }
+        }
+    }
+
+    /// `POST /auth/jellyfin/quickconnect/initiate`: the code to authorize on Jellyfin, and the secret to
+    /// sign in with once it is.
+    struct QuickConnect: Decodable {
+        let code: String
+        let secret: String
+    }
+
+    /// A page of `GET /movie/{movieId}/recommendations` or `/similar`.
+    struct MovieResults: Decodable {
+        let results: [MovieResult]
+    }
+
+    /// `MovieResult`: a movie as TMDb lists it, with what Seerr knows of it (`mediaInfo`) if anything.
+    struct MovieResult: Decodable {
+        let id: Int
+        let title: String
+        let overview: String?
+        let posterPath: String?
+        let backdropPath: String?
+        /// "2008-07-16", or empty.
+        let releaseDate: String?
+        /// Out of 10.
+        let voteAverage: Double?
+        let adult: Bool?
+        let mediaInfo: MediaInfo?
+    }
+
+    /// `MovieDetails`, of `GET /movie/{movieId}`.
+    struct MovieDetails: Decodable {
+        let id: Int
+        let title: String
+        let overview: String?
+        let posterPath: String?
+        let backdropPath: String?
+        let releaseDate: String?
+        /// In minutes.
+        let runtime: Int?
+        let voteAverage: Double?
+        let genres: [Named]?
+        let tagline: String?
+        let releases: Releases?
+        let credits: Credits?
+        let productionCompanies: [Named]?
+        let productionCountries: [Country]?
+        /// ISO 639-1, "en".
+        let originalLanguage: String?
+        let spokenLanguages: [SpokenLanguage]?
+        /// In US dollars, 0 where TMDb doesn't know. Numbers, which the spec doesn't say are whole.
+        let budget: Double?
+        let revenue: Double?
+        let mediaInfo: MediaInfo?
+    }
+
+    /// Of `MovieDetails`, only what Seerr knows of the movie: where asking for it has got to.
+    struct MovieRecord: Decodable {
+        let mediaInfo: MediaInfo?
+    }
+
+    struct Named: Decodable {
+        let name: String?
+    }
+
+    /// `SpokenLanguage`.
+    struct SpokenLanguage: Decodable {
+        let code: String?
+
+        enum CodingKeys: String, CodingKey {
+            case code = "iso_639_1"
+        }
+    }
+
+    /// `GET /movie/{movieId}/ratings`: Rotten Tomatoes' scores, which Seerr finds by the movie's title
+    /// and year, answering 404 where it finds none.
+    struct Ratings: Decodable {
+        /// Out of 100.
+        let criticsScore: Double?
+    }
+
+    struct Country: Decodable {
+        let name: String?
+    }
+
+    /// TMDb's release dates, by country, each with the rating it was given there: TMDb's
+    /// `release_dates`, which Seerr's `/movie/{id}` asks TMDb for and passes on as `releases`
+    /// (`server/models/Movie.ts`).
+    struct Releases: Decodable {
+        let results: [Region]?
+
+        struct Region: Decodable {
+            let country: String
+            let releaseDates: [Release]?
+
+            enum CodingKeys: String, CodingKey {
+                case country = "iso_3166_1"
+                case releaseDates = "release_dates"
+            }
+        }
+
+        struct Release: Decodable {
+            let certification: String?
+            /// TMDb's kind of release: 1 Premiere, 2 Theatrical (limited), 3 Theatrical, 4 Digital,
+            /// 5 Physical, 6 TV.
+            let type: Int?
+            /// "2020-07-15T00:00:00.000Z".
+            let releaseDate: String?
+
+            static let digital = 4
+            static let physical = 5
+
+            enum CodingKeys: String, CodingKey {
+                case certification, type
+                case releaseDate = "release_date"
+            }
+        }
+    }
+
+    struct Credits: Decodable {
+        let cast: [Cast]?
+        let crew: [Crew]?
+    }
+
+    struct Cast: Decodable {
+        let id: Int
+        let name: String
+        let character: String?
+        let profilePath: String?
+    }
+
+    struct Crew: Decodable {
+        let id: Int
+        let name: String
+        let job: String?
+        let profilePath: String?
+    }
+
+    /// `MediaInfo`: Seerr's own record of a movie, once anyone has asked for it or Seerr has seen it on
+    /// its media server.
+    struct MediaInfo: Decodable {
+        /// `MediaStatus`. The spec lists 1 to 6, ending with DELETED; Seerr's server
+        /// (`server/constants/media.ts`) has 1 UNKNOWN, 2 PENDING, 3 PROCESSING,
+        /// 4 PARTIALLY_AVAILABLE, 5 AVAILABLE, 6 BLOCKLISTED and 7 DELETED.
+        let status: Int?
+        /// The same for its 4K version, which Seerr keeps apart: a request for it marks it PENDING here,
+        /// leaving `status` as it was (`MediaRequest.request`).
+        let status4k: Int?
+        /// Its requests, where Seerr sends them: on a movie's details, not in a list of movies.
+        let requests: [Request]?
+        /// What's downloading for it, as Radarr's queue has it, for the version asked for and for the 4K
+        /// one. The spec leaves them out; Seerr's server fills them in as it loads its record of the movie
+        /// (`Media.getDownloadingItem`, `@AfterLoad`, from `downloadTracker`, which reads Radarr's queue
+        /// about once a minute), so they come in lists of movies as well as a movie's details. Empty while
+        /// nothing's downloading.
+        let downloadStatus: [Download]?
+        let downloadStatus4k: [Download]?
+
+        static let pending = 2
+        static let processing = 3
+        static let partiallyAvailable = 4
+        static let available = 5
+        static let blocklisted = 6
+        static let deleted = 7
+
+        /// How much of what's downloading for it has arrived, from 0 to 1: over everything downloading
+        /// for the version asked for, else for the 4K one, if only that's downloading. 0 while Radarr
+        /// doesn't know the sizes yet; nil while nothing's downloading.
+        var downloadProgress: Double? {
+            let downloads = (downloadStatus ?? []).isEmpty ? (downloadStatus4k ?? []) : (downloadStatus ?? [])
+            guard !downloads.isEmpty else { return nil }
+            let sizes = downloads.map { max($0.size ?? 0, 0) }
+            let left = zip(downloads, sizes).map { download, size in min(max(download.sizeLeft ?? size, 0), size) }
+            let total = sizes.reduce(0, +)
+            guard total > 0 else { return 0 }
+            return (total - left.reduce(0, +)) / total
+        }
+    }
+
+    /// `DownloadingItem` (`server/lib/downloadtracker.ts`): one download in Radarr's queue.
+    struct Download: Decodable {
+        /// In bytes: all of it, and what's still to arrive.
+        let size: Double?
+        let sizeLeft: Double?
+    }
+
+    /// `MediaRequest`.
+    struct Request: Decodable {
+        let id: Int
+        /// `MediaRequestStatus`: 1 PENDING, 2 APPROVED, 3 DECLINED, 4 FAILED, 5 COMPLETED.
+        let status: Int
+        let is4k: Bool?
+        let media: MediaInfo?
+
+        static let pending = 1
+        static let approved = 2
+        static let declined = 3
+        static let failed = 4
+        static let completed = 5
+    }
+
+    /// `GET /person/{personId}/combined_credits`: everything TMDb credits someone on, as Seerr sends it
+    /// (`server/routes/person.ts`): what they're in, then what they worked on, leaving out adult titles
+    /// and "Thanks".
+    struct CombinedCredits: Decodable {
+        let cast: [PersonCredit]?
+        let crew: [PersonCredit]?
+    }
+
+    /// `CreditCast` or `CreditCrew`: a movie or show TMDb credits someone on, as Seerr maps it
+    /// (`mapCastCredits`, `mapCrewCredits` in `server/models/Person.ts`), with what Seerr knows of it
+    /// (`Media.getRelatedMedia`). A show has a `name` and no `title`.
+    struct PersonCredit: Decodable {
+        let id: Int
+        /// "movie" or "tv", as TMDb says.
+        let mediaType: String?
+        let title: String?
+        let overview: String?
+        let posterPath: String?
+        let backdropPath: String?
+        let releaseDate: String?
+        let voteAverage: Double?
+        /// TMDb's measure of how much people are looking at it lately.
+        let popularity: Double?
+        let adult: Bool?
+        /// A crew member's job on it, such as "Director". The cast's have none.
+        let job: String?
+        let mediaInfo: MediaInfo?
+
+        /// It as Seerr's lists have a movie, if it's a movie.
+        var movie: MovieResult? {
+            guard mediaType == "movie", let title else { return nil }
+            return MovieResult(
+                id: id,
+                title: title,
+                overview: overview,
+                posterPath: posterPath,
+                backdropPath: backdropPath,
+                releaseDate: releaseDate,
+                voteAverage: voteAverage,
+                adult: adult,
+                mediaInfo: mediaInfo
+            )
+        }
+    }
+
+    /// `GET /service/radarr`'s `ServiceCommonServer`, and the `server` of `/service/radarr/{id}`: a Radarr
+    /// server Seerr sends movie requests to, without what Seerr keeps secret, such as its API key. The
+    /// spec calls it `RadarrSettings`; the server sends only these.
+    struct RadarrServer: Decodable {
+        let id: Int
+        let name: String?
+        let is4k: Bool?
+        let isDefault: Bool?
+        let activeProfileId: Int?
+        let activeDirectory: String?
+    }
+
+    /// `GET /service/radarr/{id}`'s `ServiceCommonServerWithDetails`: the server, with its quality
+    /// profiles and root folders, as Radarr lists them. The spec leaves out `rootFolders`; the server
+    /// sends them.
+    struct RadarrServerDetails: Decodable {
+        let server: RadarrServer
+        let profiles: [Profile]?
+        let rootFolders: [RootFolder]?
+
+        struct Profile: Decodable {
+            let id: Int
+            let name: String?
+        }
+
+        struct RootFolder: Decodable {
+            let path: String
+            let freeSpace: Int64?
+        }
+    }
+
+    /// What Seerr sends with a failure: `message` from its error handler, or `error` from the check that
+    /// turns away a request with nobody signed in (`isAuthenticated`), which answers 403 too.
+    struct Failure: Decodable {
+        let message: String?
+        let error: String?
+    }
+}

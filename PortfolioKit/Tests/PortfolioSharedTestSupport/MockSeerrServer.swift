@@ -1,0 +1,626 @@
+import Foundation
+import Synchronization
+
+/// An in-process stand-in for a Seerr server, for unit tests.
+///
+/// It answers the parts of Seerr's API (`/api/v1`) the client uses with responses shaped like Seerr's,
+/// as its OpenAPI spec and server describe them: its movies, with what's downloading for each, and
+/// everyone in their casts and crews, by TMDb IDs of their own (`personID(named:)`), with what each is
+/// credited on (`/person/{id}/combined_credits`). It signs people in with the Jellyfin accounts of the
+/// `MockJellyfinServer` it's set up with: through Quick Connect, once that server has had the code
+/// authorized, or with a username and password. It keeps their session cookies, turns away a request
+/// without one as Seerr does, and records every request. Requests never leave the process:
+/// `MockSeerrServer.sessionConfiguration` routes each one to the server listening at its scheme, host
+/// and port. Each instance gets its own host unless it's given a URL, so tests can run in parallel.
+public final class MockSeerrServer: Sendable {
+    /// A movie as TMDb has it, and what Seerr knows of it.
+    public struct Movie: Sendable {
+        /// Its TMDb ID.
+        public var id: Int
+        public var title: String
+        public var overview: String?
+        public var posterPath: String?
+        public var backdropPath: String?
+        /// When it first came out, "2008-07-16": long enough ago to be out at home, unless a test says.
+        public var releaseDate: String?
+        /// Its releases in each country, as TMDb lists them (`release_dates`), beside its first in
+        /// theaters, `releaseDate`: such as when it came out on digital or disc.
+        public var releases: [Release] = []
+        /// Whether Seerr can't describe it (`/movie/{id}` answers 500), as when TMDb doesn't answer.
+        public var failsDetails = false
+        public var voteAverage: Double?
+        /// In minutes.
+        public var runtime: Int?
+        public var genres: [String] = []
+        /// Its content rating in the US.
+        public var certification: String?
+        public var cast: [String] = []
+        public var director: String?
+        public var adult = false
+        /// Rotten Tomatoes' critics' score, out of 100, or nil if Seerr finds none, as for a movie RT
+        /// doesn't list.
+        public var criticsScore: Int?
+        /// In US dollars; 0 where TMDb doesn't know, as it sends them.
+        public var budget = 0
+        public var revenue = 0
+        /// ISO 639-1 codes.
+        public var originalLanguage = "en"
+        public var spokenLanguages: [String] = []
+        /// Seerr's `MediaStatus` for it, or nil if Seerr has no record of it: 2 PENDING, 3 PROCESSING,
+        /// 5 AVAILABLE, 6 BLOCKLISTED, 7 DELETED.
+        public var mediaStatus: Int?
+        /// The same for its 4K version, which Seerr keeps apart.
+        public var mediaStatus4k: Int?
+        /// What's downloading for it, as Radarr's queue has it, which Seerr sends with its record of it
+        /// (`downloadStatus`, and `downloadStatus4k` for its 4K version): for a movie a test has
+        /// downloading, approved (`mediaStatus` 3).
+        public var downloads: [Download] = []
+        public var downloads4k: [Download] = []
+        /// The movies TMDb recommends to someone who watched it, and those it finds similar, by TMDb ID,
+        /// in order.
+        public var recommendations: [Int] = []
+        public var similar: [Int] = []
+        /// TMDb's measure of how much people are looking at it lately, by which someone's movies are
+        /// ordered.
+        public var popularity: Double?
+
+        public init(id: Int, title: String, posterPath: String? = nil, backdropPath: String? = nil, releaseDate: String? = Movie.releasedLongAgo) {
+            self.id = id
+            self.title = title
+            self.posterPath = posterPath
+            self.backdropPath = backdropPath
+            self.releaseDate = releaseDate
+        }
+    }
+
+    /// A download in Radarr's queue, in bytes: all of it, and what's still to arrive.
+    public struct Download: Sendable {
+        public var size: Int
+        public var sizeLeft: Int
+
+        public init(size: Int, sizeLeft: Int) {
+            self.size = size
+            self.sizeLeft = sizeLeft
+        }
+    }
+
+    /// A request someone made, as Seerr keeps it.
+    public struct MovieRequest: Sendable {
+        public let id: Int
+        /// The movie's TMDb ID.
+        public let tmdbID: Int
+        /// Who asked, by their Jellyfin username.
+        public let requestedBy: String
+        /// `MediaRequestStatus`: 1 PENDING, 2 APPROVED, 3 DECLINED, 4 FAILED, 5 COMPLETED.
+        public var status: Int
+        public var is4k = false
+        /// The Radarr server, quality profile and root folder asked for, as Seerr kept them: only from
+        /// someone it takes them from (`MockSeerrServer+RequestOptions.swift`).
+        public var serverID: Int?
+        public var profileID: Int?
+        public var rootFolder: String?
+    }
+
+    /// How the server responds.
+    public enum Behavior: Sendable {
+        /// Behaves like a working Seerr.
+        case seerr
+        /// Nothing is listening: every request fails to connect.
+        case offline
+        /// Some other web server: every request gets this status and an HTML page.
+        case otherWebServer(status: Int)
+    }
+
+    /// Where the server listens. Its scheme, host and port are all it answers on.
+    public let url: URL
+    public let version: String
+    /// The Jellyfin server Seerr is set up with, whose accounts sign in to it.
+    public let jellyfin: MockJellyfinServer?
+    /// Whether it signs in through Jellyfin's Quick Connect, as Seerr has since 3.4.
+    public let supportsQuickConnect: Bool
+    /// Whether it lets in a Jellyfin account it hasn't imported (Seerr's "Enable New Jellyfin Sign-In").
+    public let allowsNewUsers: Bool
+    /// The Jellyfin usernames it has imported, which sign in whether or not it lets in new ones.
+    public let importedUsers: [String]
+    /// Whether its CSRF protection is on (Settings › Network).
+    public let csrfProtection: Bool
+    /// Whether the people signed in can request movies, and whether their requests are approved at
+    /// once, as an admin's or an auto-approver's are.
+    public let canRequest: Bool
+    public let autoApproves: Bool
+    public let behavior: Behavior
+    /// TMDb's movies, as Seerr finds them. A test can change them, as if someone requested one elsewhere.
+    public var movies: [Movie] {
+        get { movieStore.withLock { $0 } }
+        set { movieStore.withLock { $0 = newValue } }
+    }
+    /// How long it takes to answer each request, as a Seerr that's slow or far away does: none unless a
+    /// test says, such as once someone has signed in. A request given up on meanwhile gets no answer.
+    public var responseDelay: Duration {
+        get { delay.withLock { $0 } }
+        set { delay.withLock { $0 = newValue } }
+    }
+
+    private let movieStore: Mutex<[Movie]>
+    private let delay = Mutex(Duration.zero)
+    private let recorded = Mutex<[URLRequest]>([])
+    private let requestStore = Mutex<[MovieRequest]>([])
+    /// What each person may do, Seerr's Radarr servers, whether listing them fails, and the bodies of
+    /// the requests made: see `MockSeerrServer+RequestOptions.swift`.
+    let permissionStore = Mutex<[String: Int]>([:])
+    let radarrStore = Mutex<[RadarrServer]>([])
+    let failsToListServersStore = Mutex(false)
+    let requestBodyStore = Mutex<[Data]>([])
+    /// Seerr's users, by Jellyfin username: their Seerr IDs.
+    private let users: Mutex<[String: Int]>
+    /// Sessions Seerr keeps, by cookie: whose each is.
+    private let sessions = Mutex<[String: String]>([:])
+    /// CSRF tokens handed out, by the secret behind each.
+    private let csrfTokens = Mutex<[String: String]>([:])
+
+    public init(
+        url: URL = MockSeerrServer.uniqueURL(),
+        version: String = "3.5.2",
+        jellyfin: MockJellyfinServer? = nil,
+        supportsQuickConnect: Bool = true,
+        allowsNewUsers: Bool = true,
+        importedUsers: [String] = [],
+        csrfProtection: Bool = false,
+        canRequest: Bool = true,
+        autoApproves: Bool = false,
+        movies: [Movie] = [],
+        behavior: Behavior = .seerr
+    ) {
+        self.url = url
+        self.version = version
+        self.jellyfin = jellyfin
+        self.supportsQuickConnect = supportsQuickConnect
+        self.allowsNewUsers = allowsNewUsers
+        self.importedUsers = importedUsers
+        self.csrfProtection = csrfProtection
+        self.canRequest = canRequest
+        self.autoApproves = autoApproves
+        self.behavior = behavior
+        movieStore = Mutex(movies)
+        users = Mutex(Dictionary(uniqueKeysWithValues: importedUsers.enumerated().map { ($1, $0 + 1) }))
+        Self.registry.withLock { $0[Self.origin(of: url)] = WeakServer(server: self) }
+    }
+
+    deinit {
+        let origin = Self.origin(of: url)
+        Self.registry.withLock { _ = $0.removeValue(forKey: origin) }
+    }
+
+    /// A URL on a host no other mock uses, on Seerr's own port over HTTP unless told otherwise.
+    public static func uniqueURL(scheme: String = "http", port: Int? = 5055) -> URL {
+        let host = "mock-\(UUID().uuidString.lowercased()).seerr.test"
+        return URL(string: "\(scheme)://\(host)\(port.map { ":\($0)" } ?? "")")!
+    }
+
+    /// Hand this to the client under test so its requests reach mock servers.
+    public static var sessionConfiguration: URLSessionConfiguration {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [MockSeerrURLProtocol.self]
+        return configuration
+    }
+
+    /// Every request the server received, in order.
+    public var requests: [URLRequest] { recorded.withLock { $0 } }
+
+    /// The requests people made, in order.
+    public var movieRequests: [MovieRequest] { requestStore.withLock { $0 } }
+
+    /// The session cookies it accepts now.
+    public var activeSessions: Set<String> { sessions.withLock { Set($0.keys) } }
+
+    /// Ends every session, as Seerr does when one runs out.
+    public func expireAllSessions() {
+        sessions.withLock { $0.removeAll() }
+    }
+
+    /// The TMDb ID of the person named `name`, in the casts and crews of its movies: the same for them in
+    /// every movie, and on every mock, as TMDb's is.
+    public static func personID(named name: String) -> Int {
+        // FNV-1a, which, unlike `hashValue`, is the same from one run to the next.
+        let hash = name.utf8.reduce(UInt32(2_166_136_261)) { ($0 ^ UInt32($1)) &* 16_777_619 }
+        return 1_000 + Int(hash % 1_000_000)
+    }
+
+    /// Changes a request's status, as someone who runs Seerr approving or declining it would.
+    public func setStatus(_ status: Int, ofRequest id: Int) {
+        requestStore.withLock { requests in
+            guard let index = requests.firstIndex(where: { $0.id == id }) else { return }
+            requests[index].status = status
+        }
+    }
+
+    // MARK: Responses
+
+    struct Response {
+        var status: Int
+        var json: Any?
+        var html: String?
+        var cookies: [String] = []
+    }
+
+    fileprivate func respond(to request: URLRequest) throws(URLError) -> Response {
+        recorded.withLock { $0.append(request) }
+        switch behavior {
+        case .offline:
+            throw URLError(.cannotConnectToHost)
+        case .otherWebServer(let status):
+            return Response(status: status, html: "<html><body>Router login</body></html>")
+        case .seerr:
+            break
+        }
+        var response = route(request)
+        // With CSRF protection on, Seerr hands out a token on every answer.
+        if csrfProtection {
+            let secret = UUID().uuidString.lowercased()
+            let token = UUID().uuidString.lowercased()
+            csrfTokens.withLock { $0[secret] = token }
+            response.cookies += ["_csrf=\(secret); Path=/; HttpOnly; SameSite=Strict", "XSRF-TOKEN=\(token); Path=/; SameSite=Strict"]
+        }
+        return response
+    }
+
+    private func route(_ request: URLRequest) -> Response {
+        let path = request.url?.path ?? ""
+        guard path.hasPrefix("/api/v1/") else { return Response(status: 404, html: "Not found") }
+        let route = String(path.dropFirst("/api/v1/".count))
+        let method = request.httpMethod ?? "GET"
+        if method == "POST", csrfProtection, !hasCSRFToken(request) {
+            return Response(status: 403, json: ["message": "invalid csrf token"])
+        }
+
+        switch (method, route) {
+        case ("GET", "status"):
+            return Response(status: 200, json: ["version": version, "commitTag": "v\(version)"])
+        case ("POST", "auth/jellyfin/quickconnect/initiate"):
+            guard supportsQuickConnect else { return Response(status: 404, json: ["message": "not found"]) }
+            guard let started = jellyfin?.startQuickConnect() else {
+                return Response(status: 500, json: ["message": "Failed to initiate quick connect."])
+            }
+            return Response(status: 200, json: ["code": started.code, "secret": started.secret])
+        case ("POST", "auth/jellyfin/quickconnect/authenticate"):
+            guard supportsQuickConnect else { return Response(status: 404, json: ["message": "not found"]) }
+            guard let secret = body(of: request)?["secret"] as? String,
+                let account = jellyfin?.quickConnectAccount(secret: secret) else {
+                return Response(status: 401, json: ["message": "INVALID_CREDENTIALS"])
+            }
+            return signIn(account.name)
+        case ("POST", "auth/jellyfin"):
+            let body = body(of: request)
+            guard let name = body?["username"] as? String,
+                let account = jellyfin?.accounts.first(where: { $0.name == name }),
+                account.password == body?["password"] as? String else {
+                return Response(status: 401, json: ["message": "INVALID_CREDENTIALS"])
+            }
+            return signIn(account.name)
+        case ("POST", "auth/logout"):
+            if let cookie = cookies(in: request)["connect.sid"] { sessions.withLock { _ = $0.removeValue(forKey: cookie) } }
+            return Response(status: 200, json: ["status": "ok"])
+        default:
+            break
+        }
+
+        // Everything else needs someone signed in, as Seerr's `isAuthenticated` checks.
+        guard let user = signedIn(request) else {
+            return Response(status: 403, json: ["status": 403, "error": "You do not have permission to access this endpoint"])
+        }
+        let parts = route.split(separator: "/").map(String.init)
+        switch (method, parts.first, parts.count) {
+        case ("GET", "auth", 2) where parts[1] == "me":
+            return Response(status: 200, json: userJSON(user))
+        case ("GET", "movie", 2):
+            guard let movie = movie(parts[1]), !movie.failsDetails else { return Response(status: 500, json: ["message": "Unable to retrieve movie."]) }
+            return Response(status: 200, json: detailsJSON(movie))
+        case ("GET", "movie", 3) where parts[2] == "ratings":
+            // Seerr finds Rotten Tomatoes' scores by the movie's title and year, and says when it finds none.
+            guard let movie = movie(parts[1]), let score = movie.criticsScore else {
+                return Response(status: 404, json: ["message": "Rotten Tomatoes ratings not found."])
+            }
+            return Response(status: 200, json: [
+                "title": movie.title,
+                "year": Int(movie.releaseDate?.prefix(4) ?? "") ?? 0,
+                "url": "http://www.rottentomatoes.com/m/\(movie.id)",
+                "criticsScore": score,
+                "criticsRating": score >= 60 ? "Fresh" : "Rotten",
+                "audienceScore": 70,
+                "audienceRating": "Upright",
+            ] as [String: Any])
+        case ("GET", "movie", 3) where ["recommendations", "similar"].contains(parts[2]):
+            guard let movie = movie(parts[1]) else { return Response(status: 500, json: ["message": "Unable to retrieve movie recommendations."]) }
+            let ids = parts[2] == "recommendations" ? movie.recommendations : movie.similar
+            let results = ids.compactMap { id in movies.first { $0.id == id } }.map(resultJSON)
+            return Response(status: 200, json: ["page": 1, "totalPages": 1, "totalResults": results.count, "results": results] as [String: Any])
+        case ("GET", "person", 3) where parts[2] == "combined_credits":
+            guard let personID = Int(parts[1]) else { return Response(status: 500, json: ["message": "Unable to retrieve combined credits."]) }
+            return Response(status: 200, json: combinedCreditsJSON(personID))
+        case ("POST", "request", 1):
+            return makeRequest(request, by: user)
+        case ("GET", "service", 2) where parts[1] == "radarr":
+            return listRadarrServers()
+        case ("GET", "service", 3) where parts[1] == "radarr":
+            return radarrServerDetails(parts[2])
+        case ("GET", "request", 2):
+            guard let found = movieRequests.first(where: { String($0.id) == parts[1] }) else {
+                return Response(status: 404, json: ["message": "Request not found."])
+            }
+            guard found.requestedBy == user else {
+                return Response(status: 403, json: ["message": "You do not have permission to view this request."])
+            }
+            return Response(status: 200, json: requestJSON(found))
+        default:
+            return Response(status: 404, json: ["message": "not found"])
+        }
+    }
+
+    /// Signs a Jellyfin account in, if Seerr lets it in: a new session, and its cookie.
+    private func signIn(_ name: String) -> Response {
+        let isKnown = users.withLock { $0[name] != nil }
+        guard isKnown || allowsNewUsers else { return Response(status: 403, json: ["message": "Access denied."]) }
+        users.withLock { users in
+            if users[name] == nil { users[name] = users.count + 1 }
+        }
+        let cookie = "s%3A\(UUID().uuidString.lowercased()).signature"
+        sessions.withLock { $0[cookie] = name }
+        // A user Seerr has just made has no display name yet.
+        var json = userJSON(name)
+        if !isKnown { json["displayName"] = nil }
+        return Response(status: 200, json: json, cookies: ["connect.sid=\(cookie); Path=/; Max-Age=2592000; HttpOnly; SameSite=Lax"])
+    }
+
+    private func makeRequest(_ request: URLRequest, by user: String) -> Response {
+        guard canRequest else { return Response(status: 403, json: ["message": "You do not have permission to request movies."]) }
+        // Read once: the body comes as a stream.
+        let data = request.bodyData
+        if let data { requestBodyStore.withLock { $0.append(data) } }
+        let body = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        guard let body, body["mediaType"] as? String == "movie", let tmdbID = body["mediaId"] as? Int,
+            let index = movies.firstIndex(where: { $0.id == tmdbID }) else {
+            return Response(status: 500, json: ["message": "Unable to request."])
+        }
+        let is4k = body["is4k"] as? Bool ?? false
+        guard !is4k || mayRequest4K(user) else {
+            return Response(status: 403, json: ["message": "You do not have permission to make 4K movie requests."])
+        }
+        // Asked for already, here or by someone else, or on the server, in the same version.
+        let active = movieRequests.contains { $0.tmdbID == tmdbID && $0.is4k == is4k && [1, 2].contains($0.status) }
+        guard !active, ![2, 3, 5].contains(is4k ? movies[index].mediaStatus4k : movies[index].mediaStatus) else {
+            return Response(status: 409, json: ["message": "Request for this media already exists."])
+        }
+        let options = requestOptions(in: body, is4k: is4k, by: user)
+        let made = requestStore.withLock { requests in
+            var made = MovieRequest(id: requests.count + 1, tmdbID: tmdbID, requestedBy: user, status: autoApproves ? 2 : 1, is4k: is4k)
+            made.serverID = options.serverID
+            made.profileID = options.profileID
+            made.rootFolder = options.rootFolder
+            requests.append(made)
+            return made
+        }
+        movieStore.withLock {
+            if is4k { $0[index].mediaStatus4k = autoApproves ? 3 : 2 } else { $0[index].mediaStatus = autoApproves ? 3 : 2 }
+        }
+        return Response(status: 201, json: requestJSON(made))
+    }
+
+    private func hasCSRFToken(_ request: URLRequest) -> Bool {
+        guard let secret = cookies(in: request)["_csrf"], let token = request.value(forHTTPHeaderField: "X-XSRF-TOKEN") else { return false }
+        return csrfTokens.withLock { $0[secret] } == token
+    }
+
+    private func signedIn(_ request: URLRequest) -> String? {
+        guard let cookie = cookies(in: request)["connect.sid"] else { return nil }
+        return sessions.withLock { $0[cookie] }
+    }
+
+    private func cookies(in request: URLRequest) -> [String: String] {
+        let header = request.value(forHTTPHeaderField: "Cookie") ?? ""
+        return header.split(separator: ";").reduce(into: [:]) { cookies, pair in
+            let parts = pair.trimmingCharacters(in: .whitespaces).split(separator: "=", maxSplits: 1).map(String.init)
+            if parts.count == 2 { cookies[parts[0]] = parts[1] }
+        }
+    }
+
+    private func body(of request: URLRequest) -> [String: Any]? {
+        request.bodyData.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+    }
+
+    private func movie(_ id: String) -> Movie? {
+        movies.first { String($0.id) == id }
+    }
+
+    // MARK: JSON
+
+    private func userJSON(_ name: String) -> [String: Any] {
+        let id = users.withLock { $0[name] } ?? 0
+        let permissions = permissionStore.withLock { $0[name] } ?? Self.requestPermission
+        return ["id": id, "displayName": name, "jellyfinUsername": name, "userType": 3, "permissions": permissions, "requestCount": 0]
+    }
+
+    /// `MovieResult`, as Seerr lists a movie, with its media's status if Seerr has a record of it.
+    private func resultJSON(_ movie: Movie) -> [String: Any] {
+        var json: [String: Any] = [
+            "id": movie.id,
+            "mediaType": "movie",
+            "title": movie.title,
+            "originalTitle": movie.title,
+            "adult": movie.adult,
+            "genreIds": [18],
+            "posterPath": movie.posterPath ?? NSNull(),
+            "backdropPath": movie.backdropPath ?? NSNull(),
+        ]
+        json["overview"] = movie.overview ?? ""
+        json["releaseDate"] = movie.releaseDate ?? ""
+        json["voteAverage"] = movie.voteAverage ?? 0
+        json["popularity"] = movie.popularity ?? 0
+        json["mediaInfo"] = movie.mediaStatus == nil && movie.mediaStatus4k == nil ? nil : mediaInfoJSON(movie)
+        return json
+    }
+
+    /// `MediaInfo`: Seerr's record of a movie, with what's downloading for it, as Seerr fills it in as it
+    /// loads the record (empty while nothing is), and its requests where they're given, as on its details.
+    private func mediaInfoJSON(_ movie: Movie, requests: [MovieRequest]? = nil) -> [String: Any] {
+        var json: [String: Any] = [
+            "id": movie.id,
+            "tmdbId": movie.id,
+            "status": movie.mediaStatus ?? 1,
+            "status4k": movie.mediaStatus4k ?? 1,
+            "downloadStatus": movie.downloads.map { downloadJSON($0, of: movie) },
+            "downloadStatus4k": movie.downloads4k.map { downloadJSON($0, of: movie) },
+        ]
+        json["requests"] = requests.map { $0.map { ["id": $0.id, "status": $0.status, "is4k": $0.is4k] as [String: Any] } }
+        return json
+    }
+
+    /// `DownloadingItem`, as Seerr's download tracker keeps one from Radarr's queue.
+    private func downloadJSON(_ download: Download, of movie: Movie) -> [String: Any] {
+        [
+            "mediaType": "movie",
+            "externalId": movie.id,
+            "size": download.size,
+            "sizeLeft": download.sizeLeft,
+            "status": "downloading",
+            "timeLeft": "00:10:00",
+            "estimatedCompletionTime": "2026-12-01T10:10:00.000Z",
+            "title": "\(movie.title).2160p.mkv",
+            "downloadId": "download-\(movie.id)",
+        ]
+    }
+
+    /// `GET /person/{id}/combined_credits`, as Seerr answers it: the movies whose casts have the person
+    /// `personID` in them, then those they directed, each with Seerr's record of it, leaving out adult
+    /// ones, as Seerr does.
+    private func combinedCreditsJSON(_ personID: Int) -> [String: Any] {
+        let movies = movies.filter { !$0.adult }
+        let cast = movies.flatMap { movie in
+            movie.cast.enumerated().filter { Self.personID(named: $0.element) == personID }.map { index, _ in
+                var json = resultJSON(movie)
+                json["character"] = "Role \(index + 1)"
+                json["creditId"] = "cast-\(movie.id)-\(index)"
+                return json
+            }
+        }
+        let crew = movies.filter { $0.director.map(Self.personID) == personID }.map { movie in
+            var json = resultJSON(movie)
+            json["job"] = "Director"
+            json["department"] = "Directing"
+            json["creditId"] = "crew-\(movie.id)"
+            return json
+        }
+        return ["id": personID, "cast": cast, "crew": crew]
+    }
+
+    /// `MovieDetails`, with its media's requests, as Seerr sends them.
+    private func detailsJSON(_ movie: Movie) -> [String: Any] {
+        var json = resultJSON(movie)
+        json["runtime"] = movie.runtime ?? 0
+        json["genres"] = movie.genres.enumerated().map { ["id": $0 + 1, "name": $1] }
+        json["tagline"] = ""
+        json["releases"] = releasesJSON(movie)
+        json["credits"] = [
+            "cast": movie.cast.enumerated().map {
+                ["id": Self.personID(named: $1), "name": $1, "character": "Role \($0 + 1)", "order": $0, "profilePath": "/person\($0).jpg"]
+            },
+            "crew": movie.director.map {
+                [["id": Self.personID(named: $0), "name": $0, "job": "Director", "department": "Directing", "profilePath": NSNull()]]
+            } ?? [],
+        ]
+        json["productionCompanies"] = [["id": 1, "name": "Studio"]]
+        json["productionCountries"] = [["iso_3166_1": "US", "name": "United States of America"]]
+        json["originalLanguage"] = movie.originalLanguage
+        json["spokenLanguages"] = movie.spokenLanguages.map { ["iso_639_1": $0, "name": $0, "englishName": $0] }
+        json["budget"] = movie.budget
+        json["revenue"] = movie.revenue
+        let requests = movieRequests.filter { $0.tmdbID == movie.id }
+        if movie.mediaStatus != nil || movie.mediaStatus4k != nil || !requests.isEmpty {
+            json["mediaInfo"] = mediaInfoJSON(movie, requests: requests)
+        }
+        return json
+    }
+
+    private func requestJSON(_ request: MovieRequest) -> [String: Any] {
+        let media = movies.first { $0.id == request.tmdbID }.map { mediaInfoJSON($0) }
+        return [
+            "id": request.id,
+            "status": request.status,
+            "is4k": request.is4k,
+            "type": "movie",
+            "media": media ?? ["id": request.tmdbID, "tmdbId": request.tmdbID, "status": 1],
+            "requestedBy": userJSON(request.requestedBy),
+            "createdAt": "2026-12-01T10:00:00.000Z",
+            "updatedAt": "2026-12-01T10:00:00.000Z",
+        ]
+    }
+
+    // MARK: Routing
+
+    /// Weak, so a server unregisters itself when the test that made it is done.
+    fileprivate struct WeakServer: Sendable {
+        weak var server: MockSeerrServer?
+    }
+
+    /// Servers by the scheme, host and port they listen on.
+    fileprivate static let registry = Mutex<[String: WeakServer]>([:])
+
+    fileprivate static func origin(of url: URL) -> String {
+        "\(url.scheme ?? "")://\(url.host ?? ""):\(url.port.map(String.init) ?? "")"
+    }
+}
+
+/// Delivers each request to the `MockSeerrServer` listening at its scheme, host and port, after its
+/// `responseDelay`. Nothing listening there fails like a closed port.
+private final class MockSeerrURLProtocol: URLProtocol, @unchecked Sendable {
+    /// Set once the request is given up on, so a delayed answer isn't delivered.
+    private let isStopped = Mutex(false)
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func stopLoading() {
+        isStopped.withLock { $0 = true }
+    }
+
+    override func startLoading() {
+        guard let url = request.url,
+            let server = MockSeerrServer.registry.withLock({ $0[MockSeerrServer.origin(of: url)]?.server }) else {
+            client?.urlProtocol(self, didFailWithError: URLError(.cannotConnectToHost))
+            return
+        }
+        let delay = server.responseDelay
+        guard delay > .zero else {
+            answer(from: server, at: url)
+            return
+        }
+        let seconds = Double(delay.components.seconds) + Double(delay.components.attoseconds) / 1e18
+        DispatchQueue.global().asyncAfter(deadline: .now() + seconds) { [self] in
+            guard !isStopped.withLock({ $0 }) else { return }
+            answer(from: server, at: url)
+        }
+    }
+
+    private func answer(from server: MockSeerrServer, at url: URL) {
+        do {
+            let response = try server.respond(to: request)
+            var headers: [String: String] = [:]
+            let body: Data
+            if let json = response.json {
+                body = (try? JSONSerialization.data(withJSONObject: json)) ?? Data()
+                headers["Content-Type"] = "application/json; charset=utf-8"
+            } else {
+                body = Data((response.html ?? "").utf8)
+                headers["Content-Type"] = "text/html"
+            }
+            if !response.cookies.isEmpty {
+                headers["Set-Cookie"] = response.cookies.joined(separator: ", ")
+            }
+            let http = HTTPURLResponse(url: url, statusCode: response.status, httpVersion: "HTTP/1.1", headerFields: headers)!
+            client?.urlProtocol(self, didReceive: http, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: body)
+            client?.urlProtocolDidFinishLoading(self)
+        } catch {
+            client?.urlProtocol(self, didFailWithError: error)
+        }
+    }
+}

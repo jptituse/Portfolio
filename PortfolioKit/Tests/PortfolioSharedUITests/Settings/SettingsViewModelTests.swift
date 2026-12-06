@@ -1,6 +1,7 @@
 import Foundation
 import PortfolioShared
 import PortfolioSharedJellyfinClient
+import PortfolioSharedSeerrClient
 import PortfolioSharedTestSupport
 import Testing
 
@@ -12,6 +13,7 @@ struct SettingsViewModelTests {
     let client = JellyfinServerClient.mocked
     let sessionManager = SessionManager(store: MediaServerStore(storage: InMemorySecureStorage()), authority: JellyfinServerClient.mocked)
     let devicePreferences = DevicePreferences(defaults: .forTesting())
+    let seerr = SeerrAccounts.mocked()
     /// The server signed in to, unless a test signs in to its own. Kept for the whole test: a mock
     /// server stops answering once it's gone.
     let mock = MockJellyfinServer()
@@ -26,6 +28,7 @@ struct SettingsViewModelTests {
             profilePreferences: ProfilePreferences(profile: ProfileID(serverID: server.id, userID: session.user.id), defaults: .forTesting()),
             sessionManager: sessionManager,
             client: client,
+            seerr: seerr,
             engine: ("AetherEngine", "7.59.0"),
             appVersion: "1.0 (12)"
         )
@@ -390,5 +393,15 @@ struct SettingsViewModelTests {
         // Nothing in it can be selected, so its rows take focus.
         #expect(!about.hasSelectableRows)
         #expect(settings.focusTarget(in: .about) == "portfolio")
+    }
+
+    @Test func creditsTMDbAsItsTermsAsk() async throws {
+        let settings = try await settings()
+        let credit = try #require(settings.menu(.about).credit)
+
+        #expect(credit.logo == "TMDbLogo")
+        #expect(credit.notice == "This application uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB.")
+        // Only About does.
+        #expect(settings.menu(.services).credit == nil)
     }
 }

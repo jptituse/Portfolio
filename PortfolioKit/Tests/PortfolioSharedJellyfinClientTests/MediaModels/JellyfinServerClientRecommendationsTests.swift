@@ -184,7 +184,7 @@ struct JellyfinServerClientRecommendationsTests {
         #expect(query.contains(URLQueryItem(name: "limit", value: "60")))
         #expect(query.filter { $0.name == "sortBy" }.map(\.value) == ["CommunityRating", "SortName"])
         // As cards show them, with what a taste weighs.
-        #expect(query.filter { $0.name == "fields" }.map(\.value) == ["Overview", "Genres", "PrimaryImageAspectRatio", "DateCreated", "People", "Studios", "MediaSources"])
+        #expect(query.filter { $0.name == "fields" }.map(\.value) == ["Overview", "Genres", "PrimaryImageAspectRatio", "DateCreated", "ProviderIds", "People", "Studios", "MediaSources"])
         #expect(query.contains(URLQueryItem(name: "enableImages", value: "true")))
     }
 

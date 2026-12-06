@@ -43,6 +43,7 @@ final class RelatedMediaGroupViewModel: Identifiable {
     @ObservationIgnored private let idleDelay: Duration
     @ObservationIgnored private let images: (any MediaImageResolver)?
     @ObservationIgnored private let userDataUpdates: UserDataUpdates?
+    @ObservationIgnored private let requestUpdates: MediaRequestUpdates?
     /// The sizes the cards' artwork is fetched at, in pixels: a poster's, and the screen's for
     /// landscape art.
     /// The screen's scale and size, which the artwork's sizes in pixels follow.
@@ -51,15 +52,18 @@ final class RelatedMediaGroupViewModel: Identifiable {
     /// - Parameters:
     ///   - images: where the items' artwork comes from.
     ///   - userDataUpdates: where the user got to in what they've played since the items loaded.
+    ///   - requestUpdates: where asking for movies beyond the server has got to since they loaded.
     init(
         group: RelatedMediaGroup,
         images: (any MediaImageResolver)? = nil,
         userDataUpdates: UserDataUpdates? = nil,
+        requestUpdates: MediaRequestUpdates? = nil,
         idleDelay: Duration = RelatedMediaGroupPosterView.Metrics.idleDelay
     ) {
         self.group = group
         self.images = images
         self.userDataUpdates = userDataUpdates
+        self.requestUpdates = requestUpdates
         self.idleDelay = idleDelay
     }
 
@@ -71,7 +75,7 @@ final class RelatedMediaGroupViewModel: Identifiable {
     /// The item's card. A poster and the card that grows out of it share one, so they always agree.
     func card(for item: MediaItem) -> MediaCardViewModel {
         if let card = cards[item.id] { return card }
-        let card = MediaCardViewModel(item: item, images: images, userDataUpdates: userDataUpdates)
+        let card = MediaCardViewModel(item: item, images: images, userDataUpdates: userDataUpdates, requestUpdates: requestUpdates)
         if isInProgress {
             card.isExtended = true
             card.showsProgress = true
@@ -155,6 +159,13 @@ final class RelatedMediaGroupViewModel: Identifiable {
     /// Whether the poster at `index` is drawn, rather than space of its size.
     func isDrawn(_ index: Int) -> Bool {
         index < drawnPosterCount
+    }
+
+    /// Whether the card at `index` is of a movie beyond the server, which Seerr suggested: its platter,
+    /// and its full-screen card once selected, have Request and Information under its details in place
+    /// of a card's actions.
+    func isRequestable(at index: Int) -> Bool {
+        !group.items[index].isOnServer
     }
 
     // MARK: Focus

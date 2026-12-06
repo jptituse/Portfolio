@@ -383,7 +383,7 @@ struct PlayerViewModelSegmentsTests {
         let sessionManager = SessionManager(store: MediaServerStore(storage: InMemorySecureStorage()), authority: client)
         let server = try await client.validateServer(at: mock.url)
         try sessionManager.signIn(try await client.signIn(to: server, username: "alex", password: "hunter2"))
-        return CurrentProfileViewModel(client: client, sessionManager: sessionManager, devicePreferences: DevicePreferences(defaults: .forTesting()), defaults: .forTesting())
+        return CurrentProfileViewModel(client: client, sessionManager: sessionManager, seerr: .mocked(), devicePreferences: DevicePreferences(defaults: .forTesting()), defaults: .forTesting())
     }
 
     /// An episode whose first 30 seconds Intro Skipper marked as its intro.

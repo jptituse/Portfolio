@@ -87,6 +87,41 @@ struct MainNavigationViewModelTests {
         #expect(viewModel.detailPages.first?.id != closed)
     }
 
+    @Test func buildsAndOpensNoPageAsAnItemsForAMovieBeyondTheServer() {
+        let viewModel = viewModel()
+        let suggestion = MediaCardViewModel(item: MediaItem(id: "seerr-movie-3", name: "Contact", kind: .movie, tmdbID: 3, isOnServer: false))
+        var built = 0
+
+        viewModel.prepareDetails(of: suggestion) { built += 1; return page(of: suggestion) }
+        viewModel.openDetails(of: suggestion, at: .facts, from: .information, making: { built += 1; return page(of: suggestion) }) { _ in }
+
+        #expect(built == 0)
+        #expect(viewModel.detailPages.isEmpty)
+        #expect(!viewModel.showsDetailPage)
+    }
+
+    @Test func buildsAndOpensAMovieBeyondTheServersPageFromItsRequest() throws {
+        let viewModel = viewModel()
+        let suggestion = MediaCardViewModel(item: MediaItem(id: "seerr-movie-3", name: "Contact", kind: .movie, tmdbID: 3, isOnServer: false))
+        let request = CurrentProfileViewModel.preview().makeMovieRequest(for: suggestion)
+        var built = 0
+
+        // Once its full-screen card has settled.
+        viewModel.prepareDetails(of: suggestion, request: request) { built += 1; return page(of: suggestion) }
+        #expect(viewModel.detailPages.map(\.isRevealed) == [false])
+        viewModel.openDetails(of: suggestion, at: .facts, from: .information, request: request, making: { built += 1; return page(of: suggestion) }) { _ in }
+
+        // Its Request's page, filled from Seerr, which the page offers Request from: never one made as an
+        // item's is, which would ask the server.
+        #expect(built == 0)
+        let page = try #require(viewModel.detailPages.first)
+        #expect(viewModel.detailPages.count == 1)
+        #expect(page.viewModel === request.page)
+        #expect(page.request === request)
+        #expect(page.isRevealed)
+        #expect(page.destination == .facts)
+    }
+
     @Test func letsGoOfAPageBuiltAheadButNotOneShowing() {
         let viewModel = viewModel()
         let show = MediaCardViewModel(item: MediaItem(id: "show", name: "Show", kind: .series))

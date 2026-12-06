@@ -1,0 +1,366 @@
+import Foundation
+import PortfolioShared
+import PortfolioSharedJellyfinClient
+import PortfolioSharedSeerrClient
+
+/// Movies beyond the open profile's server that Seerr suggests, and asking for them: through the
+/// profile's own sign-in to the Seerr connected for their server (`SeerrAccounts`), while Seerr is on for
+/// them (`ProfilePreferences.usesSeerr`). Without that, it suggests nothing.
+///
+/// Seerr keeps a sign-in for 30 days. One it has let go of is signed in again with the profile's Jellyfin
+/// account, through Quick Connect, once; if that's turned down too, it's forgotten, and Settings offers
+/// to sign in.
+@MainActor
+public final class MovieRequests {
+    /// Where the movies it suggests have their images: TMDb's image server.
+    public let images: any MediaImageResolver = SeerrImageResolver()
+    /// Where asking for each movie it has suggested or shown has got to, as Seerr last said: in a list
+    /// of suggestions, on the movie's page, or as a request was made. Cards of them show it.
+    public let updates = MediaRequestUpdates()
+
+    let accounts: SeerrAccounts
+    let client: JellyfinServerClient
+    let sessionManager: SessionManager
+    private let preferences: ProfilePreferences?
+    /// The TMDb IDs of the movies the profile can see on their server, by each movie's identifier there,
+    /// asked at most every `serverMoviesLifetime` and shared by whoever asks meanwhile.
+    private var serverMovies: (asked: ContinuousClock.Instant, finding: Task<[MediaItem.ID: Int], any Error>)?
+    /// Signing in to Seerr again, once it has let the profile's sign-in go, shared by whoever finds that
+    /// out meanwhile, such as each of Home's rows at once. It isn't the caller's, so a row cut short
+    /// doesn't cut it short: the next ask has the new sign-in.
+    private var renewing: Task<SeerrSession, any Error>?
+    /// The TMDb IDs of people the server knows, by the name it knows each by, for movies by them: asked
+    /// once each, as they don't change, and shared by whoever asks meanwhile.
+    private var personTMDbIDs: [String: Task<Int?, any Error>] = [:]
+    /// Each movie as Seerr described it for a platter of it, by its identifier (`details(of:)`): asked
+    /// once each, and shared by whoever asks meanwhile.
+    private var movieDetails: [MediaItem.ID: Task<(item: MediaItem, details: MediaItemDetails), any Error>] = [:]
+    /// When each movie came out to watch at home, by its identifier, as asked for that alone
+    /// (`homeReleaseDate(of:)`): asked once each, and shared by whoever asks meanwhile.
+    private var homeReleaseDates: [MediaItem.ID: Task<Date?, any Error>] = [:]
+    /// What the profile may choose as they request a movie, asked of Seerr as whoever they're signed in
+    /// as, once, and shared by whoever asks meanwhile (`MovieRequests+RequestOptions.swift`).
+    var requestOffer: (signIn: String, finding: Task<MovieRequestOffer?, Never>)?
+    #if DEBUG
+    /// Whether it makes believe a Seerr offers choices and takes requests, for UI tests.
+    var usesSampleRequests = false
+    #endif
+
+    init(accounts: SeerrAccounts, client: JellyfinServerClient, sessionManager: SessionManager, preferences: ProfilePreferences?) {
+        self.accounts = accounts
+        self.client = client
+        self.sessionManager = sessionManager
+        self.preferences = preferences
+        // Seerr's answers have no logos: cards of its movies ask TMDb, with the device's key.
+        updates.logoSource = MediaRequestUpdates.LogoSource(
+            isAvailable: { [weak self] in self?.findsLogos ?? false },
+            find: { [weak self] title in await self?.logo(of: title) }
+        )
+    }
+
+    /// Whether Seerr suggests and requests movies for the profile: connected for their server, signed
+    /// in, and on.
+    public var isAvailable: Bool {
+        guard let profile else { return false }
+        return accounts.session(for: profile) != nil && (preferences?.usesSeerr ?? true)
+    }
+
+    var profile: ProfileID? {
+        sessionManager.state.session.map { ProfileID(serverID: $0.server.id, userID: $0.user.id) }
+    }
+
+    /// Movies Seerr suggests for someone who watched `movie`, that aren't on the server, as cards show
+    /// them, most alike first, marked as not on it (`MediaItem.isOnServer`), with where asking for each
+    /// has got to (`MediaItem.requestStatus`, which `updates` takes on). They're matched by TMDb ID
+    /// against the movies the profile can see on the server (`MediaItem.tmdbID`), and Seerr leaves out
+    /// those it has seen on its own media server. Only those out to watch at home are suggested
+    /// (`released(_:limit:now:)`). None while Seerr isn't available, for a movie without a TMDb ID, or if
+    /// Seerr or the server can't say. A movie's own page lists them as Related.
+    public func suggestions(like movie: MediaItem, limit: Int = 20) async -> [MediaItem] {
+        guard isAvailable, movie.kind == .movie, let tmdbID = movie.tmdbID else { return [] }
+        async let onServer = try? serverMovieIDs()
+        let suggested = try? await signedIn { [accounts] session in
+            try await accounts.client.suggestedMovies(like: tmdbID, session: session)
+        }
+        guard let suggested, let onServer = await onServer else { return [] }
+        return recorded(await released(Self.leavingOut(Set(onServer.values), from: suggested, limit: .max), limit: limit))
+    }
+
+    /// As `suggestions(like:limit:)`, for the movie on the server with the identifier `movieID`, such as
+    /// the one a row of the server's recommendations is from. Its TMDb ID is found among the movies the
+    /// profile can see there, which suggestions are matched against anyway, so finding it asks nothing
+    /// more of the server.
+    public func suggestions(likeMovie movieID: MediaItem.ID, limit: Int = 20) async -> [MediaItem] {
+        guard isAvailable, let onServer = try? await serverMovieIDs(), let tmdbID = onServer[movieID] else { return [] }
+        let suggested = try? await signedIn { [accounts] session in
+            try await accounts.client.suggestedMovies(like: tmdbID, session: session)
+        }
+        return recorded(await released(Self.leavingOut(Set(onServer.values), from: suggested ?? [], limit: .max), limit: limit))
+    }
+
+    /// Movies beyond the server by the person the server knows as `name`, as `kind`: those they directed
+    /// for `.director`, or are in for `.actor`, say. For a row of the server's recommendations of movies
+    /// by someone (`Recommendation.Reason.directedBy`, `.starring`), which names them. As cards show them,
+    /// most popular first, marked as not on the server (`MediaItem.isOnServer`), with where asking for
+    /// each has got to (`MediaItem.requestStatus`, which `updates` takes on).
+    ///
+    /// Their TMDb ID is the server's for them (`JellyfinServerClient.personTMDbID(named:session:)`),
+    /// asked once per name and kept, and their movies are TMDb's credits for them, through Seerr
+    /// (`SeerrClient.movies(creditedTo:as:session:)`), leaving out those on the server, by TMDb ID, those
+    /// Seerr has on its own media server, has blocklisted or marks adult, and those not out to watch at
+    /// home (`released(_:limit:now:)`). None while Seerr isn't available, for someone the server knows no
+    /// TMDb ID for, or if Seerr or the server can't say.
+    public func suggestions(by name: String, as kind: Credit.Kind, limit: Int = 20) async -> [MediaItem] {
+        guard isAvailable else { return [] }
+        async let onServer = try? serverMovieIDs()
+        guard let personID = try? await personTMDbID(named: name) else { return [] }
+        let credited = try? await signedIn { [accounts] session in
+            try await accounts.client.movies(creditedTo: personID, as: kind, session: session)
+        }
+        guard let credited, let onServer = await onServer else { return [] }
+        return recorded(await released(Self.leavingOut(Set(onServer.values), from: credited, limit: .max), limit: limit))
+    }
+
+    /// The TMDb ID of the person the server knows as `name`: as found before, else asked now, shared by
+    /// whoever asks meanwhile. Nil for someone it knows none for. One that couldn't be found out is asked
+    /// again next time.
+    private func personTMDbID(named name: String) async throws -> Int? {
+        let finding: Task<Int?, any Error>
+        if let found = personTMDbIDs[name] {
+            finding = found
+        } else {
+            guard let session = sessionManager.state.session else { throw JellyfinError.unauthorized }
+            finding = Task { [client] in try await client.personTMDbID(named: name, session: session) }
+            personTMDbIDs[name] = finding
+        }
+        do {
+            return try await finding.value
+        } catch {
+            if personTMDbIDs[name] == finding { personTMDbIDs[name] = nil }
+            throw error
+        }
+    }
+
+    /// `suggestions`, once `updates` has where asking for each has got to.
+    private func recorded(_ suggestions: [MediaItem]) -> [MediaItem] {
+        updates.record(suggestions)
+        return suggestions
+    }
+
+    /// Asks the server which movies it has, unless that's known, without waiting for the answer: so
+    /// suggestions asked for soon after, such as once Home has the server's recommendations, find it
+    /// there. Nothing while Seerr isn't available.
+    public func prepareSuggestions() {
+        guard isAvailable else { return }
+        _ = findingServerMovies()
+    }
+
+    /// Finds each item's images where they are: an item on the server with `server`, and a movie Seerr
+    /// suggested (`MediaItem.isOnServer` false) with `images`, on TMDb's image server. For rows that mix
+    /// them, such as Home's recommendations, so each card draws its own.
+    public func images(alongside server: any MediaImageResolver) -> any MediaImageResolver {
+        MixedImageResolver(server: server, suggestions: images)
+    }
+
+    /// Of `suggested`, up to `limit` of those whose TMDb IDs aren't among `onServer`.
+    private static func leavingOut(_ onServer: Set<Int>, from suggested: [MediaItem], limit: Int) -> [MediaItem] {
+        Array(suggested.filter { $0.tmdbID.map { !onServer.contains($0) } ?? false }.prefix(limit))
+    }
+
+    /// The movie as Seerr describes it, for its full-screen card and its page, with where asking for it
+    /// has got to, which `updates` takes on.
+    ///
+    /// - Throws: a `SeerrError`, or `CancellationError` if the task is cancelled.
+    func movie(_ movie: MediaItem) async throws -> (item: MediaItem, details: MediaItemDetails) {
+        guard let tmdbID = movie.tmdbID else { throw SeerrError.serverError(statusCode: nil) }
+        let found = try await signedIn { [accounts] session in try await accounts.client.movie(tmdbID, session: session) }
+        updates.record([found.item])
+        return found
+    }
+
+    /// The movie as Seerr describes it, for a platter of it in a row to show its runtime, genres and
+    /// rating as an item's on the server does: as found before, else asked now (`movie(_:)`), shared by
+    /// whoever asks meanwhile, and kept, as browsing a row back and forth highlights a platter again and
+    /// again. Its page asks afresh each time it shows. One that couldn't be found out is asked again next
+    /// time.
+    ///
+    /// - Throws: a `SeerrError`, or `CancellationError` if the task is cancelled.
+    func details(of movie: MediaItem) async throws -> (item: MediaItem, details: MediaItemDetails) {
+        guard isAvailable else { throw SeerrError.notConnected }
+        let finding: Task<(item: MediaItem, details: MediaItemDetails), any Error>
+        if let found = movieDetails[movie.id] {
+            finding = found
+        } else {
+            finding = Task { try await self.movie(movie) }
+            movieDetails[movie.id] = finding
+        }
+        do {
+            return try await finding.value
+        } catch {
+            if movieDetails[movie.id] == finding { movieDetails[movie.id] = nil }
+            throw error
+        }
+    }
+
+    /// When the movie first came out to watch at home (`MediaItemDetails.homeReleaseDate`), for deciding
+    /// whether to suggest it (`released(_:limit:now:)`): as its platter found it, where it has asked
+    /// (`details(of:)`), else asked for that alone (`SeerrClient.homeReleaseDate(ofMovie:session:)`),
+    /// without the Rotten Tomatoes score a platter waits for, which Seerr looks up on Rotten Tomatoes as
+    /// it's asked and which held up each round of Home's lookups. Kept, and shared by whoever asks
+    /// meanwhile; one that couldn't be found out is asked again next time.
+    ///
+    /// - Throws: a `SeerrError`, or `CancellationError` if the task is cancelled.
+    func homeReleaseDate(of movie: MediaItem) async throws -> Date? {
+        guard isAvailable else { throw SeerrError.notConnected }
+        if let described = movieDetails[movie.id] { return try await described.value.details.homeReleaseDate }
+        let finding: Task<Date?, any Error>
+        if let found = homeReleaseDates[movie.id] {
+            finding = found
+        } else {
+            guard let tmdbID = movie.tmdbID else { throw SeerrError.serverError(statusCode: nil) }
+            finding = Task { [accounts] in
+                try await self.signedIn { session in try await accounts.client.homeReleaseDate(ofMovie: tmdbID, session: session) }
+            }
+            homeReleaseDates[movie.id] = finding
+        }
+        do {
+            return try await finding.value
+        } catch {
+            if homeReleaseDates[movie.id] == finding { homeReleaseDates[movie.id] = nil }
+            throw error
+        }
+    }
+
+    /// Asks Seerr to add the movie to the server, as the profile, with what they chose (`options`), if
+    /// Request offered choices (`requestOffer()`). Every card of it shows it's asked for (`updates`).
+    ///
+    /// - Throws: a `SeerrError`, or `CancellationError` if the task is cancelled.
+    func request(_ movie: MediaItem, options: MovieRequestOptions? = nil) async throws -> MediaRequest {
+        #if DEBUG
+        if usesSampleRequests { return try sampleRequest(movie, options: options) }
+        #endif
+        guard let tmdbID = movie.tmdbID else { throw SeerrError.serverError(statusCode: nil) }
+        let request = try await signedIn { [accounts] session in try await accounts.client.requestMovie(tmdbID, options: options, session: session) }
+        updates.update(request.status, for: movie.id)
+        return request
+    }
+
+    /// Asks Seerr where asking for the movie has got to now, with how much has arrived while it
+    /// downloads, which `updates` takes on, so every card of it follows: for its page to follow a request
+    /// along as it's approved and downloads.
+    ///
+    /// - Throws: a `SeerrError`, or `CancellationError` if the task is cancelled.
+    func refreshRequestStatus(of movie: MediaItem) async throws {
+        guard let tmdbID = movie.tmdbID else { throw SeerrError.serverError(statusCode: nil) }
+        let status = try await signedIn { [accounts] session in try await accounts.client.requestStatus(ofMovie: tmdbID, session: session) }
+        updates.update(status, for: movie.id)
+    }
+
+    /// Runs `operation` with the profile's sign-in to Seerr, signing in again once, through Quick Connect,
+    /// if Seerr has let it go. One that can't be renewed is forgotten, unless Seerr couldn't be reached.
+    func signedIn<Value: Sendable>(_ operation: (SeerrSession) async throws -> Value) async throws -> Value {
+        guard let profile, let session = accounts.session(for: profile) else { throw SeerrError.notConnected }
+        do {
+            return try await operation(session)
+        } catch SeerrError.signedOut {
+            return try await operation(try await renewed(session, for: profile))
+        }
+    }
+
+    /// A sign-in in place of `expired`, which Seerr has let go of: one made meanwhile, else one made
+    /// now, shared by whoever else asks while it's made.
+    private func renewed(_ expired: SeerrSession, for profile: ProfileID) async throws -> SeerrSession {
+        if let current = accounts.session(for: profile), current != expired { return current }
+        if let renewing { return try await renewing.value }
+        guard let jellyfin = sessionManager.state.session else { throw SeerrError.signedOut }
+        let renewal = Task { [accounts, client] in
+            do {
+                return try await accounts.signIn(as: jellyfin, jellyfin: client)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch SeerrError.unreachable, JellyfinError.unreachable {
+                throw SeerrError.unreachable
+            } catch {
+                accounts.forget(profile)
+                throw SeerrError.signedOut
+            }
+        }
+        renewing = renewal
+        defer { if renewing == renewal { renewing = nil } }
+        return try await renewal.value
+    }
+
+    /// The TMDb IDs of the movies the profile can see on their server, by each movie's identifier there.
+    /// One that couldn't be found out is asked again next time.
+    private func serverMovieIDs() async throws -> [MediaItem.ID: Int] {
+        guard let finding = findingServerMovies() else { throw JellyfinError.unauthorized }
+        do {
+            return try await finding.value
+        } catch {
+            if serverMovies?.finding == finding { serverMovies = nil }
+            throw error
+        }
+    }
+
+    /// Finding out which movies are on the server: as asked within `serverMoviesLifetime`, else asked
+    /// now. Nil without a profile open.
+    private func findingServerMovies() -> Task<[MediaItem.ID: Int], any Error>? {
+        let now = ContinuousClock.now
+        if let serverMovies, now - serverMovies.asked < Self.serverMoviesLifetime {
+            return serverMovies.finding
+        }
+        guard let session = sessionManager.state.session else { return nil }
+        let finding = Task { [client] in try await client.movieTMDbIDs(for: session) }
+        serverMovies = (now, finding)
+        return finding
+    }
+
+    /// How long what's on the server is taken as known: a movie added since is suggested meanwhile.
+    static let serverMoviesLifetime = Duration.seconds(300)
+}
+
+/// Finds the images of items on the server with the server's resolver, and of movies Seerr suggested
+/// with TMDb's. People's pictures are the server's: only a suggestion's own page, which draws with
+/// TMDb's resolver alone, shows Seerr's people.
+private struct MixedImageResolver: MediaImageResolver {
+    let server: any MediaImageResolver
+    let suggestions: any MediaImageResolver
+
+    func url(for item: MediaItem, _ kind: MediaImageKind, pixelSize: CGSize) -> URL? {
+        (item.isOnServer ? server : suggestions).url(for: item, kind, pixelSize: pixelSize)
+    }
+
+    func url(for person: Person, pixelSize: CGSize) -> URL? {
+        server.url(for: person, pixelSize: pixelSize)
+    }
+}
+
+// MARK: Logos
+
+extension MovieRequests {
+    /// Whether TMDb can be asked for logos: there's a key to ask with, which TMDb hasn't turned down.
+    fileprivate var findsLogos: Bool {
+        accounts.tmdbCredential != nil
+    }
+
+    /// TMDb's logo for `title`, which Seerr's answers leave out, through the key to use
+    /// (`SeerrAccounts.tmdbCredential`): in the language Portfolio shows in, else English, else one in
+    /// no language (`TMDbClient.logo(of:language:key:)`). Its path, nil wrapped if TMDb has none, or nil
+    /// without a key, or if TMDb couldn't say. A key TMDb turns down isn't used again.
+    fileprivate func logo(of title: TMDbTitle) async -> String?? {
+        guard let key = accounts.tmdbCredential else { return nil }
+        do {
+            return .some(try await accounts.tmdb.logo(of: title, language: Self.logoLanguage, key: key))
+        } catch TMDbError.invalidKey {
+            accounts.tmdbKeyWasTurnedDown(key)
+            return nil
+        } catch {
+            return nil
+        }
+    }
+
+    /// The language Portfolio shows in, as an ISO 639-1 code, which logos are looked for in first.
+    static var logoLanguage: String? {
+        Locale.current.language.languageCode?.identifier
+    }
+}

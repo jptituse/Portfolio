@@ -69,6 +69,31 @@ struct JellyfinServerClientPeopleTests {
         #expect(query?.contains(URLQueryItem(name: "userId", value: session.user.id)) == true)
     }
 
+    // MARK: TMDb IDs
+
+    @Test func findsSomeonesTMDbIDByTheirName() async throws {
+        var director = MockJellyfinServer.Person(name: "Zoë Saldaña-Villeneuve", type: "Director")
+        director.tmdbID = 137_427
+        let mock = MockJellyfinServer(items: [item("Arrival", people: [director])])
+        let session = try await signIn(to: mock)
+
+        #expect(try await client.personTMDbID(named: "Zoë Saldaña-Villeneuve", session: session) == 137_427)
+        // Named in the path, encoded once.
+        let request = try #require(mock.requests.last)
+        #expect(request.url?.path == "/Persons/Zoë Saldaña-Villeneuve")
+        #expect(request.url?.absoluteString.contains("/Persons/Zo%C3%AB%20Salda%C3%B1a-Villeneuve?") == true)
+        let query = URLComponents(url: try #require(request.url), resolvingAgainstBaseURL: false)?.queryItems
+        #expect(query?.contains(URLQueryItem(name: "userId", value: session.user.id)) == true)
+    }
+
+    @Test func findsNoTMDbIDForSomeoneTheServerDoesntKnowOrKnowsNoneFor() async throws {
+        let mock = MockJellyfinServer(items: [item("Arrival", people: [.init(name: "Amy Adams")])])
+        let session = try await signIn(to: mock)
+
+        #expect(try await client.personTMDbID(named: "Amy Adams", session: session) == nil)
+        #expect(try await client.personTMDbID(named: "No One", session: session) == nil)
+    }
+
     @Test func knowsNothingMoreOfSomeoneTheServerHasNothingOn() async throws {
         let margot = MockJellyfinServer.Person(name: "Margot Ellery")
         let mock = MockJellyfinServer(items: [item("The Lighthouse Keeper", people: [margot])])

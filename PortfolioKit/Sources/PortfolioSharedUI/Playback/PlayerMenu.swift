@@ -1,7 +1,9 @@
 import PortfolioSharedPlaybackEngine
 
 /// One of the player's menus, as the system player's are: sections, each under a header if it has one,
-/// of choices, toggles and submenus. A submenu opens in its menu's place, under its title.
+/// of choices, toggles and submenus. A submenu opens in its menu's place, under its title. Request's
+/// choices on a movie's page are drawn as one too (`MovieRequestOptionsViewModel`), which decides itself
+/// what choosing does, with Request as a button at the panel's bottom (`Item.Kind.button`).
 public struct PlayerMenu: Identifiable {
     /// Unique among the player's menus and their submenus.
     public let id: String
@@ -23,6 +25,10 @@ public struct PlayerMenu: Identifiable {
             case toggle(isOn: Bool)
             /// Opens a submenu in the menu's place.
             case submenu(PlayerMenu)
+            /// A button below a panel's sections rather than one of them, such as Request under its
+            /// choices: it does what it does, whichever of the panel's menus is open. The player's menus
+            /// have none.
+            case button
         }
 
         /// Unique within its menu.
@@ -49,7 +55,7 @@ public struct PlayerMenu: Identifiable {
             switch kind {
             case .choice(let isChosen): isChosen
             case .toggle(let isOn): isOn
-            case .submenu: false
+            case .submenu, .button: false
             }
         }
 

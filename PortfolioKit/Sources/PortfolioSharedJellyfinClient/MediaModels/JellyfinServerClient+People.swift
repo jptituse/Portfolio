@@ -16,6 +16,28 @@ extension JellyfinServerClient {
         return PersonDetails(dto)
     }
 
+    /// The Movie Database's ID for the person the server knows by `name`, from their own item
+    /// (`/Persons/{name}`, which names them exactly, as Jellyfin's recommendations name a director or an
+    /// actor): for a request service such as Seerr, which knows people by it. Nil if the server knows no
+    /// one by that name, or no TMDb ID for them.
+    ///
+    /// - Throws: `JellyfinError.unauthorized` if the server no longer accepts the session,
+    ///   `.unreachable` or `.serverError`; `CancellationError` if the task is cancelled.
+    public func personTMDbID(named name: String, session: UserSession) async throws -> Int? {
+        var request = Paths.getPerson(name: name, userID: session.user.id)
+        // The SDK puts the name in the path as it is, and its client encodes the path again on the way
+        // ("Denis%2520Villeneuve"), so the whole address goes in place of the path, the name encoded once.
+        request.url = session.server.url.appending(components: "Persons", name)
+        do {
+            let person = try await perform(.request) {
+                try await makeClient(url: session.server.url, accessToken: session.accessToken).send(request).value
+            }
+            return tmdbProviderID(in: person.providerIDs)
+        } catch JellyfinError.serverError(statusCode: 404) {
+            return nil
+        }
+    }
+
     /// Every movie on the user's server that `person` is credited on, newest first (`newestFirst(_:)`):
     /// all of them, asked `pageSize` at a time, and only those the user can see.
     ///

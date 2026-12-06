@@ -1,5 +1,6 @@
 import PortfolioShared
 import PortfolioSharedJellyfinClient
+import PortfolioSharedSeerrClient
 
 /// Decides what `RootView` shows, and makes the view models for what it shows. `SessionManager` is
 /// observable, so a view reading `destination` updates whenever the session changes.
@@ -14,15 +15,17 @@ final class RootViewModel {
 
     let sessionManager: SessionManager
     private let client: JellyfinServerClient
+    private let seerr: SeerrAccounts
     private let preferences: DevicePreferences
     /// The open profile's, kept while it stays open: its session changes when it's renamed or its
     /// server moves, which shows the main UI again, and a new one there wouldn't share the preferences
     /// and playback progress the rest of the main UI holds.
     private var currentProfile: (profile: ProfileID, viewModel: CurrentProfileViewModel)?
 
-    init(sessionManager: SessionManager, client: JellyfinServerClient, preferences: DevicePreferences) {
+    init(sessionManager: SessionManager, client: JellyfinServerClient, seerr: SeerrAccounts, preferences: DevicePreferences) {
         self.sessionManager = sessionManager
         self.client = client
+        self.seerr = seerr
         self.preferences = preferences
     }
 
@@ -52,13 +55,20 @@ final class RootViewModel {
             return currentProfile.viewModel
         }
         // Kept where the device's are, so UI tests' fresh store holds the profile's too.
-        let viewModel = CurrentProfileViewModel(client: client, sessionManager: sessionManager, devicePreferences: preferences, defaults: preferences.defaults)
+        let viewModel = CurrentProfileViewModel(
+            client: client,
+            sessionManager: sessionManager,
+            seerr: seerr,
+            devicePreferences: preferences,
+            defaults: preferences.defaults
+        )
         currentProfile = profile.map { ($0, viewModel) }
         return viewModel
     }
 
     /// Loads the saved servers, unless that has already happened, and opens the profile opened last if
-    /// Settings says launch skips the profile picker.
+    /// Settings says launch skips the profile picker. Seerr keeps only what goes with the servers and
+    /// accounts still here, however they were let go of.
     func restoreSession() async {
         guard sessionManager.state == .restoring else { return }
         if preferences.showsProfilePickerOnLaunch {
@@ -66,5 +76,6 @@ final class RootViewModel {
         } else {
             await sessionManager.restoreOpeningLastProfile()
         }
+        seerr.keep(only: sessionManager.servers)
     }
 }

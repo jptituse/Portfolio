@@ -1,6 +1,7 @@
 import Foundation
 import PortfolioShared
 import PortfolioSharedJellyfinClient
+import PortfolioSharedSeerrClient
 
 /// Each of Settings' menus, built from what it sets as it is now.
 extension SettingsViewModel {
@@ -34,6 +35,7 @@ extension SettingsViewModel {
         case .account(let id): account(id)
         case .picture(let id): picture(id)
         case .services: services
+        case .seerr: seerrMenu
         case .about: about
         }
     }
@@ -75,6 +77,7 @@ extension SettingsViewModel {
         case .servers, .server: "server.rack"
         case .accounts, .profile, .account, .picture: "person.2"
         case .services: "puzzlepiece.extension"
+        case .seerr: "film.stack"
         case .about: "info.circle"
         case .root: "gearshape"
         }
@@ -88,7 +91,7 @@ extension SettingsViewModel {
         case .playback: "Streaming quality, languages, and skipping, for this profile."
         case .servers: "The servers added to this Apple TV, and how fast they are."
         case .accounts: "The accounts signed in on this Apple TV."
-        case .services: "Services you connect to Portfolio, such as Seerr, will appear here."
+        case .services: "Services that work with your server, such as Seerr."
         case .about: "Portfolio, its playback engine, and your servers."
         default: nil
         }
@@ -601,10 +604,79 @@ extension SettingsViewModel {
     // MARK: Services and About
 
     private var services: SettingsMenu {
-        // FIXME: List services as they're supported, such as Seerr (#31).
-        SettingsMenu(id: .services, title: "Services", tile: .symbol(Self.symbol(of: .services)), summary: Self.summary(of: .services), sections: [
-            SettingsMenu.Section(id: "services", rows: [info("none", "No Services Yet")]),
+        let rows = session.map { session in
+            [submenu(.seerr, title: "Seerr", value: seerrState,
+                     description: "Suggests movies that aren’t on \(session.server.name), and requests them for you.")]
+        } ?? [info("none", "No Services Yet")]
+        return SettingsMenu(id: .services, title: "Services", tile: .symbol(Self.symbol(of: .services)), summary: Self.summary(of: .services), sections: [
+            SettingsMenu.Section(id: "services", rows: rows),
         ])
+    }
+
+    /// Seerr for the open profile, in a word: off until it's connected and they're signed in, and while
+    /// they've turned it off.
+    private var seerrState: String {
+        guard let profile, seerr.server(for: profile.serverID) != nil else { return "Off" }
+        guard seerr.session(for: profile) != nil else { return "Not Signed In" }
+        return (profilePreferences?.usesSeerr ?? true) ? "On" : "Off"
+    }
+
+    /// Seerr for the open profile: its address, shared by everyone on their server, and their own
+    /// sign-in. Each row keeps its place as Seerr is connected and signed in to and out of, so the row
+    /// with focus is never taken away; disconnecting goes back out of the menu first.
+    private var seerrMenu: SettingsMenu {
+        let tile = SettingsMenu.Tile.symbol(Self.symbol(of: .seerr))
+        guard let session, let profile else {
+            return SettingsMenu(id: .seerr, title: "Seerr", tile: tile, sections: [])
+        }
+        let connected = seerr.server(for: session.server.id)
+        let signedIn = seerr.session(for: profile)
+        let address = connected.map { Self.address(of: $0.url) } ?? ""
+        var sections = [
+            SettingsMenu.Section(id: "seerr", rows: [
+                SettingsMenu.Row(id: "address", title: "Address", value: seerrActivity == .connecting ? "Connecting…" : connected == nil ? "Not Set" : address,
+                                 description: Self.seerrAddressDescription(server: session.server.name), kind: .text) { [weak self] in
+                    self?.edit("Seerr’s Address", message: Self.seerrAddressDescription(server: session.server.name), text: address) { typed in
+                        Task { await self?.connectSeerr(at: typed) }
+                    }
+                },
+            ] + (signedIn == nil ? [] : [
+                setting(
+                    "usesSeerr", "Seerr", isOn: profilePreferences?.usesSeerr ?? true,
+                    description: "Suggests movies that aren’t on \(session.server.name), in Home’s rows, and lets you request them. Off, you stay signed in."
+                ) { [profilePreferences] in profilePreferences?.usesSeerr = $0 },
+            ])),
+        ]
+        if let connected {
+            let account = signedIn.map { signedIn in
+                SettingsMenu.Row(id: "account", title: "Sign Out", value: signedIn.user.name,
+                                 description: "Signed in to Seerr as \(signedIn.user.name). Signs out on this Apple TV; signing in again needs no password.",
+                                 kind: .destructive) { [weak self] in
+                    Task { await self?.signOutOfSeerr() }
+                }
+            } ?? SettingsMenu.Row(id: "account", title: "Sign In", value: seerrActivity == .signingIn ? "Signing In…" : nil,
+                                  description: "Signs in to Seerr as \(session.user.name), with your account on \(session.server.name). No password is needed.") { [weak self] in
+                Task { await self?.signInToSeerr() }
+            }
+            sections.append(SettingsMenu.Section(id: "account", header: "Account", rows: [account]))
+            sections.append(SettingsMenu.Section(id: "disconnect", rows: [
+                SettingsMenu.Row(id: "disconnect", title: "Disconnect Seerr",
+                                 description: "Forgets Seerr for \(session.server.name), and signs everyone on it out of Seerr on this Apple TV.",
+                                 kind: .destructive) { [weak self] in self?.confirmDisconnectingSeerr() },
+            ]))
+        }
+        return SettingsMenu(
+            id: .seerr,
+            title: "Seerr",
+            tile: connected.map { .image($0.iconURL, placeholder: Self.symbol(of: .seerr)) } ?? tile,
+            summary: connected.map { "Seerr \($0.version), for everyone on \(session.server.name), each signed in as themselves." }
+                ?? "Seerr suggests movies that aren’t on \(session.server.name), and requests them for you. Connect it by its address.",
+            sections: sections
+        )
+    }
+
+    static func seerrAddressDescription(server: String) -> String {
+        "Where this Apple TV reaches Seerr, such as 192.168.1.10:\(SeerrClient.defaultHTTPPort). Everyone on \(server) uses the same Seerr, each signed in as themselves."
     }
 
     private var about: SettingsMenu {
@@ -616,7 +688,7 @@ extension SettingsViewModel {
             SettingsMenu.Section(id: "servers", header: "Servers", rows: sessionManager.servers.map { saved in
                 info(saved.id, saved.server.name, value: "Jellyfin \(saved.server.version)")
             }),
-        ])
+        ], credit: .tmdb)
     }
 
     // MARK: Rows

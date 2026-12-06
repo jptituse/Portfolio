@@ -68,8 +68,13 @@ struct SettingsView: View {
             isPresented: Binding { viewModel.textEdit != nil } set: { if !$0 { viewModel.textEdit = nil } },
             presenting: viewModel.textEdit
         ) { edit in
-            TextField(edit.title, text: $viewModel.textDraft)
-            Button("Save", action: edit.save)
+            if edit.isSecure {
+                SecureField(edit.title, text: $viewModel.textDraft)
+                Button("Sign In", action: edit.save)
+            } else {
+                TextField(edit.title, text: $viewModel.textDraft)
+                Button("Save", action: edit.save)
+            }
             Button("Cancel", role: .cancel) {}
         } message: { edit in
             Text(edit.message)

@@ -33,6 +33,37 @@ struct RelatedMediaGroupViewModelTests {
         #expect(card(0, in: viewModel) !== card(1, in: viewModel))
     }
 
+    @Test func givesPlattersOfMoviesBeyondTheServerRequestInPlaceOfACardsActions() {
+        let suggestion = MediaItem(id: "seerr-movie-3", name: "Contact", kind: .movie, tmdbID: 3, isOnServer: false)
+        let viewModel = RelatedMediaGroupViewModel(group: RelatedMediaGroup(id: "mixed", title: "Mixed", items: [group.items[0], suggestion]))
+
+        #expect(!viewModel.isRequestable(at: 0))
+        #expect(viewModel.isRequestable(at: 1))
+        #expect(viewModel.card(for: suggestion).requestLabel == "Request Movie")
+        #expect(viewModel.card(for: group.items[0]).requestLabel == nil)
+        // Its platter says what its full-screen card says.
+        let actions = viewModel.card(for: suggestion).requestActions(serverName: "Living Room")
+        #expect(actions.title == "Request for Living Room")
+        #expect(actions.indicator == .requestable)
+        #expect(actions.isEnabled)
+    }
+
+    @Test func aPlatterOfAMovieBeyondTheServerFollowsARequestMadeElsewhere() {
+        let suggestion = MediaItem(id: "seerr-movie-3", name: "Contact", kind: .movie, tmdbID: 3, isOnServer: false)
+        let updates = MediaRequestUpdates()
+        let viewModel = RelatedMediaGroupViewModel(
+            group: RelatedMediaGroup(id: "mixed", title: "Mixed", items: [group.items[0], suggestion]),
+            requestUpdates: updates
+        )
+
+        updates.update(.downloading(progress: 0.4), for: suggestion.id)
+
+        let actions = viewModel.card(for: suggestion).requestActions(serverName: "Living Room")
+        #expect(actions.title == "Requested")
+        #expect(actions.indicator == .approved(progress: 0.4))
+        #expect(!actions.isEnabled)
+    }
+
     @Test func highlightsOnlyTheFocusedPoster() {
         let viewModel = makeViewModel()
         viewModel.posterFocused(group.items[0].id)

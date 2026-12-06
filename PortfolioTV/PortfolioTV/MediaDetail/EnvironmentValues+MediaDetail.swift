@@ -24,12 +24,18 @@ struct DetailPagesAction: Equatable {
     }
 
     /// Builds `card`'s page ahead, hidden, to open at `destination`: while it's full screen, or while
-    /// focus rests on an episode in its show's row.
-    @MainActor func prepare(_ card: MediaCardViewModel, opensAt destination: MediaDetailDestination = .sections) {
+    /// focus rests on an episode in its show's row. A movie beyond the server's is its `request`'s.
+    @MainActor func prepare(_ card: MediaCardViewModel, opensAt destination: MediaDetailDestination = .sections, request: MovieRequestViewModel? = nil) {
         guard let navigation, let profile else { return }
-        navigation.prepareDetails(of: card, opensAt: destination) {
+        navigation.prepareDetails(of: card, opensAt: destination, request: request) {
             profile.makeDetail(for: card, listsEpisodes: destination != .card)
         }
+    }
+
+    /// The full-screen card of a movie beyond the server, which Seerr suggested: its Request, and its
+    /// page from Seerr. Nil where there's no profile, as in previews.
+    @MainActor func makeRequest(for card: MediaCardViewModel) -> MovieRequestViewModel? {
+        profile?.makeMovieRequest(for: card)
     }
 
     /// Lets go of `card`'s page, built ahead, once it's no longer full screen or focus has left it in
@@ -42,12 +48,14 @@ struct DetailPagesAction: Equatable {
     ///
     /// - Parameters:
     ///   - action: the card's action that has focus, which the page's starts on.
+    ///   - request: for a movie beyond the server, its card's Request, whose page it shows.
     ///   - returnFocus: gives focus back to the card's actions once the page has gone, to the action the
     ///     page's had, if any.
     @MainActor func open(
         _ card: MediaCardViewModel,
         at destination: MediaDetailDestination,
         from action: MediaDetailAction?,
+        request: MovieRequestViewModel? = nil,
         returnFocus: @escaping (MediaDetailAction?) -> Void
     ) {
         guard let navigation, let profile else { return }
@@ -56,6 +64,7 @@ struct DetailPagesAction: Equatable {
             of: card,
             at: destination,
             from: action,
+            request: request,
             making: { profile.makeDetail(for: card, listsEpisodes: destination != .card) },
             returnFocus: returnFocus
         )

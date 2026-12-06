@@ -6,9 +6,11 @@ import SwiftUI
 /// recently, then Continue Watching, overlapping the banner's bottom, movies recommended to the profile,
 /// and the latest of each library, over the frosted art of the item focus rests on (`BrowsingBackdropView`),
 /// which shows once the banner's artwork has moved up out of the way.
-/// The banner's Info makes it the item's full-screen detail view. Home loads again each time it's shown,
-/// and as the app comes back from the background, once nothing is open over it, and loads the rows below
-/// a few ahead of focus as it comes down into them.
+/// The banner's Info makes it the item's full-screen detail view. Movies beyond the server that Seerr
+/// suggests, among the recommendations, open their row and grow to full screen as any poster does, with
+/// Request in place of a card's actions.
+/// Home loads again each time it's shown, and as the app comes back from the background, once nothing is
+/// open over it, and loads the rows below a few ahead of focus as it comes down into them.
 struct HomeView: View {
     let viewModel: HomeViewModel
     /// Whether Home is the section on screen. Sections stay alive while another one shows.
@@ -130,7 +132,12 @@ struct HomeView: View {
     @ViewBuilder private var content: some View {
         #if DEBUG
         if Self.showsSampleRow {
-            MediaBrowsingView(groups: [.sample], isShowing: isShowing, backdrop: backdrop) { EmptyView() }
+            MediaBrowsingView(
+                groups: Self.sampleRows,
+                requestUpdates: viewModel.requestUpdates,
+                isShowing: isShowing,
+                backdrop: backdrop
+            ) { EmptyView() }
         } else {
             loadedContent
         }
@@ -143,6 +150,12 @@ struct HomeView: View {
     /// UI tests ask for the sample row in place of what Home loads, for posters to browse: the sample
     /// session's server doesn't exist.
     private static let showsSampleRow = ProcessInfo.processInfo.environment["PORTFOLIO_SAMPLE_ROW"] != nil
+
+    /// The sample row, then, if UI tests ask for it, a row of recommendations mixing sample movies with
+    /// some beyond the server, for movies Seerr suggests without a Seerr.
+    private static var sampleRows: [RelatedMediaGroup] {
+        ProcessInfo.processInfo.environment["PORTFOLIO_SAMPLE_REQUESTS"] != nil ? [.sample, .sampleWithSuggestions] : [.sample]
+    }
     #endif
 
     @ViewBuilder private var loadedContent: some View {
@@ -153,6 +166,7 @@ struct HomeView: View {
                 groups: viewModel.groups,
                 images: viewModel.images,
                 userDataUpdates: viewModel.userDataUpdates,
+                requestUpdates: viewModel.requestUpdates,
                 isShowing: isShowing,
                 backdrop: backdrop,
                 onPlay: onPlay,
@@ -169,6 +183,7 @@ struct HomeView: View {
                 groups: viewModel.groups,
                 images: viewModel.images,
                 userDataUpdates: viewModel.userDataUpdates,
+                requestUpdates: viewModel.requestUpdates,
                 topPadding: 0,
                 scrollToTopRequests: scrollToTopRequests,
                 // A third of the way down the screen, past where tvOS's own focus scroll stops. The

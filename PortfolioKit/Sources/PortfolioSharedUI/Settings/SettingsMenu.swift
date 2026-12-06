@@ -11,13 +11,25 @@ public struct SettingsMenu: Identifiable {
     /// What the menu is for, shown beside it while no row with a description of its own has focus.
     public let summary: String?
     public let sections: [Section]
+    /// Who the menu credits under its rows, such as TMDb in About.
+    public let credit: Credit?
 
-    init(id: ID, title: String, tile: Tile, summary: String? = nil, sections: [Section]) {
+    init(id: ID, title: String, tile: Tile, summary: String? = nil, sections: [Section], credit: Credit? = nil) {
         self.id = id
         self.title = title
         self.tile = tile
         self.summary = summary
         self.sections = sections
+        self.credit = credit
+    }
+
+    /// Someone credited under a menu's rows, as their terms ask: their logo, drawn small, and a notice.
+    public struct Credit: Hashable, Sendable {
+        /// The logo's image in the app's asset catalog.
+        public let logo: String
+        /// Who the logo stands for, for accessibility.
+        public let name: String
+        public let notice: String
     }
 
     /// What's drawn large beside a menu, or beside a row with focus that has one of its own. Each is
@@ -54,7 +66,7 @@ public struct SettingsMenu: Identifiable {
         case segment(MediaSegmentKind), credits
         case servers, server(MediaServer.ID)
         case accounts, profile(ProfileID), account(ProfileID), picture(ProfileID)
-        case services
+        case services, seerr
         case about
     }
 
@@ -113,4 +125,15 @@ public struct SettingsMenu: Identifiable {
             case text
         }
     }
+}
+
+extension SettingsMenu.Credit {
+    /// The Movie Database, whose images and logos the cards of movies beyond the server show, credited in
+    /// About as its API's terms ask: its logo, less prominent than Portfolio's own, and its notice. Shown
+    /// whether or not the app has a key, since Seerr's posters come from TMDb's image server anyway.
+    static let tmdb = SettingsMenu.Credit(
+        logo: "TMDbLogo",
+        name: "TMDB",
+        notice: "This application uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB."
+    )
 }

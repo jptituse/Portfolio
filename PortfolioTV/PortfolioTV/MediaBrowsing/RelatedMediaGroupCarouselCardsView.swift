@@ -82,31 +82,46 @@ struct RelatedMediaGroupCarouselCardsView: View, @preconcurrency Animatable {
         .zIndex(index == viewModel.highlightedIndex ? 1 : 0)
         .accessibilityIdentifier("carousel.platter")
         .accessibilityLabel(item.name)
+        .accessibilityValue(viewModel.card(for: item).requestLabel ?? "")
     }
 
     /// A card's actions, under its details, as on a full-screen card. A card is a button, which can't hold
     /// others, so they're drawn above it, moving with it. They're on every platter, but only take focus,
     /// and are only seen by accessibility, once the open card is full screen: on a platter, focus is on
-    /// the platter.
+    /// the platter. A movie beyond the server's (`isRequestable(at:)`) are Request and Information in
+    /// their place.
     private func actions(at index: Int, in layout: MediaItemLayout, isExpanded: Bool) -> some View {
         let item = viewModel.group.items[index]
         let frame = layout.frame(of: index)
-        let takesFocus = isExpanded && index == viewModel.highlightedIndex
+        let card = viewModel.card(for: item)
+        let isHighlighted = index == viewModel.highlightedIndex
         // The highlighted platter's details are asked for as it's highlighted, so they're in by the time
-        // it's full screen.
-        return MediaDetailActionsView(
-            card: viewModel.card(for: item),
-            focus: focus,
-            focusValue: .detail(item.id),
-            isActive: takesFocus,
-            onPlay: onPlay.map { play in { play(item, $0) } },
-            preparesDetails: index == viewModel.highlightedIndex
-        )
+        // it's full screen: a movie beyond the server's from Seerr, with its logo from TMDb.
+        return Group {
+            if viewModel.isRequestable(at: index) {
+                MovieRequestActionsView(
+                    card: card,
+                    focus: focus,
+                    focusValue: .detail(item.id),
+                    isActive: isExpanded && isHighlighted,
+                    preparesDetails: isHighlighted
+                )
+            } else {
+                MediaDetailActionsView(
+                    card: card,
+                    focus: focus,
+                    focusValue: .detail(item.id),
+                    isActive: isExpanded && isHighlighted,
+                    onPlay: onPlay.map { play in { play(item, $0) } },
+                    preparesDetails: isHighlighted
+                )
+            }
+        }
             .padding(.leading, layout.detailsLeadingPadding(of: index))
             .padding(.bottom, MediaCardView.Metrics.detailsBottomMargin)
             .frame(width: frame.width, height: frame.height, alignment: .bottomLeading)
             .position(x: frame.midX, y: frame.midY)
-            .opacity(viewModel.card(for: item).actionsOpacity(in: layer))
+            .opacity(card.actionsOpacity(in: layer))
             .zIndex(2)
     }
 }

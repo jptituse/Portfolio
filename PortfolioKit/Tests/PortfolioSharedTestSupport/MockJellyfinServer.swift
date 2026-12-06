@@ -92,6 +92,8 @@ public final class MockJellyfinServer: Sendable {
         public var productionYear: Int?
         /// The parts of it the server has marked, such as its intro, in the order it lists them.
         public var segments: [Segment] = []
+        /// Its ID on The Movie Database, among its provider IDs, if it has one.
+        public var tmdbID: Int?
         public var id = UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
 
         public init(
@@ -158,6 +160,8 @@ public final class MockJellyfinServer: Sendable {
         public var birthDate: Date?
         public var deathDate: Date?
         public var birthplace: String?
+        /// Their TMDb ID, among their `ProviderIds`, if the server knows it.
+        public var tmdbID: Int?
         public var id = UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
 
         public init(name: String, type: String = "Actor", role: String? = nil, imageTag: String? = nil) {
@@ -261,8 +265,13 @@ public final class MockJellyfinServer: Sendable {
     public let imageData: Data
     /// The libraries the user has left out of their latest items.
     public let librariesLeftOutOfLatest: [String]
+    /// Whether the dashboard has Quick Connect on, as it is unless an admin turns it off.
+    public let isQuickConnectEnabled: Bool
 
     private let recorded = Mutex<[URLRequest]>([])
+    /// Quick Connect sign-ins under way, by their secret: each one's code, and the account that
+    /// authorized it, once one has.
+    private let quickConnects = Mutex<[String: (code: String, account: Account?)]>([:])
     private let playbackInfoBodies = Mutex<[Data]>([])
     private let reports = Mutex<[PlaybackReport]>([])
     private let playSessions = Mutex(0)
@@ -296,8 +305,10 @@ public final class MockJellyfinServer: Sendable {
         items: [Item] = [],
         librariesLeftOutOfLatest: [String] = [],
         imageData: Data = MockJellyfinServer.samplePNG,
+        isQuickConnectEnabled: Bool = true,
         behavior: Behavior = .jellyfin
     ) {
+        self.isQuickConnectEnabled = isQuickConnectEnabled
         self.url = url
         self.id = UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
         self.name = name
@@ -385,6 +396,23 @@ public final class MockJellyfinServer: Sendable {
         }
     }
 
+    /// Starts a Quick Connect sign-in, as `POST /QuickConnect/Initiate` does for another app, such as
+    /// Seerr: the code someone signed in authorizes (`/QuickConnect/Authorize`), and the secret the app
+    /// signs in with once they have. Nil while Quick Connect is off.
+    public func startQuickConnect() -> (code: String, secret: String)? {
+        guard isQuickConnectEnabled else { return nil }
+        let code = String(format: "%06d", Int.random(in: 0..<1_000_000))
+        let secret = UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
+        quickConnects.withLock { $0[secret] = (code, nil) }
+        return (code, secret)
+    }
+
+    /// The account that authorized the Quick Connect sign-in with `secret`, as
+    /// `/Users/AuthenticateWithQuickConnect` signs it in, if one has.
+    public func quickConnectAccount(secret: String) -> Account? {
+        quickConnects.withLock { $0[secret]?.account }
+    }
+
     /// Hand this to the client under test so its requests reach mock servers.
     public static var sessionConfiguration: URLSessionConfiguration {
         let configuration = URLSessionConfiguration.ephemeral
@@ -466,6 +494,18 @@ public final class MockJellyfinServer: Sendable {
             let query = request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }?.queryItems
             let size = query?.first { $0.name == "size" }?.value.flatMap(Int.init) ?? 102_400
             return Response(status: 200, image: Data(count: size))
+        case ("POST", "/QuickConnect/Authorize"):
+            // As Jellyfin answers: the user signed in authorizes a code; 401 while Quick Connect is
+            // off, and 404 for a code it didn't make.
+            guard let account = account(for: request), isQuickConnectEnabled else { return Response(status: 401) }
+            let query = request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }?.queryItems
+            let code = query?.first { $0.name == "code" }?.value
+            let authorized = quickConnects.withLock { pending in
+                guard let secret = pending.first(where: { $0.value.code == code })?.key else { return false }
+                pending[secret]?.account = account
+                return true
+            }
+            return authorized ? Response(status: 200, html: "true") : Response(status: 404)
         case ("POST", "/Sessions/Logout"):
             guard let token = token(in: request), account(for: request) != nil else { return Response(status: 401) }
             sessions.withLock { _ = $0.removeValue(forKey: token) }
@@ -496,6 +536,12 @@ public final class MockJellyfinServer: Sendable {
         case ("GET", "/Persons"):
             guard account(for: request) != nil else { return Response(status: 401) }
             return Response(status: 200, json: personsResponse(for: request))
+        case ("GET", let path) where path.hasPrefix("/Persons/"):
+            // Someone by their name exactly, as their own item, all of whose fields Jellyfin sends.
+            guard account(for: request) != nil else { return Response(status: 401) }
+            let name = String(path.dropFirst("/Persons/".count))
+            guard let person = items.lazy.flatMap(\.people).first(where: { $0.name == name }) else { return Response(status: 404) }
+            return Response(status: 200, json: personJSON(person))
         case ("GET", "/Movies/Recommendations"):
             guard account(for: request) != nil else { return Response(status: 401) }
             return Response(status: 200, json: movieRecommendations(for: request))
@@ -672,8 +718,10 @@ public final class MockJellyfinServer: Sendable {
         let term = query.first { $0.name == "searchTerm" }?.value
         let people = query.filter { $0.name == "personIds" }.compactMap(\.value).flatMap { $0.split(separator: ",").map(String.init) }
         let isPlayed = query.first { $0.name == "isPlayed" }?.value.map { $0 == "true" }
+        let hasTmdbID = query.first { $0.name == "hasTmdbId" }?.value == "true"
         return items.filter { item in
             (ids.isEmpty || ids.contains(item.id))
+                && (!hasTmdbID || item.tmdbID != nil)
                 && (people.isEmpty || item.people.contains { people.contains($0.id) })
                 && (parent == nil || item.libraryID == parent)
                 && (types.isEmpty || types.contains(item.type))
@@ -814,6 +862,7 @@ public final class MockJellyfinServer: Sendable {
         json["PremiereDate"] = item.premiereDate.map { $0.formatted(.iso8601) }
         json["ProductionYear"] = item.productionYear
         json["CommunityRating"] = item.communityRating
+        json["ProviderIds"] = item.tmdbID.map { ["Tmdb": String($0), "Imdb": "tt\($0)"] }
         return json
     }
 
@@ -831,6 +880,7 @@ public final class MockJellyfinServer: Sendable {
         json["Overview"] = person.overview
         json["PremiereDate"] = person.birthDate.map { $0.formatted(.iso8601) }
         json["EndDate"] = person.deathDate.map { $0.formatted(.iso8601) }
+        json["ProviderIds"] = person.tmdbID.map { ["Tmdb": String($0)] } ?? [:]
         return json
     }
 

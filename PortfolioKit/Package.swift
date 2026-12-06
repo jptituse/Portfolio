@@ -46,6 +46,8 @@ let package = Package(
                 .product(name: "Get", package: "Get"),
             ]
         ),
+        // Seerr, for movies beyond the server and requesting them. Only Seerr's own types live here.
+        .target(name: "PortfolioSharedSeerrClient", dependencies: ["PortfolioShared"]),
         .target(
             name: "PortfolioSharedPlaybackEngine",
             dependencies: ["PortfolioShared", "PortfolioSharedJellyfinClient"]
@@ -62,6 +64,7 @@ let package = Package(
             dependencies: [
                 "PortfolioShared",
                 "PortfolioSharedJellyfinClient",
+                "PortfolioSharedSeerrClient",
                 "PortfolioSharedPlaybackEngine",
             ]
         ),
@@ -69,7 +72,7 @@ let package = Package(
         // Test doubles shared by the test targets. Never linked into the app.
         .target(
             name: "PortfolioSharedTestSupport",
-            dependencies: ["PortfolioShared", "PortfolioSharedJellyfinClient"],
+            dependencies: ["PortfolioShared", "PortfolioSharedJellyfinClient", "PortfolioSharedSeerrClient"],
             path: "Tests/PortfolioSharedTestSupport"
         ),
 
@@ -84,11 +87,15 @@ let package = Package(
             ],
             resources: [.copy("Fixtures")]
         ),
+        .testTarget(
+            name: "PortfolioSharedSeerrClientTests",
+            dependencies: ["PortfolioSharedSeerrClient", "PortfolioSharedJellyfinClient", "PortfolioSharedTestSupport"]
+        ),
         .testTarget(name: "PortfolioSharedPlaybackEngineTests", dependencies: ["PortfolioSharedPlaybackEngine"]),
         .testTarget(name: "PortfolioSharedAetherPlaybackEngineTests", dependencies: ["PortfolioSharedAetherPlaybackEngine"]),
         .testTarget(
             name: "PortfolioSharedUITests",
-            dependencies: ["PortfolioSharedUI", "PortfolioSharedJellyfinClient", "PortfolioSharedTestSupport"]
+            dependencies: ["PortfolioSharedUI", "PortfolioSharedJellyfinClient", "PortfolioSharedSeerrClient", "PortfolioSharedTestSupport"]
         ),
     ],
     swiftLanguageModes: [.v6]

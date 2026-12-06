@@ -15,6 +15,17 @@ public struct MediaItemDetails: Hashable, Sendable {
     public let criticRating: Double?
     /// Its first version, the one Play plays, if the server knows its file.
     public let version: MediaVersion?
+    /// The language it was made in, and those spoken in it, as ISO 639-1 codes ("en"), where a source
+    /// such as The Movie Database says. A file's own languages are its tracks', in `version`.
+    public let originalLanguage: String?
+    public let spokenLanguages: [String]
+    /// What it cost to make, and what it took at the box office, in US dollars, where a source such as
+    /// The Movie Database says.
+    public let budget: Int?
+    public let revenue: Int?
+    /// When it first came out to watch at home, on digital or disc, anywhere, where a source such as The
+    /// Movie Database says: a movie still only in theaters has none, or one to come.
+    public let homeReleaseDate: Date?
 
     public init(
         credits: [Credit] = [],
@@ -23,7 +34,12 @@ public struct MediaItemDetails: Hashable, Sendable {
         countries: [String] = [],
         tagline: String? = nil,
         criticRating: Double? = nil,
-        version: MediaVersion? = nil
+        version: MediaVersion? = nil,
+        originalLanguage: String? = nil,
+        spokenLanguages: [String] = [],
+        budget: Int? = nil,
+        revenue: Int? = nil,
+        homeReleaseDate: Date? = nil
     ) {
         self.credits = credits
         self.studios = studios
@@ -32,5 +48,10 @@ public struct MediaItemDetails: Hashable, Sendable {
         self.tagline = tagline
         self.criticRating = criticRating
         self.version = version
+        self.originalLanguage = originalLanguage
+        self.spokenLanguages = spokenLanguages
+        self.budget = budget
+        self.revenue = revenue
+        self.homeReleaseDate = homeReleaseDate
     }
 }

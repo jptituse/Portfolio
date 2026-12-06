@@ -113,9 +113,16 @@ extension MediaItem {
             criticRating: dto.criticRating.map(Double.init),
             premiereDate: dto.premiereDate,
             hasNewSeason: hasNewSeason,
-            version: dto.mediaSources?.first.map(MediaVersion.init)
+            version: dto.mediaSources?.first.map(MediaVersion.init),
+            tmdbID: tmdbProviderID(in: dto.providerIDs)
         )
     }
+}
+
+/// The Movie Database's ID among an item's provider IDs, which Jellyfin keys by its metadata provider's
+/// name, `Tmdb`.
+func tmdbProviderID(in providerIDs: [String: String]?) -> Int? {
+    providerIDs?.first { $0.key.caseInsensitiveCompare("Tmdb") == .orderedSame }.flatMap { Int($0.value) }
 }
 
 extension Library.Kind {

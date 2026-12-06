@@ -161,6 +161,42 @@ struct MediaBrowsingViewModelTests {
         #expect(MediaBrowsingViewModel(groups: [continueWatching]).itemPlayedOnSelect(at: .poster("arrival", group: "resume")) == nil)
     }
 
+    @Test func selectingAMovieBeyondTheServerOpensItsRowOnItAsAnyPosterDoes() {
+        let suggestion = MediaItem(id: "seerr-movie-3", name: "Contact", kind: .movie, tmdbID: 3, isOnServer: false)
+        let row = RelatedMediaGroup(id: "recommendation", title: "Because You Watched Arrival", items: [group.items[0], suggestion])
+        var played = 0
+        let viewModel = MediaBrowsingViewModel(groups: [row], onPlay: { _, _, _ in played += 1 })
+        viewModel.focusMoved(to: .poster("seerr-movie-3", group: "recommendation"))
+
+        viewModel.select(suggestion, in: viewModel.groups[0])
+
+        #expect(viewModel.openGroup === viewModel.groups[0])
+        #expect(viewModel.groups[0].highlightedItem == "seerr-movie-3")
+        #expect(viewModel.canStepBack)
+        #expect(played == 0)
+    }
+
+    @Test func aMovieBeyondTheServersCardHasRequestInPlaceOfACardsActions() {
+        let suggestion = MediaItem(id: "seerr-movie-3", name: "Contact", kind: .movie, tmdbID: 3, isOnServer: false)
+        let row = RelatedMediaGroup(id: "recommendation", title: "Because You Watched Arrival", items: [group.items[0], suggestion])
+        let viewModel = MediaBrowsingViewModel(groups: [row])
+
+        #expect(!viewModel.groups[0].isRequestable(at: 0))
+        #expect(viewModel.groups[0].isRequestable(at: 1))
+    }
+
+    @Test func aMovieBeyondTheServerNeverPlaysAsItsSelected() {
+        let suggestion = MediaItem(id: "seerr-movie-3", name: "Contact", kind: .movie, tmdbID: 3, isOnServer: false)
+        let inProgress = RelatedMediaGroup(id: "resume", title: "Continue Watching", items: [suggestion], style: .inProgress)
+        var played = 0
+        let viewModel = MediaBrowsingViewModel(groups: [inProgress], onPlay: { _, _, _ in played += 1 })
+
+        #expect(viewModel.itemPlayedOnSelect(at: .poster("seerr-movie-3", group: "resume")) == nil)
+        viewModel.select(suggestion, in: viewModel.groups[0])
+        #expect(played == 0)
+        #expect(viewModel.openGroup === viewModel.groups[0])
+    }
+
     @Test func playsNothingWithoutAWayToPlay() {
         let viewModel = MediaBrowsingViewModel(groups: [group])
         #expect(viewModel.playsFromCards == nil)

@@ -2,6 +2,7 @@ import Foundation
 import Observation
 import PortfolioShared
 import PortfolioSharedJellyfinClient
+import PortfolioSharedSeerrClient
 
 /// Settings: a menu of menus, each built as it is now (`menu(_:)`), and where in them someone is. It
 /// keeps the device's and the open profile's preferences, manages the servers and accounts on this
@@ -25,8 +26,13 @@ public final class SettingsViewModel {
     public var confirmation: SettingsConfirmation?
     /// Adding a server or an account, while that's under way.
     public var adding: ProfilesViewModel?
-    /// A value being typed, such as a server's address, while it is.
-    public var textEdit: SettingsTextEdit?
+    /// A value being typed, such as a server's address, while it is. A password typed is let go of as
+    /// soon as it's done with.
+    public var textEdit: SettingsTextEdit? {
+        didSet {
+            if textEdit == nil, oldValue?.isSecure == true { textDraft = "" }
+        }
+    }
     /// What's typed so far.
     public var textDraft = ""
 
@@ -43,11 +49,15 @@ public final class SettingsViewModel {
     private(set) var movingServer: MediaServer.ID?
     /// The profile whose name or picture is being saved, while it is.
     private(set) var savingProfile: ProfileID?
+    /// What Seerr is doing for the open profile, while it is.
+    var seerrActivity: SeerrActivity?
 
     @ObservationIgnored let devicePreferences: DevicePreferences
     @ObservationIgnored let profilePreferences: ProfilePreferences?
     @ObservationIgnored let sessionManager: SessionManager
     @ObservationIgnored let client: JellyfinServerClient
+    /// The Seerr each server goes with, and each profile's sign-in to it.
+    @ObservationIgnored let seerr: SeerrAccounts
     /// The playback engine's name and version, for About.
     @ObservationIgnored let engine: (name: String, version: String)
     /// The app's version and build, for About.
@@ -58,6 +68,7 @@ public final class SettingsViewModel {
         profilePreferences: ProfilePreferences?,
         sessionManager: SessionManager,
         client: JellyfinServerClient,
+        seerr: SeerrAccounts,
         engine: (name: String, version: String),
         appVersion: String = SettingsViewModel.bundleVersion()
     ) {
@@ -65,6 +76,7 @@ public final class SettingsViewModel {
         self.profilePreferences = profilePreferences
         self.sessionManager = sessionManager
         self.client = client
+        self.seerr = seerr
         self.engine = engine
         self.appVersion = appVersion
     }
@@ -166,11 +178,15 @@ public final class SettingsViewModel {
     }
 
     /// Starts typing a new value for something, from `text`. Saving it calls `save` with what was typed.
-    func edit(_ title: String, message: String, text: String, save: @escaping (String) -> Void) {
+    ///
+    /// - Parameter isSecure: whether it's a password to sign in with, typed unseen and taken as it is.
+    func edit(_ title: String, message: String, text: String, isSecure: Bool = false, save: @escaping (String) -> Void) {
         textDraft = text
-        textEdit = SettingsTextEdit(title: title, message: message, save: { [weak self] in
+        textEdit = SettingsTextEdit(title: title, message: message, isSecure: isSecure, save: { [weak self] in
             guard let self else { return }
-            save(textDraft.trimmingCharacters(in: .whitespacesAndNewlines))
+            let typed = textDraft
+            if isSecure { textDraft = "" }
+            save(isSecure ? typed : typed.trimmingCharacters(in: .whitespacesAndNewlines))
         })
     }
 
@@ -237,6 +253,7 @@ public final class SettingsViewModel {
             if wentBack { try? await Task.sleep(for: Self.goingBack) }
             do {
                 try await sessionManager.removeServer(serverID)
+                try? await seerr.disconnect(serverID)
             } catch {
                 confirm(SettingsConfirmation(title: "Couldn't Remove the Server", message: "It couldn't be removed from this Apple TV. Try again."))
             }
@@ -248,7 +265,10 @@ public final class SettingsViewModel {
             title: "Remove All Servers?",
             message: "Everyone is signed out and every server is removed from this Apple TV, so the app starts over as if just installed.",
             actions: [.init(title: "Remove All Servers", isDestructive: true) { [weak self] in
-                Task { try? await self?.sessionManager.removeAllServers() }
+                Task {
+                    try? await self?.sessionManager.removeAllServers()
+                    try? await self?.seerr.removeAll()
+                }
             }]
         ))
     }
@@ -289,10 +309,13 @@ public final class SettingsViewModel {
     /// How long going back takes, for what waits until a menu has gone.
     static let goingBack = Duration.milliseconds(600)
 
-    /// Goes back out of the account's menu at once, then signs it out.
+    /// Goes back out of the account's menu at once, then signs it out, of Seerr too.
     private func signOut(_ profile: ProfileID) {
         if path.last == .account(profile) { back() }
-        Task { await sessionManager.signOut(profile.userID, on: profile.serverID) }
+        Task {
+            await sessionManager.signOut(profile.userID, on: profile.serverID)
+            await seerr.signOut(profile)
+        }
     }
 
     /// Whether a menu shows one of a server's settings, accounts or profiles.
@@ -356,7 +379,7 @@ public final class SettingsViewModel {
         adding = flow
     }
 
-    private func confirm(_ confirmation: SettingsConfirmation) {
+    func confirm(_ confirmation: SettingsConfirmation) {
         self.confirmation = confirmation
     }
 
@@ -410,6 +433,8 @@ public struct SettingsTextEdit: Identifiable {
     public let id = UUID()
     public let title: String
     public let message: String
+    /// Whether it's a password to sign in with, typed unseen.
+    public let isSecure: Bool
     /// Saves what was typed.
     public let save: () -> Void
 }

@@ -91,6 +91,42 @@ final class AppNavigationUITests: PortfolioUITestCase {
     }
 
     @MainActor
+    func testServicesOpensSeerrOnItsAddress() throws {
+        signInWithSampleSession()
+        goToTab("Settings")
+
+        openSettings("Services")
+        XCTAssertTrue(waitForFocus(settingsRow("Seerr")), "Focus didn't land on Seerr")
+        XCTAssertTrue(settingsRow("Seerr", shows: "Off"), "Seerr should be off until it's connected")
+
+        openSettings("Seerr")
+        XCTAssertTrue(waitForFocus(settingsRow("Address")), "Focus didn't land on Seerr's address")
+        XCTAssertTrue(settingsRow("Address", shows: "Not Set"))
+
+        press(.select)
+        XCTAssertTrue(app.alerts["Seerr’s Address"].waitForExistence(timeout: 5), "Selecting the address should ask for it")
+        press(.menu)
+        XCTAssertTrue(app.alerts["Seerr’s Address"].waitForNonExistence(timeout: 5), "Menu didn't close the alert")
+
+        press(.menu)
+        XCTAssertTrue(waitForFocus(settingsRow("Seerr")), "Menu didn't go back to the row the menu opened from")
+    }
+
+    @MainActor
+    func testAboutCreditsTMDb() throws {
+        signInWithSampleSession()
+        goToTab("Settings")
+
+        // It's Settings' last row, further down than one round of presses reaches.
+        focus(settingsRow("About"), moving: .right, orElse: .down, .down)
+        press(.select)
+        XCTAssertTrue(waitForFocus(settingsRow("Portfolio")), "Focus didn't land on About's first row")
+        let notice = "This application uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB."
+        XCTAssertTrue(app.staticTexts[notice].exists, "About should credit TMDb")
+        XCTAssertTrue(app.images["TMDB"].exists, "About should show TMDb's logo")
+    }
+
+    @MainActor
     func testTurningOffTheProfilePickerOpensTheLastProfileAtLaunch() throws {
         signInWithSampleSession()
         goToTab("Settings")

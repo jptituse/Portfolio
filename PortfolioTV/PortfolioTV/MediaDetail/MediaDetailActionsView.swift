@@ -204,6 +204,8 @@ struct MediaDetailActionsView<Focus: Hashable, Trailing: View>: View {
         case .information: true
         case .rating: profilePreferences != nil
         case .startFromBeginning: onPlay != nil && card.canResume
+        // Only a movie beyond the server has it (`MovieRequestActionsView`).
+        case .request: false
         }
     }
 
@@ -258,7 +260,7 @@ struct MediaDetailActionsView<Focus: Hashable, Trailing: View>: View {
 /// Starts focus on `action`, if there's one: on the item's page, the action the card had. Without one,
 /// it asks nothing: a default focus of none, on the hidden actions under Home's banner, kept focus from
 /// the banner's buttons, so Home opened on the first row and Right from Play didn't reach Info.
-private struct InitialFocus: ViewModifier {
+struct InitialFocus: ViewModifier {
     var focusedAction: FocusState<MediaDetailAction?>.Binding
     let action: MediaDetailAction?
 
@@ -271,8 +273,9 @@ private struct InitialFocus: ViewModifier {
     }
 }
 
-private extension View {
-    /// Binds focus to `value` only when this is the first action that can take it.
+extension View {
+    /// Binds focus to `value` only when this is the first action that can take it: bound to two, it went
+    /// to the last.
     @ViewBuilder func focused<Value: Hashable>(_ focus: FocusState<Value?>.Binding, equals value: Value, isFirst: Bool) -> some View {
         if isFirst {
             focused(focus, equals: value)
@@ -297,6 +300,9 @@ enum MediaDetailAction: Hashable {
     case information
     case rating
     case startFromBeginning
+    /// Request, in Play's place, on the full-screen card and page of a movie beyond the server
+    /// (`MovieRequestActionsView`).
+    case request
 }
 
 extension MediaDetailActionsView where Trailing == EmptyView {
