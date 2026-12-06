@@ -165,7 +165,7 @@ extension MediaRequest {
 private let castLimit = 20
 
 /// TMDb's posters are 2:3.
-private let tmdbPosterAspectRatio = 2.0 / 3
+let tmdbPosterAspectRatio = 2.0 / 3
 
 /// The crew a page names, by TMDb's jobs: also how a person's movies are found by what they did on them.
 func creditKind(_ job: String) -> Credit.Kind? {
@@ -179,7 +179,7 @@ func creditKind(_ job: String) -> Credit.Kind? {
 }
 
 /// A movie's images by kind, as TMDb paths, for `SeerrImageResolver` to find.
-private func tmdbImages(poster: String?, backdrop: String?) -> [MediaImageKind: String] {
+func tmdbImages(poster: String?, backdrop: String?) -> [MediaImageKind: String] {
     var images: [MediaImageKind: String] = [:]
     images[.primary] = nonEmpty(poster)
     images[.backdrop()] = nonEmpty(backdrop)
@@ -192,7 +192,7 @@ private func dollars(_ amount: Double?) -> Int? {
 }
 
 /// TMDb's vote average, out of 10: none until someone votes.
-private func rating(_ average: Double?) -> Double? {
+func rating(_ average: Double?) -> Double? {
     average.flatMap { $0 > 0 ? $0 : nil }
 }
 
@@ -226,12 +226,12 @@ private func moment(of date: String?) -> Date? {
 }
 
 /// The year of a TMDb date, "2008-07-16".
-private func year(of date: String?) -> Int? {
+func year(of date: String?) -> Int? {
     date.flatMap { Int($0.prefix(4)) }
 }
 
 /// A TMDb date, "2008-07-16", as midnight UTC on that day, as the server's dates are.
-private func day(of date: String?) -> Date? {
+func day(of date: String?) -> Date? {
     let parts = (date ?? "").split(separator: "-").compactMap { Int($0) }
     guard parts.count == 3 else { return nil }
     var calendar = Calendar(identifier: .gregorian)
@@ -239,7 +239,7 @@ private func day(of date: String?) -> Date? {
     return calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2]))
 }
 
-private func nonEmpty(_ text: String?) -> String? {
+func nonEmpty(_ text: String?) -> String? {
     guard let text, !text.isEmpty else { return nil }
     return text
 }

@@ -143,11 +143,16 @@ public final class MediaCardViewModel {
         !item.isOnServer
     }
 
+    /// Whether it marks where asking for it has got to (`requestStatus`), with its request indicator
+    /// and in words as its accessibility value. Off where it's already a request, as on Requests'
+    /// posters and cards, which say so in words of their own.
+    public var marksRequestStatus = true
+
     /// Where asking for a movie beyond the server has got to: as Seerr last said, which can be newer
     /// than what it was loaded with once it's been requested here, else not asked for. Nil for an item
-    /// on the server.
+    /// on the server, or one that doesn't mark it (`marksRequestStatus`).
     public var requestStatus: MediaRequest.Status? {
-        guard isRequestable else { return nil }
+        guard isRequestable, marksRequestStatus else { return nil }
         return (requestUpdates?.status(for: item) ?? item.requestStatus) ?? .notRequested
     }
 

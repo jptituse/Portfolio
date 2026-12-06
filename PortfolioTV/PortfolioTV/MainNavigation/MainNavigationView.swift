@@ -6,10 +6,12 @@ import UIKit
 
 /// The open profile's app: a full-height sidebar, with the profile at the top and the top-level
 /// sections below, over the section on screen. The profile's libraries join the sidebar once they've
-/// loaded: one entry per standard kind, then, below a separator, libraries on their own and Settings. The app opens with the sidebar hidden and focus on the
-/// content. Discover, movies beyond the server from Seerr, laid out as a library, joins them before
-/// Settings while Seerr is available to the profile. Left or Menu brings the sidebar in over the
-/// content, and moving back into the content dismisses it. Each section has its own navigation stack, so moving between sections keeps your
+/// loaded: one entry per standard kind, then, below a separator, libraries on their own, Discover,
+/// Requests and Settings. The app opens with the sidebar hidden and focus on the content. Discover,
+/// movies beyond the server from Seerr, laid out as a library, is listed while Seerr is available to the
+/// profile, and Requests, everyone's requests in Seerr to approve and decline, while the profile can
+/// manage them there. Left or Menu brings the sidebar in over the content, and moving back into the
+/// content dismisses it. Each section has its own navigation stack, so moving between sections keeps your
 /// place in each. Play anywhere plays full screen over all of it.
 ///
 /// Other apps and the server's dashboard can control it as well (`RemoteControlViewModel`), from when
@@ -48,7 +50,8 @@ struct MainNavigationView: View {
         self.makePlaybackEngine = makePlaybackEngine
         _viewModel = State(initialValue: MainNavigationViewModel(
             libraries: currentProfile.makeLibrariesViewModel(),
-            seerrIsAvailable: Self.seerrIsAvailable(to: currentProfile)
+            seerrIsAvailable: Self.seerrIsAvailable(to: currentProfile),
+            requests: Self.makeRequestsViewModel(for: currentProfile)
         ))
         _home = State(initialValue: currentProfile.makeHomeViewModel())
         _search = State(initialValue: currentProfile.makeSearchViewModel())
@@ -165,6 +168,10 @@ struct MainNavigationView: View {
         }
         .overlay { RemoteControlMessageView(viewModel: currentProfile.remoteControl) }
         .onAppear(perform: currentProfile.remoteControl.start)
+        // Requests joins the sidebar while the profile can manage them in Seerr, and leaves it once they
+        // can't.
+        .onAppear { viewModel.requests?.start() }
+        .onChange(of: viewModel.listsRequests) { viewModel.requestsListingChanged() }
         .onChange(of: scenePhase) { _, phase in
             currentProfile.remoteControl.scenePhaseChanged(to: phase)
         }
@@ -344,8 +351,20 @@ struct MainNavigationView: View {
         case .library(let scope): LibraryView(viewModel: viewModel.libraries.viewModel(for: scope), isShowing: isShowing, onPlay: play)
         case .discover: LibraryView(viewModel: discover, isShowing: isShowing, onPlay: play)
         case .search: SearchView(viewModel: search, isShowing: isShowing, onPlay: play)
+        case .requests:
+            if let requests = viewModel.requests { MediaRequestsView(viewModel: requests, isShowing: isShowing) }
         case .settings: SettingsView(viewModel: settings)
         }
+    }
+
+    /// Everyone's requests in Seerr, for the sidebar to list while the profile can manage them.
+    private static func makeRequestsViewModel(for currentProfile: CurrentProfileViewModel) -> MediaRequestsViewModel {
+        #if DEBUG
+        // UI tests show sample requests, which approving and declining change here alone, since the sample
+        // session has no Seerr.
+        if ProcessInfo.processInfo.environment["PORTFOLIO_SAMPLE_MEDIA_REQUESTS"] != nil { return .sample() }
+        #endif
+        return currentProfile.makeMediaRequestsViewModel()
     }
 }
 

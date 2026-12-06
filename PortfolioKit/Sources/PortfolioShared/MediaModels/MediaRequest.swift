@@ -1,13 +1,45 @@
+import Foundation
+
 /// Someone asking a request service, such as Seerr, to add something to the server: a movie it
-/// suggested from beyond it (`MediaItem.isOnServer`), say.
+/// suggested from beyond it (`MediaItem.isOnServer`), say, or a show someone asked for on the service
+/// itself.
 public struct MediaRequest: Hashable, Sendable, Identifiable {
     /// Its identifier on the request service.
     public let id: String
     public let status: Status
+    /// What was asked for, a movie or a show, as the service describes it, marked as not on the server:
+    /// nil where only the request itself is known, or the service couldn't say what it's for.
+    public let item: MediaItem?
+    /// Who asked, by their name on the service, if known.
+    public let requestedBy: String?
+    /// When they asked, if known.
+    public let requestedAt: Date?
+    /// The seasons asked for, by number, for a show; none for a movie.
+    public let seasons: [Int]
+    /// Whether it asks for a 4K version, which the service keeps apart from the rest.
+    public let is4K: Bool
 
-    public init(id: String, status: Status) {
+    public init(
+        id: String,
+        status: Status,
+        item: MediaItem? = nil,
+        requestedBy: String? = nil,
+        requestedAt: Date? = nil,
+        seasons: [Int] = [],
+        is4K: Bool = false
+    ) {
         self.id = id
         self.status = status
+        self.item = item
+        self.requestedBy = requestedBy
+        self.requestedAt = requestedAt
+        self.seasons = seasons
+        self.is4K = is4K
+    }
+
+    /// The same request, now at `status`, such as once someone has approved it.
+    public func with(status: Status) -> MediaRequest {
+        MediaRequest(id: id, status: status, item: item, requestedBy: requestedBy, requestedAt: requestedAt, seasons: seasons, is4K: is4K)
     }
 
     /// Where asking for something has got to, as the request service has it.

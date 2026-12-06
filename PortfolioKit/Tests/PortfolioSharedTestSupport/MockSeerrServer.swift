@@ -86,10 +86,11 @@ public final class MockSeerrServer: Sendable {
         }
     }
 
-    /// A request someone made, as Seerr keeps it.
+    /// A request someone made, as Seerr keeps it: for a movie, or for a show's seasons
+    /// (`addRequest(forShow:seasons:by:status:at:)`).
     public struct MovieRequest: Sendable {
         public let id: Int
-        /// The movie's TMDb ID.
+        /// The movie's TMDb ID, or the show's.
         public let tmdbID: Int
         /// Who asked, by their Jellyfin username.
         public let requestedBy: String
@@ -101,6 +102,13 @@ public final class MockSeerrServer: Sendable {
         public var serverID: Int?
         public var profileID: Int?
         public var rootFolder: String?
+        /// "movie" or "tv".
+        public var mediaType = "movie"
+        /// For a show, the seasons asked for.
+        public var seasons: [Int] = []
+        public var createdAt = Date.now
+        /// Who approved or declined it last, by their Jellyfin username.
+        public var modifiedBy: String?
     }
 
     /// How the server responds.
@@ -146,7 +154,7 @@ public final class MockSeerrServer: Sendable {
     private let movieStore: Mutex<[Movie]>
     private let delay = Mutex(Duration.zero)
     private let recorded = Mutex<[URLRequest]>([])
-    private let requestStore = Mutex<[MovieRequest]>([])
+    let requestStore = Mutex<[MovieRequest]>([])
     /// What each person may do, Seerr's Radarr servers, whether listing them fails, and the bodies of
     /// the requests made: see `MockSeerrServer+RequestOptions.swift`.
     let permissionStore = Mutex<[String: Int]>([:])
@@ -154,7 +162,9 @@ public final class MockSeerrServer: Sendable {
     let failsToListServersStore = Mutex(false)
     let requestBodyStore = Mutex<[Data]>([])
     /// Seerr's users, by Jellyfin username: their Seerr IDs.
-    private let users: Mutex<[String: Int]>
+    let users: Mutex<[String: Int]>
+    /// TMDb's shows: see `MockSeerrServer+Requests.swift`.
+    let showStore = Mutex<[Show]>([])
     /// Sessions Seerr keeps, by cookie: whose each is.
     private let sessions = Mutex<[String: String]>([:])
     /// CSRF tokens handed out, by the secret behind each.
@@ -347,11 +357,17 @@ public final class MockSeerrServer: Sendable {
             return listRadarrServers()
         case ("GET", "service", 3) where parts[1] == "radarr":
             return radarrServerDetails(parts[2])
+        case ("GET", "request", 1):
+            return listRequests(request, for: user)
+        case ("POST", "request", 3):
+            return decide(parts[1], parts[2], by: user)
+        case ("GET", "tv", 2):
+            return showDetails(parts[1])
         case ("GET", "request", 2):
             guard let found = movieRequests.first(where: { String($0.id) == parts[1] }) else {
                 return Response(status: 404, json: ["message": "Request not found."])
             }
-            guard found.requestedBy == user else {
+            guard found.requestedBy == user || canViewRequests(user) else {
                 return Response(status: 403, json: ["message": "You do not have permission to view this request."])
             }
             return Response(status: 200, json: requestJSON(found))
@@ -544,18 +560,26 @@ public final class MockSeerrServer: Sendable {
         return json
     }
 
-    private func requestJSON(_ request: MovieRequest) -> [String: Any] {
-        let media = movies.first { $0.id == request.tmdbID }.map { mediaInfoJSON($0) }
-        return [
+    func requestJSON(_ request: MovieRequest) -> [String: Any] {
+        // A movie's media is Seerr's record of it, with what's downloading for it.
+        let movie = request.mediaType == "movie" ? movies.first { $0.id == request.tmdbID } : nil
+        var media = movie.map { mediaInfoJSON($0) } ?? ["id": request.tmdbID, "tmdbId": request.tmdbID, "status": 1]
+        media["mediaType"] = request.mediaType
+        let createdAt = request.createdAt.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
+        var json: [String: Any] = [
             "id": request.id,
             "status": request.status,
             "is4k": request.is4k,
-            "type": "movie",
-            "media": media ?? ["id": request.tmdbID, "tmdbId": request.tmdbID, "status": 1],
+            "type": request.mediaType,
+            "media": media,
+            "seasons": request.seasons.map { ["id": $0, "seasonNumber": $0, "status": request.status] },
+            "seasonCount": request.seasons.count,
             "requestedBy": userJSON(request.requestedBy),
-            "createdAt": "2026-12-01T10:00:00.000Z",
-            "updatedAt": "2026-12-01T10:00:00.000Z",
+            "createdAt": createdAt,
+            "updatedAt": createdAt,
         ]
+        json["modifiedBy"] = request.modifiedBy.map(userJSON) ?? NSNull()
+        return json
     }
 
     // MARK: Routing

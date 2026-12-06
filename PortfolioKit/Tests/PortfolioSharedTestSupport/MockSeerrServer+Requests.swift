@@ -1,0 +1,176 @@
+import Foundation
+import Synchronization
+
+/// Everyone's requests, as someone who runs Seerr sees them, and approving and declining them, as Seerr's
+/// server does (`server/routes/request.ts`, `server/lib/permissions.ts`): only an admin or someone with
+/// Manage Requests sees everyone's (others see their own) and decides them, and only pending ones.
+extension MockSeerrServer {
+    /// A show as TMDb has it.
+    public struct Show: Sendable {
+        /// Its TMDb ID, numbered apart from movies'.
+        public var id: Int
+        public var name: String
+        public var overview: String?
+        public var posterPath: String?
+        public var backdropPath: String?
+        /// "2008-01-20".
+        public var firstAirDate: String?
+        public var genres: [String] = []
+        /// Its content rating in the US.
+        public var contentRating: String?
+
+        public init(id: Int, name: String, posterPath: String? = nil, backdropPath: String? = nil, firstAirDate: String? = nil) {
+            self.id = id
+            self.name = name
+            self.posterPath = posterPath
+            self.backdropPath = backdropPath
+            self.firstAirDate = firstAirDate
+        }
+    }
+
+    /// Seerr's `Permission` bit for someone who may view everyone's requests. The rest, and each
+    /// person's (`permissions`), are in `MockSeerrServer+RequestOptions.swift`.
+    public static let requestViewPermission = 16_384
+
+    /// TMDb's shows, as Seerr finds them.
+    public var shows: [Show] {
+        get { showStore.withLock { $0 } }
+        set { showStore.withLock { $0 = newValue } }
+    }
+
+    /// Adds a request for a movie, as someone asking in Seerr's own app makes one, made `createdAt`.
+    ///
+    /// - Returns: its ID.
+    @discardableResult
+    public func addRequest(forMovie tmdbID: Int, by user: String, status: Int = 1, is4k: Bool = false, at createdAt: Date) -> Int {
+        add(MovieRequest(id: 0, tmdbID: tmdbID, requestedBy: user, status: status, is4k: is4k, createdAt: createdAt))
+    }
+
+    /// Adds a request for a show's seasons, as someone asking in Seerr's own app makes one.
+    ///
+    /// - Returns: its ID.
+    @discardableResult
+    public func addRequest(forShow tmdbID: Int, seasons: [Int], by user: String, status: Int = 1, at createdAt: Date) -> Int {
+        add(MovieRequest(id: 0, tmdbID: tmdbID, requestedBy: user, status: status, mediaType: "tv", seasons: seasons, createdAt: createdAt))
+    }
+
+    private func add(_ request: MovieRequest) -> Int {
+        users.withLock { users in
+            if users[request.requestedBy] == nil { users[request.requestedBy] = users.count + 1 }
+        }
+        return requestStore.withLock { requests in
+            let made = MovieRequest(
+                id: requests.count + 1,
+                tmdbID: request.tmdbID,
+                requestedBy: request.requestedBy,
+                status: request.status,
+                is4k: request.is4k,
+                mediaType: request.mediaType,
+                seasons: request.seasons,
+                createdAt: request.createdAt
+            )
+            requests.append(made)
+            return made.id
+        }
+    }
+
+    /// Whether `user` sees everyone's requests: an admin, someone who manages requests, or someone who
+    /// may view them.
+    func canViewRequests(_ user: String) -> Bool {
+        let permissions = permissionStore.withLock { $0[user] } ?? Self.requestPermission
+        return permissions & (Self.adminPermission | Self.manageRequestsPermission | Self.requestViewPermission) != 0
+    }
+
+    private func canManageRequests(_ user: String) -> Bool {
+        let permissions = permissionStore.withLock { $0[user] } ?? Self.requestPermission
+        return permissions & (Self.adminPermission | Self.manageRequestsPermission) != 0
+    }
+
+    // MARK: Routes
+
+    /// `GET /request`: a page of requests, filtered and sorted as Seerr does.
+    func listRequests(_ request: URLRequest, for user: String) -> Response {
+        let query = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        func value(_ name: String) -> String? { query.first { $0.name == name }?.value }
+        let take = value("take").flatMap(Int.init) ?? 10
+        let skip = value("skip").flatMap(Int.init) ?? 0
+        let statuses: [Int] = switch value("filter") {
+        case "approved", "processing": [2]
+        case "pending": [1]
+        case "unavailable": [1, 2]
+        case "failed": [4]
+        case "completed", "available", "deleted": [5]
+        default: [1, 2, 3, 4, 5]
+        }
+        var listed = movieRequests.filter { statuses.contains($0.status) }
+        if !canViewRequests(user) { listed = listed.filter { $0.requestedBy == user } }
+        let ascending = value("sortDirection") == "asc"
+        listed.sort { first, second in
+            let byAdded = value("sort") == "added" && first.createdAt != second.createdAt
+            let isBefore = byAdded ? first.createdAt < second.createdAt : first.id < second.id
+            return ascending ? isBefore : !isBefore
+        }
+        let page = listed.dropFirst(skip).prefix(take).map(requestJSON)
+        let pageInfo: [String: Any] = [
+            "pages": Int((Double(listed.count) / Double(take)).rounded(.up)),
+            "pageSize": take,
+            "results": listed.count,
+            "page": skip / take + 1,
+        ]
+        return Response(status: 200, json: ["pageInfo": pageInfo, "results": page, "serviceErrors": ["radarr": [], "sonarr": []]] as [String: Any])
+    }
+
+    /// `POST /request/{id}/{approve|decline}`, which needs Manage Requests.
+    func decide(_ id: String, _ decision: String, by user: String) -> Response {
+        guard canManageRequests(user) else {
+            return Response(status: 403, json: ["status": 403, "error": "You do not have permission to access this endpoint"])
+        }
+        let status: Int
+        switch decision {
+        case "approve": status = 2
+        case "decline": status = 3
+        default: return Response(status: 400, json: ["message": "Status must be approve or decline."])
+        }
+        let outcome: Result<MovieRequest, MovieRequestFailure> = requestStore.withLock { requests in
+            guard let index = requests.firstIndex(where: { String($0.id) == id }) else { return .failure(.notFound) }
+            guard requests[index].status == 1 else { return .failure(.notPending) }
+            requests[index].status = status
+            requests[index].modifiedBy = user
+            return .success(requests[index])
+        }
+        switch outcome {
+        case .success(let decided):
+            return Response(status: 200, json: requestJSON(decided))
+        case .failure(.notFound):
+            return Response(status: 404, json: ["message": "Request not found."])
+        case .failure(.notPending):
+            return Response(status: 409, json: ["message": "Only pending requests can be approved or declined."])
+        }
+    }
+
+    private enum MovieRequestFailure: Error {
+        case notFound
+        case notPending
+    }
+
+    /// `GET /tv/{id}`: a show's details.
+    func showDetails(_ id: String) -> Response {
+        guard let show = shows.first(where: { String($0.id) == id }) else {
+            return Response(status: 500, json: ["message": "Unable to retrieve series."])
+        }
+        var json: [String: Any] = [
+            "id": show.id,
+            "name": show.name,
+            "originalName": show.name,
+            "posterPath": show.posterPath ?? NSNull(),
+            "backdropPath": show.backdropPath ?? NSNull(),
+            "genres": show.genres.enumerated().map { ["id": $0 + 1, "name": $1] },
+            "contentRatings": ["results": show.contentRating.map { [["iso_3166_1": "US", "rating": $0]] } ?? []],
+            "voteAverage": 8.1,
+            "numberOfSeasons": 3,
+        ]
+        json["overview"] = show.overview ?? ""
+        json["firstAirDate"] = show.firstAirDate ?? ""
+        return Response(status: 200, json: json)
+    }
+}

@@ -129,6 +129,12 @@ public final class CurrentProfileViewModel {
         sessionManager.state.session?.server.name ?? String(localized: "the server")
     }
 
+    /// Everyone's requests in Seerr, to approve and decline, for a profile who can manage them there:
+    /// listed in the sidebar only then (`MediaRequestsViewModel.isListed`).
+    public func makeMediaRequestsViewModel() -> MediaRequestsViewModel {
+        MediaRequestsViewModel(service: movieRequests.managing, serverName: sessionManager.state.session?.server.name ?? "the server")
+    }
+
     /// Search, of the profile's server.
     public func makeSearchViewModel() -> SearchViewModel {
         SearchViewModel(client: client, session: sessionManager.state.session, userDataUpdates: userDataUpdates)
