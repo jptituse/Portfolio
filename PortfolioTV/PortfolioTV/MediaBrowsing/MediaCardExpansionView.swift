@@ -4,7 +4,8 @@ import SwiftUI
 
 /// A card growing from its poster straight to full screen, drawn above everything it covers, with the
 /// full-screen actions once it's there. `MediaCardExpansionViewModel` moves it. It's the same
-/// `MediaCardView` a row's platter expands into, with the same actions.
+/// `MediaCardView` a row's platter expands into, with the same actions: for a movie beyond the server,
+/// which Seerr suggested, Request and Information (`MovieRequestActionsView`).
 struct MediaCardExpansionView<Focus: Hashable>: View {
     let viewModel: MediaCardExpansionViewModel
     let card: MediaCardViewModel
@@ -26,7 +27,7 @@ struct MediaCardExpansionView<Focus: Hashable>: View {
                 .position(x: frame.midX, y: frame.midY)
 
             if viewModel.holdsFocus {
-                MediaDetailActionsView(card: card, focus: focus, focusValue: actionsFocus, onPlay: { onPlay(card.item, $0) })
+                actions
                     .padding(.leading, MediaCardView.Metrics.fullScreenDetailsLeadingPadding)
                     .padding(.bottom, MediaCardView.Metrics.detailsBottomMargin)
                     .frame(width: globalFrame.width, height: globalFrame.height, alignment: .bottomLeading)
@@ -42,5 +43,14 @@ struct MediaCardExpansionView<Focus: Hashable>: View {
         .defaultFocus(focus, actionsFocus, priority: .userInitiated)
         // As it starts to grow, so the details are in by the time it's full screen.
         .onAppear { prepareDetails(card) }
+    }
+
+    /// A card's actions, or a movie beyond the server's.
+    @ViewBuilder private var actions: some View {
+        if card.isRequestable {
+            MovieRequestActionsView(card: card, focus: focus, focusValue: actionsFocus)
+        } else {
+            MediaDetailActionsView(card: card, focus: focus, focusValue: actionsFocus, onPlay: { onPlay(card.item, $0) })
+        }
     }
 }

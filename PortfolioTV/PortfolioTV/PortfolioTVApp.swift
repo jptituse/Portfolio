@@ -8,27 +8,33 @@
 import PortfolioShared
 import PortfolioSharedAetherPlaybackEngine
 import PortfolioSharedJellyfinClient
+import PortfolioSharedSeerrClient
 import PortfolioSharedUI
 import SwiftUI
 
 @main
 struct PortfolioTVApp: App {
-    /// The app talks to Jellyfin, keeps its session in the Keychain, and plays through AetherEngine.
-    /// This is the one place those choices are made.
+    /// The app talks to Jellyfin and Seerr, keeps their sessions in the Keychain, and plays through
+    /// AetherEngine. This is the one place those choices are made.
     private let client: JellyfinServerClient
     @State private var sessionManager: SessionManager
+    @State private var seerr: SeerrAccounts
     @State private var preferences: DevicePreferences
 
     init() {
         let client = JellyfinServerClient(identity: .current())
         self.client = client
-        _sessionManager = State(
-            initialValue: SessionManager(
-                store: MediaServerStore(storage: KeychainStorage(service: Self.keychainService)),
-                authority: client
-            )
-        )
+        let keychain = KeychainStorage(service: Self.keychainService)
+        _sessionManager = State(initialValue: SessionManager(store: MediaServerStore(storage: keychain), authority: client))
+        _seerr = State(initialValue: SeerrAccounts(storage: keychain, tmdbKey: Self.tmdbKey))
         _preferences = State(initialValue: DevicePreferences(defaults: Self.defaults))
+    }
+
+    /// The key to TMDb's API the app ships with, for the logos Seerr's answers leave out: the owner's, in
+    /// `Secrets.plist` beside this file, which git leaves out (`ci_scripts/ci_post_clone.sh` writes it on
+    /// Xcode Cloud). A build without it, as a fork's or a pull request's is, asks TMDb nothing.
+    private static var tmdbKey: TMDbKey? {
+        Bundle.main.url(forResource: "Secrets", withExtension: "plist").flatMap(TMDbKey.init(secretsAt:))
     }
 
     /// Where settings are kept.
@@ -54,7 +60,7 @@ struct PortfolioTVApp: App {
 
     var body: some Scene {
         WindowGroup {
-            RootView(sessionManager: sessionManager, client: client, preferences: preferences) { profiles in
+            RootView(sessionManager: sessionManager, client: client, seerr: seerr, preferences: preferences) { profiles in
                 ProfilesView(viewModel: profiles)
             } main: { currentProfile in
                 MainNavigationView(currentProfile: currentProfile, playbackEngine: AetherPlaybackEngine.about) {

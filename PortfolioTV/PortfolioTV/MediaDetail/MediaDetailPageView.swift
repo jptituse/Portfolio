@@ -16,6 +16,12 @@ import SwiftUI
 /// A similar item grows from its poster straight to full screen, as a library's do, and its
 /// Information opens its own page over this one. Someone in the cast and crew opens their page over it,
 /// and Back from there lands on them again.
+///
+/// A movie beyond the server, which Seerr suggested, has the same page below its full-screen card,
+/// filled from Seerr (`MovieRequestViewModel.page`), with its card's Request and Information in place of
+/// a card's actions (`request`): its people aren't on the server, so they open nothing, and a movie in
+/// its Related row, beyond the server too, grows to full screen as any, its Information opening its own
+/// page.
 struct MediaDetailPageView: View {
     let viewModel: MediaDetailViewModel
     /// Whether it shows, rather than built ahead, hidden.
@@ -27,6 +33,9 @@ struct MediaDetailPageView: View {
     /// The card's action that had focus as the page opened, which focus starts on, so nothing changes
     /// as it takes over.
     let openedFrom: MediaDetailAction?
+    /// For a movie beyond the server whose page this is, its full-screen card's Request, which the page
+    /// offers in place of a card's actions, else nil.
+    var request: MovieRequestViewModel?
     /// Plays an item, from the beginning or resuming.
     let onPlay: PlayAction
     /// Back at the top, where it looks just like the full-screen card under it, with the action that
@@ -70,6 +79,9 @@ struct MediaDetailPageView: View {
                             // backdrop showing through.
                             sections(screen: screen)
                                 .frame(minHeight: screen.height, alignment: .top)
+                                // While Request's panel of choices is open, focus stays in it: Down from
+                                // its last row would go on into them.
+                                .disabled(request?.requestOptions != nil)
                                 .id(Area.sections)
                         }
                     }
@@ -155,13 +167,13 @@ struct MediaDetailPageView: View {
         }
         // So is a person's, once focus rests on them in Cast & Crew.
         .task(id: personFocus) {
-            guard isRevealed, let person = personFocus.flatMap(castMember(withID:)) else { return }
+            guard isRevealed, viewModel.opensPeople, let person = personFocus.flatMap(castMember(withID:)) else { return }
             try? await Task.sleep(for: Metrics.personPageBuildDelay)
             guard !Task.isCancelled else { return }
             detailPages.prepare(person.credit.person)
         }
         .onChange(of: personFocus) { left, _ in
-            if let person = left.flatMap(castMember(withID:)) { detailPages.discard(person.credit.person) }
+            if viewModel.opensPeople, let person = left.flatMap(castMember(withID:)) { detailPages.discard(person.credit.person) }
         }
     }
 
@@ -206,20 +218,38 @@ struct MediaDetailPageView: View {
                     .padding(.bottom, MediaCardView.Metrics.detailsBottomMargin + MediaCardView.Metrics.actionsReservedHeight)
             }
             .overlay(alignment: .bottomLeading) {
-                MediaDetailActionsView(
-                    card: viewModel.card,
-                    focus: $focus,
-                    focusValue: .actions,
-                    isActive: isRevealed,
-                    onPlay: { onPlay(viewModel.item, $0, nil) },
-                    onInformation: { focus = factsFocus ?? firstSection },
-                    onFocusChange: { focusedAction = $0 },
-                    initialFocus: openedFrom ?? .information
-                )
-                .padding(.leading, MediaCardView.Metrics.fullScreenDetailsLeadingPadding)
-                .padding(.bottom, MediaCardView.Metrics.detailsBottomMargin)
+                actions
+                    .padding(.leading, MediaCardView.Metrics.fullScreenDetailsLeadingPadding)
+                    .padding(.bottom, MediaCardView.Metrics.detailsBottomMargin)
             }
             .focusSection()
+    }
+
+    /// The card's actions, or for a movie beyond the server, Request and Information in their place.
+    @ViewBuilder private var actions: some View {
+        if let request {
+            MovieRequestActionsView(
+                card: viewModel.card,
+                request: request,
+                focus: $focus,
+                focusValue: .actions,
+                isActive: isRevealed,
+                onInformation: { focus = factsFocus ?? firstSection },
+                onFocusChange: { focusedAction = $0 },
+                initialFocus: openedFrom
+            )
+        } else {
+            MediaDetailActionsView(
+                card: viewModel.card,
+                focus: $focus,
+                focusValue: .actions,
+                isActive: isRevealed,
+                onPlay: { onPlay(viewModel.item, $0, nil) },
+                onInformation: { focus = factsFocus ?? firstSection },
+                onFocusChange: { focusedAction = $0 },
+                initialFocus: openedFrom ?? .information
+            )
+        }
     }
 
     // MARK: Sections
@@ -244,10 +274,9 @@ struct MediaDetailPageView: View {
                         MediaDetailPersonView(
                             name: person.name,
                             role: person.role,
-                            pictureURL: viewModel.pictureURL(of: person, pixelSize: Metrics.pictureSize * displayScale)
-                        ) {
-                            open(person)
-                        }
+                            pictureURL: viewModel.pictureURL(of: person, pixelSize: Metrics.pictureSize * displayScale),
+                            onSelect: viewModel.opensPeople ? { open(person) } : nil
+                        )
                         .focused($focus, equals: .person(person.id))
                     }
                 }
@@ -308,6 +337,9 @@ struct MediaDetailPageView: View {
         .focused($focus, equals: .similar(card.item.id))
         .environment(\.viewState, .root)
         .accessibilityLabel(card.item.name)
+        // "Request Movie", "Requested", "Downloading" and the like, for a movie beyond the server, as its
+        // poster says.
+        .accessibilityValue(card.requestLabel ?? "")
     }
 
     /// The overview, then the scores.

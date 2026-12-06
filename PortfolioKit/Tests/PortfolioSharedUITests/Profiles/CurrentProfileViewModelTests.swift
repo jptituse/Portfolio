@@ -1,6 +1,7 @@
 import Foundation
 import PortfolioShared
 import PortfolioSharedJellyfinClient
+import PortfolioSharedSeerrClient
 import PortfolioSharedTestSupport
 import Testing
 
@@ -12,7 +13,7 @@ struct CurrentProfileViewModelTests {
     let viewModel: CurrentProfileViewModel
 
     init() {
-        viewModel = CurrentProfileViewModel(client: .mocked, sessionManager: sessionManager, devicePreferences: DevicePreferences(defaults: .forTesting()))
+        viewModel = CurrentProfileViewModel(client: .mocked, sessionManager: sessionManager, seerr: .mocked(), devicePreferences: DevicePreferences(defaults: .forTesting()))
     }
 
     @Test func showsWhoIsSignedInAndOnWhichServer() throws {
@@ -42,12 +43,16 @@ struct CurrentProfileViewModelTests {
         #expect(viewModel.tile == nil)
     }
 
-    @Test func makesAHomeWithArtworkFromTheProfilesServer() throws {
+    @Test func makesAHomeWithArtworkFromTheProfilesServerAndSeerrsFromTMDb() throws {
         try sessionManager.signIn(.sample())
+        let size = CGSize(width: 500, height: 750)
+        let onServer = MediaItem(id: "arrival", name: "Arrival", kind: .movie, images: [.primary: "tag"])
+        let suggested = MediaItem(id: "seerr-movie-3", name: "Contact", kind: .movie, images: [.primary: "/contact.jpg"], tmdbID: 3, isOnServer: false)
 
-        let home = viewModel.makeHomeViewModel()
+        let images = try #require(viewModel.makeHomeViewModel().images)
 
-        #expect((home.images as? JellyfinImageResolver)?.server == .sample())
+        #expect(images.url(for: onServer, .primary, pixelSize: size) == JellyfinImageResolver(server: .sample()).url(for: onServer, .primary, pixelSize: size))
+        #expect(images.url(for: suggested, .primary, pixelSize: size) == SeerrImageResolver().url(for: suggested, .primary, pixelSize: size))
     }
 
     // MARK: Item pages
@@ -57,7 +62,7 @@ struct CurrentProfileViewModelTests {
         let sessionManager = SessionManager(store: MediaServerStore(storage: InMemorySecureStorage()), authority: client)
         let server = try await client.validateServer(at: mock.url)
         try sessionManager.signIn(try await client.signIn(to: server, username: "alex", password: "hunter2"))
-        return CurrentProfileViewModel(client: client, sessionManager: sessionManager, devicePreferences: DevicePreferences(defaults: .forTesting()), defaults: .forTesting())
+        return CurrentProfileViewModel(client: client, sessionManager: sessionManager, seerr: .mocked(), devicePreferences: DevicePreferences(defaults: .forTesting()), defaults: .forTesting())
     }
 
     @Test func preparesAFullScreenCardsBadgesAndOpensItsPageOnThemWithoutAskingAgain() async throws {
@@ -83,6 +88,19 @@ struct CurrentProfileViewModelTests {
         await page.load()
         #expect(page.similar.map(\.item.name) == ["Dune"])
         #expect(mock.requests.count { $0.url?.path.hasPrefix("/Items/\(arrival.id)") == true } == asked)
+    }
+
+    @Test func asksTheServerNothingAboutAMovieBeyondIt() async throws {
+        let mock = MockJellyfinServer(items: [MockJellyfinServer.Item(name: "Arrival")])
+        let profile = try await signedIn(to: mock)
+        let asked = mock.requests.count
+        let suggested = MediaItem(id: "seerr-movie-3", name: "Contact", kind: .movie, tmdbID: 3, isOnServer: false)
+
+        profile.prepareDetails(for: MediaCardViewModel(item: suggested))
+        profile.preparePlayback(of: suggested)
+        try await Task.sleep(for: .milliseconds(200))
+
+        #expect(mock.requests.count == asked)
     }
 
     // MARK: Shows

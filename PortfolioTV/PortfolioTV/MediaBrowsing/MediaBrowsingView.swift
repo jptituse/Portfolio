@@ -42,6 +42,8 @@ struct MediaBrowsingView<Header: View>: View {
     ///   - images: where the items' artwork comes from. Without it, cards show a placeholder.
     ///   - userDataUpdates: where the user got to in what they've played since the items loaded, which
     ///     cards show over what the items loaded with.
+    ///   - requestUpdates: where asking for movies beyond the server has got to since they loaded, which
+    ///     their posters show over what they loaded with.
     ///   - topPadding: room above the header, inside the safe area. A header that reaches the top of
     ///     the screen, such as Home's banner, has none, and draws past the safe area itself: nothing
     ///     here clips it.
@@ -67,6 +69,7 @@ struct MediaBrowsingView<Header: View>: View {
         groups: [RelatedMediaGroup],
         images: (any MediaImageResolver)? = nil,
         userDataUpdates: UserDataUpdates? = nil,
+        requestUpdates: MediaRequestUpdates? = nil,
         topPadding: CGFloat = Metrics.verticalPadding,
         scrollToTopRequests: Int = 0,
         firstRowTop: CGFloat? = nil,
@@ -79,7 +82,13 @@ struct MediaBrowsingView<Header: View>: View {
         onRowFocus: ((RelatedMediaGroup.ID) -> Void)? = nil,
         @ViewBuilder header: () -> Header
     ) {
-        _viewModel = State(initialValue: MediaBrowsingViewModel(groups: groups, images: images, userDataUpdates: userDataUpdates, onPlay: onPlay))
+        _viewModel = State(initialValue: MediaBrowsingViewModel(
+            groups: groups,
+            images: images,
+            userDataUpdates: userDataUpdates,
+            requestUpdates: requestUpdates,
+            onPlay: onPlay
+        ))
         self.groups = groups
         self.topPadding = topPadding
         self.scrollToTopRequests = scrollToTopRequests

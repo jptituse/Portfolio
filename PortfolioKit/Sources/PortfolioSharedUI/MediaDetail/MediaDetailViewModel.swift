@@ -7,6 +7,10 @@ import PortfolioShared
 /// accessibility and its file).
 /// The page's top is the item's full-screen card, the very same card (`card`), so it shows what the card
 /// shows.
+///
+/// What it shows comes from whoever makes it (`loadDetails`, `loadSimilar`, `loadEpisodes`, `images`):
+/// the profile's server for an item on it, or Seerr for a movie beyond it (`MovieRequestViewModel.page`),
+/// whose people aren't on the server, so they open nothing (`opensPeople`).
 @MainActor
 @Observable
 public final class MediaDetailViewModel: Identifiable {
@@ -29,6 +33,8 @@ public final class MediaDetailViewModel: Identifiable {
     @ObservationIgnored private let loadEpisodes: (@MainActor () async throws -> [MediaItem])?
     @ObservationIgnored private let images: (any MediaImageResolver)?
     @ObservationIgnored private let userDataUpdates: UserDataUpdates?
+    @ObservationIgnored private let requestUpdates: MediaRequestUpdates?
+    @ObservationIgnored private let describe: ((any Error) -> String)?
     @ObservationIgnored private var loading: Task<Void, Never>?
 
     /// - Parameters:
@@ -38,6 +44,8 @@ public final class MediaDetailViewModel: Identifiable {
     ///   - loadEpisodes: finds its show's episodes, for a show or an episode.
     ///   - images: where people's pictures and similar items' artwork are.
     ///   - userDataUpdates: where the user got to in what they've played here, for similar items' cards.
+    ///   - requestUpdates: where asking for similar movies beyond the server has got to, for their cards.
+    ///   - describe: why its details couldn't be loaded, in words. Without it, that they couldn't.
     ///   - details: the item's details, if they're known already, so it opens on them.
     ///   - similar: items like it, if they're known already.
     ///   - episodes: its show's episodes, if they're known already.
@@ -48,6 +56,8 @@ public final class MediaDetailViewModel: Identifiable {
         loadEpisodes: (@MainActor () async throws -> [MediaItem])? = nil,
         images: (any MediaImageResolver)? = nil,
         userDataUpdates: UserDataUpdates? = nil,
+        requestUpdates: MediaRequestUpdates? = nil,
+        describe: ((any Error) -> String)? = nil,
         details: MediaItemDetails? = nil,
         similar: [MediaItem]? = nil,
         episodes: [MediaItem]? = nil
@@ -58,9 +68,11 @@ public final class MediaDetailViewModel: Identifiable {
         self.loadEpisodes = loadEpisodes
         self.images = images
         self.userDataUpdates = userDataUpdates
+        self.requestUpdates = requestUpdates
+        self.describe = describe
         self.details = details
         if let details { card.detailInfo.update(with: details) }
-        self.similar = (similar ?? []).map { MediaCardViewModel(item: $0, images: images, userDataUpdates: userDataUpdates) }
+        self.similar = (similar ?? []).map { MediaCardViewModel(item: $0, images: images, userDataUpdates: userDataUpdates, requestUpdates: requestUpdates) }
         self.episodes = (episodes ?? []).map { MediaCardViewModel(item: $0, images: images, userDataUpdates: userDataUpdates) }
         showNextEpisode()
         // All known: nothing to load.
@@ -118,10 +130,12 @@ public final class MediaDetailViewModel: Identifiable {
                 let similar = Task { (try? await loadSimilar()) ?? [] }
                 let episodes = Task { (try? await loadEpisodes?()) ?? [] }
                 let found: MediaItemDetails?
+                var error: (any Error)?
                 do {
                     found = try await loadDetails()
-                } catch {
+                } catch let failure {
                     found = nil
+                    error = failure
                 }
                 let alike = await similar.value
                 let shown = await episodes.value
@@ -130,9 +144,9 @@ public final class MediaDetailViewModel: Identifiable {
                     details = found
                     card.detailInfo.update(with: found)
                 } else {
-                    failure = "Couldn't load more about \(item.name)."
+                    failure = error.flatMap { describe?($0) } ?? "Couldn't load more about \(item.name)."
                 }
-                self.similar = alike.map { MediaCardViewModel(item: $0, images: images, userDataUpdates: userDataUpdates) }
+                self.similar = alike.map { MediaCardViewModel(item: $0, images: images, userDataUpdates: userDataUpdates, requestUpdates: requestUpdates) }
                 self.similar.forEach(setArtworkSizes)
                 self.episodes = shown.map { MediaCardViewModel(item: $0, images: images, userDataUpdates: userDataUpdates) }
                 self.episodes.forEach(setStillSize)
@@ -219,6 +233,12 @@ public final class MediaDetailViewModel: Identifiable {
     }
 
     // MARK: Cast and crew
+
+    /// Whether selecting someone in Cast & Crew opens their page: only on an item on the server, where
+    /// they are too. A movie beyond it, which Seerr suggested, credits people the server may not have.
+    public var opensPeople: Bool {
+        item.isOnServer
+    }
 
     /// Someone in the cast and crew row: their picture, name, and character or job.
     public struct Person: Identifiable, Hashable {
@@ -331,13 +351,28 @@ public final class MediaDetailViewModel: Identifiable {
         if let countries = details?.countries, !countries.isEmpty {
             facts.append(Fact(label: "Region of Origin", value: countries.joined(separator: ", ")))
         }
+        if let budget = details?.budget { facts.append(Fact(label: "Budget", value: Self.dollars(budget))) }
+        if let revenue = details?.revenue { facts.append(Fact(label: "Box Office", value: Self.dollars(revenue))) }
         return Column(title: "Information", facts: facts)
     }
 
-    /// The audio tracks and subtitles, by language: "English (Dolby TrueHD · Dolby Atmos · 7.1)".
+    /// "$165M", or "$1.2B": a budget or box office, in US dollars.
+    private static func dollars(_ amount: Int) -> String {
+        amount.formatted(.currency(code: "USD").notation(.compactName).precision(.significantDigits(1...3)))
+    }
+
+    /// The language it was made in and those spoken in it, where its source says, then the audio tracks
+    /// and subtitles, by language: "English (Dolby TrueHD · Dolby Atmos · 7.1)".
     private var languages: Column? {
-        guard let version = details?.version else { return nil }
         var facts: [Fact] = []
+        if let original = languageName(details?.originalLanguage) {
+            facts.append(Fact(label: "Original Language", value: original))
+        }
+        let spoken = (details?.spokenLanguages ?? []).compactMap { languageName($0) }
+        if !spoken.isEmpty {
+            facts.append(Fact(label: spoken.count == 1 ? "Spoken Language" : "Spoken Languages", value: spoken.joined(separator: ", ")))
+        }
+        guard let version = details?.version else { return Column(title: "Languages", facts: facts) }
         let audio = version.audio.map { track in
             let format = [track.formatName, track.spatialAudio == .dolbyAtmos ? "Dolby Atmos" : track.spatialAudio == .dtsX ? "DTS:X" : nil, track.surroundName]
                 .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")

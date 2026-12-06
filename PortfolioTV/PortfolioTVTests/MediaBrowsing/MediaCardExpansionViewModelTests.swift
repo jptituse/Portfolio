@@ -90,4 +90,17 @@ struct MediaCardExpansionViewModelTests {
         expansion.select(card)
         #expect(expansion.item == "arrival")
     }
+
+    @Test func growsAMovieBeyondTheServerAsAnyCard() {
+        // Seerr's, in a page's Related, say: at full screen it has Request and Information.
+        let suggestion = MediaCardViewModel(item: MediaItem(id: "seerr-movie-3", name: "Contact", kind: .movie, tmdbID: 3, isOnServer: false))
+        let expansion = MediaCardExpansionViewModel()
+        expansion.posterMoved("seerr-movie-3", to: poster)
+
+        expansion.select(suggestion)
+
+        #expect(expansion.item == "seerr-movie-3")
+        #expect(suggestion.viewState == .root)
+        #expect(expansion.frame(in: screen).midX == poster.midX)
+    }
 }

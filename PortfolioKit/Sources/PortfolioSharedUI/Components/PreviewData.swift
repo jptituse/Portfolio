@@ -1,6 +1,7 @@
 import Foundation
 import PortfolioShared
 import PortfolioSharedJellyfinClient
+import PortfolioSharedSeerrClient
 
 extension MediaItem {
     /// Sample movies, enough of them to overflow a row so that it scrolls.
@@ -28,6 +29,39 @@ extension RelatedMediaGroup {
 }
 
 #if DEBUG
+extension MediaItem {
+    /// Sample movies beyond the server, as Seerr suggests them, one at each stage of asking for it: the
+    /// first not asked for, then requested, approved, downloading, and on the server.
+    static let sampleSuggestions: [MediaItem] = sampleRequestStatuses.enumerated().map { index, status in
+        let number = index + 1
+        return MediaItem(
+            id: "seerr-movie-\(number)",
+            name: "Sample Suggestion \(number)",
+            kind: .movie,
+            overview: "A sample of a movie that isn't on the server, which Seerr suggested.",
+            productionYear: 2010 + number,
+            genres: ["Drama"],
+            tmdbID: number,
+            isOnServer: false,
+            requestStatus: status
+        )
+    }
+
+    private static let sampleRequestStatuses: [MediaRequest.Status] = [
+        .notRequested, .requested, .approved, .downloading(progress: 0.4), .available,
+    ]
+}
+
+extension RelatedMediaGroup {
+    /// A sample row of recommendations, as Home mixes them: sample movies on the server, then movies
+    /// beyond it that Seerr suggests, for previews, and for UI tests without a Seerr.
+    public static let sampleWithSuggestions = RelatedMediaGroup(
+        id: "sample-suggestions",
+        title: "Because You Watched Sample Movie 1",
+        items: Array(MediaItem.samples.prefix(2)) + MediaItem.sampleSuggestions
+    )
+}
+
 extension UserSession {
     /// A session for previews and the debug sign-in. Its server doesn't exist.
     static let preview = UserSession(
@@ -57,6 +91,13 @@ extension SessionManager {
     }
 }
 
+extension SeerrAccounts {
+    /// No Seerr connected, for previews, keeping anything saved apart from the app's own.
+    static func preview() -> SeerrAccounts {
+        SeerrAccounts(storage: KeychainStorage(service: "preview"))
+    }
+}
+
 extension DevicePreferences {
     /// Settings for previews, kept apart from the app's own.
     public static func preview() -> DevicePreferences {
@@ -67,7 +108,7 @@ extension DevicePreferences {
 extension CurrentProfileViewModel {
     /// For previews of the main UI. No profile is open, so there's nobody to show.
     public static func preview() -> CurrentProfileViewModel {
-        CurrentProfileViewModel(client: .preview, sessionManager: .preview(), devicePreferences: .preview())
+        CurrentProfileViewModel(client: .preview, sessionManager: .preview(), seerr: .preview(), devicePreferences: .preview())
     }
 }
 
@@ -79,6 +120,7 @@ extension SettingsViewModel {
             profilePreferences: ProfilePreferences(profile: ProfileID(serverID: "preview", userID: "preview"), defaults: UserDefaults(suiteName: "preview") ?? .standard),
             sessionManager: .preview(),
             client: .preview,
+            seerr: .preview(),
             engine: ("AetherEngine", "1.0")
         )
     }

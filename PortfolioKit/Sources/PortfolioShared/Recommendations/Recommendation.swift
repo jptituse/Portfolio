@@ -12,6 +12,15 @@ public struct Recommendation: Hashable, Sendable, Identifiable {
         case directedBy(name: String)
         /// Someone stars in them who's in a movie the profile watched recently, or likes.
         case starring(name: String)
+
+        /// The movie they're like, by its identifier on the server, if it's known: for another source of
+        /// recommendations to find more like it.
+        public var movieID: MediaItem.ID? {
+            switch self {
+            case .watched(let movieID, _), .liked(let movieID, _): movieID
+            case .directedBy, .starring: nil
+            }
+        }
     }
 
     public let reason: Reason

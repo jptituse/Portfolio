@@ -55,6 +55,79 @@ struct MediaCardViewModelTests {
         #expect(!viewModel.showsDetails(in: .preview))
     }
 
+    @Test func marksAMovieBeyondTheServerOnItsPosterWithItsLabels() {
+        let suggestion = MediaCardViewModel(item: MediaItem(id: "seerr-movie-3", name: "Contact", kind: .movie, tmdbID: 3, isOnServer: false))
+
+        #expect(suggestion.isRequestable)
+        // Not asked for, as far as anyone knows.
+        #expect(suggestion.requestStatus == .notRequested)
+        #expect(suggestion.requestLabel == "Request Movie")
+        #expect(suggestion.requestIndicator == .requestable)
+        #expect(suggestion.showsRequestIndicator(in: .root))
+        // A platter's bottom runs off the screen, and full screen, its page offers Request.
+        #expect(!suggestion.showsRequestIndicator(in: .preview))
+        suggestion.viewState = .root
+        #expect(!suggestion.showsRequestIndicator(in: .preview))
+        // It stays out of the motion, as the other labels do.
+        suggestion.showsLabels = false
+        #expect(!suggestion.showsRequestIndicator(in: .root))
+        // What's on the server isn't marked.
+        #expect(!viewModel.isRequestable)
+        #expect(viewModel.requestStatus == nil)
+        #expect(viewModel.requestLabel == nil)
+        #expect(viewModel.requestIndicator == nil)
+        #expect(!viewModel.showsRequestIndicator(in: .root))
+    }
+
+    @Test(arguments: [
+        (MediaRequest.Status.notRequested, "Request Movie", MediaRequestIndicator?.some(.requestable)),
+        // One declined can be asked for again.
+        (.declined, "Request Movie", .requestable),
+        (.requested, "Requested", .requested),
+        // Approved, with nothing downloading yet: the ring, empty.
+        (.approved, "Approved", .approved(progress: 0)),
+        (.downloading(progress: 0.4), "Downloading", .approved(progress: 0.4)),
+        (.available, "Available", nil),
+    ])
+    func saysWhereAskingForAMovieBeyondTheServerHasGotTo(_ status: MediaRequest.Status, label: String, indicator: MediaRequestIndicator?) {
+        let card = MediaCardViewModel(item: MediaItem(id: "seerr-movie-3", name: "Contact", kind: .movie, tmdbID: 3, isOnServer: false, requestStatus: status))
+
+        #expect(card.requestLabel == label)
+        #expect(card.requestIndicator == indicator)
+    }
+
+    @Test(arguments: [
+        (MediaRequest.Status.notRequested, "Request Show", MediaRequestIndicator?.some(.requestable)),
+        (.declined, "Request Show", .requestable),
+        // Some of its seasons are on the server, and the rest can be asked for.
+        (.partiallyAvailable, "Request Episodes", .requestable),
+        (.requested, "Requested", .requested),
+        (.available, "Available", nil),
+    ])
+    func saysWhereAskingForAShowBeyondTheServerHasGotTo(_ status: MediaRequest.Status, label: String, indicator: MediaRequestIndicator?) {
+        let card = MediaCardViewModel(item: MediaItem(id: "seerr-tv-3", name: "Severance", kind: .series, isOnServer: false, requestStatus: status))
+
+        #expect(card.requestLabel == label)
+        #expect(card.requestIndicator == indicator)
+    }
+
+    @Test func showsARequestMadeSinceItLoadedOnEveryCardOfIt() {
+        let updates = MediaRequestUpdates()
+        let item = MediaItem(id: "seerr-movie-3", name: "Contact", kind: .movie, tmdbID: 3, isOnServer: false, requestStatus: .notRequested)
+        let card = MediaCardViewModel(item: item, requestUpdates: updates)
+        let other = MediaCardViewModel(item: item, requestUpdates: updates)
+
+        updates.update(.requested, for: item.id)
+
+        #expect(card.requestLabel == "Requested")
+        #expect(other.requestLabel == "Requested")
+
+        updates.update(.downloading(progress: 0.6), for: item.id)
+
+        #expect(card.requestLabel == "Downloading")
+        #expect(other.requestIndicator == .approved(progress: 0.6))
+    }
+
     @Test func darkensOnlyThePlattersThatAreNotHighlighted() {
         #expect(viewModel.isDimmed(in: .preview))
         #expect(!viewModel.isDimmed(in: .root))

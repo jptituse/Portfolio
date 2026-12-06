@@ -3,7 +3,8 @@ import SwiftUI
 
 /// One of Settings' menus: its rows under their headers, as the system's Settings app lists them. A
 /// row that opens a menu has a chevron, a choice made is checked, and a row's value sits at its
-/// trailing end. It scrolls where it's taller than fits.
+/// trailing end. Who the menu credits, if anyone, follows its rows. It scrolls where it's taller than
+/// fits.
 struct SettingsMenuView: View {
     let menu: SettingsMenu
     var focus: FocusState<SettingsView.Focus?>.Binding
@@ -27,6 +28,13 @@ struct SettingsMenuView: View {
                             .padding(.bottom, Metrics.headerBottomPadding)
                             .padding(.leading, SettingsRowView.Metrics.inset)
                     }
+                }
+            }
+            if let credit = menu.credit {
+                Section {
+                    EmptyView()
+                } footer: {
+                    SettingsCreditView(credit: credit)
                 }
             }
         }

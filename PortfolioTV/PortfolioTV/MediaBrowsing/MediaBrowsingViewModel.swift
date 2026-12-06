@@ -45,21 +45,25 @@ final class MediaBrowsingViewModel {
     @ObservationIgnored private let onPlay: PlayAction?
     @ObservationIgnored private let images: (any MediaImageResolver)?
     @ObservationIgnored private let userDataUpdates: UserDataUpdates?
+    @ObservationIgnored private let requestUpdates: MediaRequestUpdates?
     /// The screen's scale and size, which each group's artwork is fetched for, rows added later included.
     @ObservationIgnored private var screen: (scale: CGFloat, size: CGSize)?
 
     /// - Parameters:
     ///   - images: where the items' artwork comes from.
     ///   - userDataUpdates: where the user got to in what they've played since the items loaded.
+    ///   - requestUpdates: where asking for movies beyond the server has got to since they loaded.
     ///   - onPlay: plays an item, from the beginning or resuming. Without it, nothing plays.
     init(
         groups: [RelatedMediaGroup],
         images: (any MediaImageResolver)? = nil,
         userDataUpdates: UserDataUpdates? = nil,
+        requestUpdates: MediaRequestUpdates? = nil,
         onPlay: PlayAction? = nil
     ) {
         self.images = images
         self.userDataUpdates = userDataUpdates
+        self.requestUpdates = requestUpdates
         self.onPlay = onPlay
         self.groups = groups.map { makeViewModel(for: $0) }
     }
@@ -78,7 +82,12 @@ final class MediaBrowsingViewModel {
     }
 
     private func makeViewModel(for group: RelatedMediaGroup) -> RelatedMediaGroupViewModel {
-        let viewModel = RelatedMediaGroupViewModel(group: group, images: images, userDataUpdates: userDataUpdates)
+        let viewModel = RelatedMediaGroupViewModel(
+            group: group,
+            images: images,
+            userDataUpdates: userDataUpdates,
+            requestUpdates: requestUpdates
+        )
         if let screen { viewModel.setScreen(scale: screen.scale, size: screen.size) }
         return viewModel
     }
@@ -131,7 +140,7 @@ final class MediaBrowsingViewModel {
     func itemPlayedOnSelect(at focus: BrowsingFocus?) -> MediaItem? {
         guard onPlay != nil, case .poster(let item, let groupID) = focus,
               let group = groups.first(where: { $0.id == groupID }), group.isInProgress else { return nil }
-        return group.group.items.first { $0.id == item }
+        return group.group.items.first { $0.id == item && $0.isOnServer }
     }
 
     /// The card of the poster or platter at `focus`, once focus has moved there: its row's highlighted
@@ -156,12 +165,13 @@ final class MediaBrowsingViewModel {
         openGroup != nil
     }
 
-    /// A poster was selected: its row opens on it. In a row of what's in progress, such as Continue
-    /// Watching, it plays instead, from where it was left, and the row opens on its full-screen card
-    /// behind the player as it closes.
+    /// A poster was selected: its row opens on it, a movie beyond the server, which Seerr suggested,
+    /// too, whose platter shows Request. In a row of what's in progress, such as Continue Watching,
+    /// what's on the server plays instead, from where it was left, and the row opens on its full-screen
+    /// card behind the player as it closes.
     func select(_ item: MediaItem, in group: RelatedMediaGroupViewModel) {
         guard openGroup == nil else { return }
-        if group.isInProgress, let onPlay {
+        if group.isInProgress, item.isOnServer, let onPlay {
             onPlay(item, .resuming) { [weak self, weak group] in
                 guard let self, let group else { return }
                 self.openOnFullScreenCard(item.id, in: group)
@@ -272,6 +282,9 @@ final class MediaBrowsingViewModel {
         group.focusLeft()
     }
 
+    /// A platter was selected, or Down pressed on it: it grows to fill the screen, its actions taking
+    /// focus. A movie beyond the server, which Seerr suggested, too, whose actions are Request and
+    /// Information.
     func expand(_ item: MediaItem.ID, focus: Focus) {
         // The open card keeps focus while it shrinks back, but it can't expand from there.
         guard let group = openGroup, viewState == .preview, group.highlightedCard?.viewState == .preview else { return }

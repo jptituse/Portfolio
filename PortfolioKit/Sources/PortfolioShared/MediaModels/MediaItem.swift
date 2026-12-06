@@ -46,6 +46,17 @@ public struct MediaItem: Hashable, Sendable, Identifiable {
     public let hasNewSeason: Bool
     /// Its first version's file, where the list it came in says, as a show's list of episodes does.
     public let version: MediaVersion?
+    /// The Movie Database's ID for it, if the server knows it: how a request service such as Seerr,
+    /// which knows movies by it, finds it.
+    public let tmdbID: Int?
+    /// Whether it's on the server. One that isn't was suggested from beyond it by a request service such
+    /// as Seerr, which can be asked to add it (`MediaRequest`): its `id` and `images` are the service's,
+    /// so only the service's `MediaImageResolver` finds its images.
+    public let isOnServer: Bool
+    /// Where asking the request service to add it has got to, for one beyond the server, as the service
+    /// said when it was listed: no one has asked, it's asked for, approved, and so on. Nil for an item on
+    /// the server, or where the service didn't say.
+    public let requestStatus: MediaRequest.Status?
 
     public init(
         id: String,
@@ -65,7 +76,10 @@ public struct MediaItem: Hashable, Sendable, Identifiable {
         criticRating: Double? = nil,
         premiereDate: Date? = nil,
         hasNewSeason: Bool = false,
-        version: MediaVersion? = nil
+        version: MediaVersion? = nil,
+        tmdbID: Int? = nil,
+        isOnServer: Bool = true,
+        requestStatus: MediaRequest.Status? = nil
     ) {
         self.id = id
         self.name = name
@@ -85,6 +99,9 @@ public struct MediaItem: Hashable, Sendable, Identifiable {
         self.premiereDate = premiereDate
         self.hasNewSeason = hasNewSeason
         self.version = version
+        self.tmdbID = tmdbID
+        self.isOnServer = isOnServer
+        self.requestStatus = requestStatus
     }
 }
 
@@ -101,5 +118,34 @@ extension MediaItem {
     /// Whether the item shows a `kind` image, its own or its show's.
     public func hasImage(_ kind: MediaImageKind) -> Bool {
         image(kind) != nil
+    }
+
+    /// The item with `tag` as its `kind` image, such as a logo found apart from the rest of it.
+    public func with(_ kind: MediaImageKind, image tag: String) -> MediaItem {
+        var images = images
+        images[kind] = tag
+        return MediaItem(
+            id: id,
+            name: name,
+            kind: self.kind,
+            overview: overview,
+            productionYear: productionYear,
+            runtime: runtime,
+            officialRating: officialRating,
+            communityRating: communityRating,
+            genres: genres,
+            images: images,
+            primaryImageAspectRatio: primaryImageAspectRatio,
+            userData: userData,
+            episode: episode,
+            dateAdded: dateAdded,
+            criticRating: criticRating,
+            premiereDate: premiereDate,
+            hasNewSeason: hasNewSeason,
+            version: version,
+            tmdbID: tmdbID,
+            isOnServer: isOnServer,
+            requestStatus: requestStatus
+        )
     }
 }

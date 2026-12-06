@@ -1310,6 +1310,9 @@ public final class PlayerViewModel: Identifiable {
         case .choice:
             item.action()
             closeMenu()
+        case .button:
+            // The player's menus have none.
+            item.action()
         }
     }
 

@@ -93,6 +93,23 @@ class PortfolioUITestCase: XCTestCase {
         app.descendants(matching: .any)["detail.fullScreen"]
     }
 
+    /// A movie beyond the server's Request, on its full-screen card or at its page's top. Both are there
+    /// while the page shows, and say the same.
+    var requestButton: XCUIElement {
+        app.buttons.matching(identifier: "request.button").firstMatch
+    }
+
+    /// A movie beyond the server's full-screen card's Request and Information.
+    var requestActions: XCUIElement {
+        app.descendants(matching: .any).matching(identifier: "request.actions").firstMatch
+    }
+
+    /// The button with focus, if it's labeled `label`, such as Request's title or Information: there can
+    /// be several of each, on a full-screen card and its page and hidden on platters.
+    func focusedAction(_ label: String) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label == %@ AND hasFocus == true", label)).firstMatch
+    }
+
     func platter(_ title: String) -> XCUIElement {
         app.buttons.matching(identifier: "carousel.platter").matching(NSPredicate(format: "label == %@", title)).firstMatch
     }

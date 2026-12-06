@@ -161,8 +161,33 @@ extension JellyfinServerClient {
         return Set(user.configuration?.latestItemsExcludes ?? [])
     }
 
-    /// The fields a card shows, beyond those Jellyfin always sends.
-    static let cardFields: [ItemFields] = [.overview, .genres, .primaryImageAspectRatio, .dateCreated]
+    /// The TMDb IDs (`MediaItem.tmdbID`) of the movies the user can see on the server, by each movie's
+    /// identifier here: only what each needs for it, so a large library is a small answer. A movie
+    /// without one isn't among them.
+    ///
+    /// - Throws: as `recentlyAdded(for:in:limit:)`.
+    public func movieTMDbIDs(for session: UserSession) async throws -> [MediaItem.ID: Int] {
+        var parameters = Paths.GetItemsParameters()
+        parameters.userID = session.user.id
+        parameters.isRecursive = true
+        parameters.includeItemTypes = [.movie]
+        parameters.hasTmdbID = true
+        parameters.fields = [.providerIDs]
+        parameters.enableImages = false
+        parameters.enableUserData = false
+        parameters.enableTotalRecordCount = false
+        let result = try await perform(.request) {
+            try await makeClient(url: session.server.url, accessToken: session.accessToken)
+                .send(Paths.getItems(parameters: parameters)).value
+        }
+        return (result.items ?? []).reduce(into: [:]) { movies, movie in
+            guard let id = movie.id, let tmdbID = tmdbProviderID(in: movie.providerIDs) else { return }
+            movies[id] = tmdbID
+        }
+    }
+
+    /// The fields a card shows, beyond those Jellyfin always sends, and its TMDb ID, for Seerr.
+    static let cardFields: [ItemFields] = [.overview, .genres, .primaryImageAspectRatio, .dateCreated, .providerIDs]
     /// The images a card shows: poster, thumbnail, logo and backdrop.
     static let cardImageTypes: [ImageType] = [.primary, .thumb, .logo, .backdrop]
 }

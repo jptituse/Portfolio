@@ -3,6 +3,7 @@ import Observation
 import PortfolioShared
 import PortfolioSharedJellyfinClient
 import PortfolioSharedPlaybackEngine
+import PortfolioSharedSeerrClient
 
 /// The open profile, for the main UI to show (on tvOS, at the top of the sidebar). Picking it goes back
 /// to the profile picker to switch profiles. It stays signed in, so it opens again from there.
@@ -11,6 +12,7 @@ import PortfolioSharedPlaybackEngine
 public final class CurrentProfileViewModel {
     @ObservationIgnored private let client: JellyfinServerClient
     @ObservationIgnored private let sessionManager: SessionManager
+    @ObservationIgnored private let seerr: SeerrAccounts
     @ObservationIgnored private let devicePreferences: DevicePreferences
     /// Where items play from, found ahead of Play, by item.
     @ObservationIgnored private var preparedSources: [MediaItem.ID: PreparedSource] = [:]
@@ -38,14 +40,26 @@ public final class CurrentProfileViewModel {
     /// server, once the main UI starts it: it lives exactly as long as the profile is open, as this does.
     /// Next and Previous ask for the show's episodes afresh, so they go by where the user is now.
     public let remoteControl: RemoteControlViewModel
+    /// Movies beyond the profile's server that Seerr suggests, for Home's rows to mix in, and asking for
+    /// them (`makeMovieRequest(for:)`).
+    public let movieRequests: MovieRequests
 
-    init(client: JellyfinServerClient, sessionManager: SessionManager, devicePreferences: DevicePreferences, defaults: UserDefaults = .standard) {
+    init(
+        client: JellyfinServerClient,
+        sessionManager: SessionManager,
+        seerr: SeerrAccounts,
+        devicePreferences: DevicePreferences,
+        defaults: UserDefaults = .standard
+    ) {
         self.client = client
         self.sessionManager = sessionManager
+        self.seerr = seerr
         self.devicePreferences = devicePreferences
-        preferences = sessionManager.state.session.map { session in
+        let preferences = sessionManager.state.session.map { session in
             ProfilePreferences(profile: ProfileID(serverID: session.server.id, userID: session.user.id), defaults: defaults)
         }
+        self.preferences = preferences
+        movieRequests = MovieRequests(accounts: seerr, client: client, sessionManager: sessionManager, preferences: preferences)
         remoteControl = RemoteControlViewModel(
             sessionManager: sessionManager,
             source: client,
@@ -77,9 +91,16 @@ public final class CurrentProfileViewModel {
         sessionManager.closeProfile()
     }
 
-    /// The profile's Home, loading from their server.
+    /// The profile's Home, loading from their server, its rows of movies like one they watched going on
+    /// with Seerr's suggestions while Seerr is available for them.
     public func makeHomeViewModel() -> HomeViewModel {
-        HomeViewModel(client: client, session: sessionManager.state.session, userDataUpdates: userDataUpdates, preferences: preferences)
+        HomeViewModel(
+            client: client,
+            session: sessionManager.state.session,
+            userDataUpdates: userDataUpdates,
+            preferences: preferences,
+            movieRequests: movieRequests
+        )
     }
 
     /// Settings, for this device and this profile.
@@ -91,8 +112,21 @@ public final class CurrentProfileViewModel {
             profilePreferences: preferences,
             sessionManager: sessionManager,
             client: client,
+            seerr: seerr,
             engine: engine
         )
+    }
+
+    /// The full-screen card of a movie beyond the profile's server that Seerr suggested (`movieRequests`),
+    /// with Request in place of Play, and its page below it, as an item's, all from Seerr: nothing on it
+    /// asks the server.
+    public func makeMovieRequest(for card: MediaCardViewModel) -> MovieRequestViewModel {
+        MovieRequestViewModel(card: card, requests: movieRequests, serverName: serverName)
+    }
+
+    /// The name of the profile's server, which what's said of requesting a movie beyond it names.
+    public var serverName: String {
+        sessionManager.state.session?.server.name ?? String(localized: "the server")
     }
 
     /// Search, of the profile's server.
@@ -107,7 +141,20 @@ public final class CurrentProfileViewModel {
 
     /// Asks the profile's server for what `card`'s item's page shows beyond the card, once its full-screen
     /// actions are in use, so the card shows its format badges and credits, and its page opens on them.
+    /// A movie beyond the server, which Seerr suggested, has none there, and nothing is asked of the
+    /// server: its card, a platter highlighted in a row or one growing to full screen, finds its logo on
+    /// TMDb, and asks Seerr for its runtime, genres, rating and credits (`MovieRequests.details(of:)`,
+    /// kept per movie).
     public func prepareDetails(for card: MediaCardViewModel) {
+        guard card.item.isOnServer else {
+            card.findLogo()
+            Task { [movieRequests] in
+                guard let found = try? await movieRequests.details(of: card.item) else { return }
+                card.item = found.item
+                card.detailInfo.update(with: found.details)
+            }
+            return
+        }
         Task { [weak self] in _ = try? await self?.similarItems(to: card.item) }
         if let show = MediaDetailViewModel.showID(of: card.item) {
             // A show's card describes its next episode, which Play plays.
@@ -255,8 +302,10 @@ public final class CurrentProfileViewModel {
 
     /// Asks the profile's server where `item` plays from ahead of time, such as once its detail view
     /// opens, so its Play starts sooner. The next player for it uses the answer, within
-    /// `preparedSourceLifetime`; asking again meanwhile does nothing.
+    /// `preparedSourceLifetime`; asking again meanwhile does nothing. A movie beyond the server, which
+    /// Seerr suggested, doesn't play from it.
     public func preparePlayback(of item: MediaItem) {
+        guard item.isOnServer else { return }
         // A show plays its next episode, found first.
         if item.kind == .series {
             Task { [weak self] in

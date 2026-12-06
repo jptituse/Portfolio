@@ -6,9 +6,10 @@ import SwiftUI
 /// The open profile's Home: a banner of what was added most recently, or of the collection or playlist
 /// the profile chose in Settings (its Hero), then Continue Watching (what they're partway through, and
 /// the next episode of each show they're watching), then movies picked for them from what they've
-/// watched (Tailored for You, then the server's recommendations, such as "Because You Watched…"), then
-/// the latest of each library. It loads again each time it's shown, and as the app comes back from the
-/// background, so it keeps up with the server and with Settings.
+/// watched (Tailored for You, then the server's recommendations, such as "Because You Watched…", with
+/// movies beyond the server that Seerr suggests, which can be requested), then the latest of each
+/// library. It loads again each time it's shown, and as the app comes back from the background, so it
+/// keeps up with the server and with Settings.
 ///
 /// It shows its head, the banner and Continue Watching, once they've loaded, then the rows below as each
 /// of their sources loads (`RowSource`): Tailored for You, the server's recommendations, then each
@@ -36,14 +37,26 @@ public final class HomeViewModel {
     public private(set) var message: String?
     /// Whether loading failed, so it can be tried again.
     public private(set) var canRetry = false
-    /// Where the items' artwork comes from: the profile's server.
+    /// Where the items' artwork comes from: the profile's server, and TMDb's image server for the movies
+    /// beyond it that Seerr suggests.
     public let images: (any MediaImageResolver)?
     /// Where the profile got to in what they've played since the items loaded.
     public let userDataUpdates: UserDataUpdates?
 
+    /// Where asking for the movies beyond the server that Seerr suggests has got to, as Seerr last said:
+    /// requesting one from its page turns its posters to "Requested" without loading Home again.
+    public var requestUpdates: MediaRequestUpdates? {
+        movieRequests?.updates
+    }
+
     @ObservationIgnored private let client: JellyfinServerClient
     @ObservationIgnored private let session: UserSession?
     @ObservationIgnored private let preferences: ProfilePreferences?
+    /// Movies beyond the server that Seerr suggests, which the rows of the server's recommendations add
+    /// after the server's own.
+    @ObservationIgnored private let movieRequests: MovieRequests?
+    /// How long Home waits for Seerr's suggestions once it has asked, before it does without them.
+    @ObservationIgnored private let suggestionsTimeout: Duration
     /// The load under way: Home loading again, then rows ahead of focus, or only those. It's Home's own,
     /// so the view that asked for it going away doesn't cancel it.
     @ObservationIgnored private var loading: Task<Void, Never>?
@@ -83,20 +96,31 @@ public final class HomeViewModel {
     @ObservationIgnored private var tailoring: (history: [MediaItem], items: [MediaItem], pickedAt: ContinuousClock.Instant)?
     @ObservationIgnored private let tailoringRefreshAfter: Duration
 
+    /// - Parameters:
+    ///   - movieRequests: Seerr, for the open profile, whose suggestions the rows of the server's
+    ///     recommendations add. Without it, they're the server's alone.
+    ///   - suggestionsTimeout: how long Home waits for Seerr's suggestions once it has asked.
     init(
         client: JellyfinServerClient,
         session: UserSession?,
         userDataUpdates: UserDataUpdates? = nil,
         preferences: ProfilePreferences? = nil,
-        tailoringRefreshAfter: Duration = .seconds(60 * 60)
+        movieRequests: MovieRequests? = nil,
+        tailoringRefreshAfter: Duration = .seconds(60 * 60),
+        suggestionsTimeout: Duration = HomeViewModel.suggestionsTimeout
     ) {
         self.client = client
         self.session = session
         self.userDataUpdates = userDataUpdates
         self.preferences = preferences
+        self.movieRequests = movieRequests
         self.tailoringRefreshAfter = tailoringRefreshAfter
+        self.suggestionsTimeout = suggestionsTimeout
         wantedRowCount = Self.rowsAhead + 1
-        images = session.map { JellyfinImageResolver(server: $0.server) }
+        images = session.map { session in
+            let server = JellyfinImageResolver(server: session.server)
+            return movieRequests?.images(alongside: server) ?? server
+        }
     }
 
     /// Loads Home from the server, and returns once it has loaded or failed: each time it's shown, and
@@ -383,24 +407,93 @@ public final class HomeViewModel {
         return RelatedMediaGroup(id: tailoredForYouID, title: String(localized: "We Think You'll Love These"), items: items)
     }
 
-    /// A row for each of the server's recommendations of movies, in its order, titled for why. None if
-    /// they can't be loaded.
+    /// A row for each of the server's recommendations of movies, in its order, titled for why, each going
+    /// on with Seerr's suggestions for the same reason: movies like the one the profile watched or likes,
+    /// or by the person who directed or stars in the server's. None if they can't be loaded. Seerr is
+    /// asked as these rows load, not as Home starts: the banner and Continue Watching never wait on it,
+    /// and the rows after these wait at most `suggestionsTimeout`.
     private func recommendationRows(session: UserSession) async -> [RelatedMediaGroup] {
-        let recommendations = try? await client.movieRecommendations(
+        // Seerr's suggestions are matched against what's on the server, asked meanwhile.
+        movieRequests?.prepareSuggestions()
+        let recommendations = (try? await client.movieRecommendations(
             for: session,
             categoryLimit: Self.recommendationCount,
             itemLimit: Self.recommendedMoviesAsked
-        )
-        return (recommendations ?? []).compactMap(Self.recommendationRow)
+        )) ?? []
+        let suggestions = await suggestions(for: recommendations)
+        return recommendations.compactMap { Self.recommendationRow($0, adding: suggestions[$0.id] ?? []) }
     }
 
-    /// A recommendation's row: its first `recommendedMovieCount` movies the profile hasn't watched, so
-    /// not the one a director's row is from (Jellyfin's web client shows them). None if that leaves fewer
-    /// than `minimumRowCount`.
-    static func recommendationRow(_ recommendation: Recommendation) -> RelatedMediaGroup? {
-        let items = recommendation.items.filter { !$0.userData.isPlayed }.prefix(recommendedMovieCount)
+    /// Seerr's suggestions for each of `recommendations`, by recommendation: those that came within
+    /// `suggestionsTimeout` of asking, so a slow Seerr, or one that can't be reached, never holds Home
+    /// up. Each is asked at once, alongside the rest of Home's rows, and one that comes too late is cut
+    /// short. While Seerr isn't available for the profile, nothing is asked of it.
+    private func suggestions(for recommendations: [Recommendation]) async -> [Recommendation.ID: [MediaItem]] {
+        guard let movieRequests, movieRequests.isAvailable, !recommendations.isEmpty else { return [:] }
+        let (found, finding) = AsyncStream.makeStream(of: (Recommendation.ID, [MediaItem]).self)
+        let asking = Task {
+            await withTaskGroup(of: Void.self) { group in
+                for recommendation in recommendations {
+                    group.addTask {
+                        finding.yield((recommendation.id, await Self.suggestions(for: recommendation.reason, from: movieRequests)))
+                    }
+                }
+            }
+            finding.finish()
+        }
+        let timeout = Task { [suggestionsTimeout] in
+            try? await Task.sleep(for: suggestionsTimeout)
+            finding.finish()
+        }
+        defer {
+            asking.cancel()
+            timeout.cancel()
+        }
+        var suggestions: [Recommendation.ID: [MediaItem]] = [:]
+        for await (recommendation, items) in found {
+            suggestions[recommendation] = items
+        }
+        return suggestions
+    }
+
+    /// Seerr's suggestions for a row of movies recommended for `reason`: movies like the one the profile
+    /// watched or likes, or those the person directed or stars in. None for a movie the server didn't
+    /// name.
+    private static func suggestions(for reason: Recommendation.Reason, from movieRequests: MovieRequests) async -> [MediaItem] {
+        switch reason {
+        case .watched(let movieID, _), .liked(let movieID, _):
+            guard let movieID else { return [] }
+            return await movieRequests.suggestions(likeMovie: movieID)
+        case .directedBy(let name):
+            return await movieRequests.suggestions(by: name, as: .director)
+        case .starring(let name):
+            return await movieRequests.suggestions(by: name, as: .actor)
+        }
+    }
+
+    /// A recommendation's row of up to `recommendedMovieCount` movies: the server's that the profile
+    /// hasn't watched, so not the one a director's row is from (Jellyfin's web client shows them), then
+    /// `suggestions` (movies beyond the server, Seerr's) that aren't among its movies. Seerr's keep up to
+    /// `suggestedMovieCount` places, and the server's fill the rest; where the server has fewer, more of
+    /// Seerr's fill the row. None if that leaves fewer than `minimumRowCount`, Seerr's counted: four of
+    /// the server's and two of Seerr's make a row.
+    static func recommendationRow(_ recommendation: Recommendation, adding suggestions: [MediaItem] = []) -> RelatedMediaGroup? {
+        let onServer = recommendation.items.filter { !$0.userData.isPlayed }
+        let beyondServer = Self.suggestions(suggestions, besides: recommendation.items)
+        let suggested = min(beyondServer.count, max(suggestedMovieCount, recommendedMovieCount - onServer.count))
+        let items = onServer.prefix(recommendedMovieCount - suggested) + beyondServer.prefix(suggested)
         guard items.count >= minimumRowCount else { return nil }
         return RelatedMediaGroup(id: "recommendation-\(recommendation.id)", title: title(for: recommendation.reason), items: Array(items))
+    }
+
+    /// Those of `suggestions` that aren't among `items` already, by their identifiers or TMDb IDs: a
+    /// movie added to the server since Seerr's suggestions were last matched against it is in both.
+    static func suggestions(_ suggestions: [MediaItem], besides items: [MediaItem]) -> [MediaItem] {
+        var ids = Set(items.map(\.id))
+        var tmdbIDs = Set(items.compactMap(\.tmdbID))
+        return suggestions.filter { movie in
+            ids.insert(movie.id).inserted && (movie.tmdbID.map { tmdbIDs.insert($0).inserted } ?? true)
+        }
     }
 
     /// A recommendation's row's title: why its movies are recommended, in title case, as Home's other
@@ -434,15 +527,23 @@ public final class HomeViewModel {
     /// once those the profile has watched or started are left out: fewer looks unfinished, so the row
     /// goes (the owner's call).
     static let minimumRowCount = 6
-    /// How many of the server's recommendations have a row, and how many movies each has. Every row
-    /// costs Home work on each frame it scrolls, its first posters drawn from the start, so there are
-    /// few. Jellyfin takes two like movies played recently first, then two like movies the profile likes,
-    /// so with likes, four rows leave out its rows of a director's and an actor's movies.
+    /// How many of the server's recommendations have a row, and how many movies each has, Seerr's
+    /// included. Every row costs Home work on each frame it scrolls, its first posters drawn from the
+    /// start, so there are few. Jellyfin takes two like movies played recently first, then two like
+    /// movies the profile likes, so with likes, four rows leave out its rows of a director's and an
+    /// actor's movies.
     static let recommendationCount = 4
     static let recommendedMovieCount = 15
     /// How many movies each of the server's recommendations is asked for: twice what a row has, so it
     /// still fills once the movies the profile has watched are left out.
     static let recommendedMoviesAsked = 30
+    /// How many places in a row of the server's recommendations Seerr's suggestions keep, after the
+    /// server's movies, which fill the rest of its `recommendedMovieCount`: 6, the owner's call (3 was
+    /// too few; 8 crowded the server's own). Where the server has fewer, more of Seerr's fill the row.
+    static let suggestedMovieCount = 6
+    /// How long Home waits for Seerr's suggestions once it has asked (once it has the server's
+    /// recommendations), before it does without them: Seerr asks TMDb in turn, and may be far away.
+    static let suggestionsTimeout = Duration.seconds(2)
     /// How many movies Tailored for You has.
     static let tailoredCount = 15
     /// How many of the movies watched most recently Tailored for You weighs.

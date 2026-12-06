@@ -83,6 +83,9 @@ struct RelatedMediaGroupPosterView: View {
         .focused(focus, equals: .poster(item.id, group: viewModel.id))
         .accessibilityIdentifier("browse.poster")
         .accessibilityLabel(item.name)
+        // "Request Movie", "Requested", "Downloading" and the like, for a movie beyond the server, as its
+        // poster says.
+        .accessibilityValue(card.requestLabel ?? "")
     }
 
     /// Where a poster beyond those drawn goes, until focus comes near it: space of its size, so the row

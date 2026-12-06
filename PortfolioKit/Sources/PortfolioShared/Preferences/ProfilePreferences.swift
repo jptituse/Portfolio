@@ -53,6 +53,11 @@ public final class ProfilePreferences {
     public var hidesSpoilers: Bool {
         didSet { save(hidesSpoilers, Key.hidesSpoilers) }
     }
+    /// Whether the profile uses Seerr, once signed in to it: its movies beyond the server are suggested,
+    /// and can be requested. Off, it stays signed in.
+    public var usesSeerr: Bool {
+        didSet { save(usesSeerr, Key.usesSeerr) }
+    }
     /// The profile's own ratings of items, half a star to 5 stars in halves, by item. Kept on this
     /// device only.
     public private(set) var ratings: [String: Double] {
@@ -79,6 +84,7 @@ public final class ProfilePreferences {
         segmentSkipping = load(Key.segmentSkipping, or: [:])
         credits = load(Key.credits, or: .upNext)
         hidesSpoilers = load(Key.hidesSpoilers, or: false)
+        usesSeerr = load(Key.usesSeerr, or: true)
         ratings = load(Key.ratings, or: [:])
     }
 
@@ -148,6 +154,7 @@ public final class ProfilePreferences {
         static let segmentSkipping = "segmentSkipping"
         static let credits = "credits"
         static let hidesSpoilers = "hidesSpoilers"
+        static let usesSeerr = "usesSeerr"
         static let ratings = "ratings"
         static let originalSubtitles = "originalSubtitles"
         static func item(_ id: String, _ setting: String) -> String { "items/\(id)/\(setting)" }

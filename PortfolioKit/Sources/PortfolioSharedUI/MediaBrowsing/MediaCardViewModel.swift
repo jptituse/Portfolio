@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import PortfolioShared
+import SwiftUI
 
 /// What a `MediaCardView` shows: its content and the state it's in. The card watches this, so the same
 /// card stays on screen while its content and state change.
@@ -22,7 +23,11 @@ public final class MediaCardViewModel {
     /// Whether a poster has widened to show its landscape thumbnail.
     public var isExtended = false
     /// Whether the labels of the card's current form are showing.
-    public var showsLabels = true
+    public var showsLabels = true {
+        didSet {
+            if showsLabels, !oldValue { showWaitingLogo() }
+        }
+    }
 
     let detailInfo: MediaDetailInfoViewModel
     /// The sizes the artwork is fetched at, in pixels. The poster comes at the size it's drawn in a
@@ -40,22 +45,49 @@ public final class MediaCardViewModel {
     /// keeps only a few screen-sized images in memory.
     public var restingLandscapeArtworkSize: CGSize?
     /// Whether the landscape art loads ahead of time, so it's ready for the card to fade into as it
-    /// moves: for the highlighted card and those beside it.
-    public var isWarm = false
+    /// moves: for the highlighted card and those beside it. A card of a movie beyond the server finds
+    /// its logo as it warms up (`findLogo()`).
+    public var isWarm = false {
+        didSet {
+            if isWarm, !oldValue { findLogo() }
+        }
+    }
     /// Whether the card shows how far along the item is, as in Continue Watching.
     public var showsProgress = false
+    /// The logo TMDb has for an item beyond the server, which the request service's answers leave out:
+    /// its path, once it's known and the card isn't moving.
+    private var foundLogo: String? {
+        didSet { detailInfo.logoURL = logoArtworkURL }
+    }
 
     @ObservationIgnored private let images: (any MediaImageResolver)?
     @ObservationIgnored private let userDataUpdates: UserDataUpdates?
+    @ObservationIgnored private let requestUpdates: MediaRequestUpdates?
+    /// A logo found while the card's labels were away, as it moved: it shows once they're back.
+    @ObservationIgnored private(set) var waitingLogo: String?
+    @ObservationIgnored private var findingLogo: Task<Void, Never>?
 
     /// - Parameters:
     ///   - images: where the item's artwork comes from. Without it, the card shows a color.
     ///   - userDataUpdates: where the user got to in what they've played since the item loaded.
-    public init(item: MediaItem, images: (any MediaImageResolver)? = nil, userDataUpdates: UserDataUpdates? = nil) {
+    ///   - requestUpdates: where asking for a movie beyond the server has got to since it loaded.
+    public init(
+        item: MediaItem,
+        images: (any MediaImageResolver)? = nil,
+        userDataUpdates: UserDataUpdates? = nil,
+        requestUpdates: MediaRequestUpdates? = nil
+    ) {
         self.item = item
         self.images = images
         self.userDataUpdates = userDataUpdates
+        self.requestUpdates = requestUpdates
         detailInfo = MediaDetailInfoViewModel(item: item)
+        // Known already, it shows from the start.
+        foundLogo = requestUpdates?.knownLogo(for: item) ?? nil
+    }
+
+    isolated deinit {
+        findingLogo?.cancel()
     }
 
     /// The title shown on the poster.
@@ -71,7 +103,13 @@ public final class MediaCardViewModel {
     /// Where the item's logo is, or nil if it has none, so the title shows instead, or its size isn't
     /// known yet.
     public var logoArtworkURL: URL? {
-        logoArtworkSize.flatMap { images?.url(for: item, .logo, pixelSize: $0) }
+        logoArtworkSize.flatMap { images?.url(for: logoItem, .logo, pixelSize: $0) }
+    }
+
+    /// The item, with the logo found for it (`foundLogo`) where it came without one.
+    private var logoItem: MediaItem {
+        guard let foundLogo, !item.hasImage(.logo) else { return item }
+        return item.with(.logo, image: foundLogo)
     }
 
     /// Where the poster is, or nil if the item has none or its size isn't known yet.
@@ -94,6 +132,116 @@ public final class MediaCardViewModel {
     /// The languages its audio comes in, as tags ("EN", "JA"), where its file came with it.
     public var audioLanguageTags: [String] {
         item.version?.audioLanguageTags ?? []
+    }
+
+    // MARK: Requests
+
+    /// Whether it's a movie beyond the server, which Seerr suggested: at full screen it offers Request
+    /// (`MovieRequestViewModel`) in place of a card's actions, and its page comes from Seerr, since
+    /// nothing that asks the server about an item, such as playing it, can take it.
+    public var isRequestable: Bool {
+        !item.isOnServer
+    }
+
+    /// Where asking for a movie beyond the server has got to: as Seerr last said, which can be newer
+    /// than what it was loaded with once it's been requested here, else not asked for. Nil for an item
+    /// on the server.
+    public var requestStatus: MediaRequest.Status? {
+        guard isRequestable else { return nil }
+        return (requestUpdates?.status(for: item) ?? item.requestStatus) ?? .notRequested
+    }
+
+    /// Where asking for something beyond the server has got to, in words, as its poster's and platter's
+    /// buttons say it to accessibility after its name, and UI tests read it, for what its indicator draws
+    /// (`requestIndicator`): "Request Movie" ("Request Show" for a show) while no one has asked for it,
+    /// or a request was turned down, and "Request Episodes" for a show some of which is on the server;
+    /// then "Requested" while it waits for approval, "Approved" until its download starts, "Downloading",
+    /// and "Available". Nil for an item on the server.
+    public var requestLabel: String? {
+        switch requestStatus {
+        case nil: nil
+        case .notRequested, .declined: Self.requestTitle(for: item.kind)
+        case .partiallyAvailable where item.kind == .series: String(localized: "Request Episodes")
+        case .requested: String(localized: "Requested")
+        case .approved: String(localized: "Approved")
+        case .downloading: String(localized: "Downloading")
+        // Seerr leaves out of its suggestions what's on its own server, so only a movie added since it
+        // was suggested says so.
+        case .partiallyAvailable, .available: String(localized: "Available")
+        }
+    }
+
+    /// What its poster says of something of `kind` that can be asked for.
+    private static func requestTitle(for kind: MediaItem.Kind) -> String {
+        switch kind {
+        case .movie: String(localized: "Request Movie")
+        case .series: String(localized: "Request Show")
+        default: String(localized: "Request")
+        }
+    }
+
+    /// What the top trailing corner of its poster draws of asking for something beyond the server
+    /// (`MediaRequestIndicatorView`): a plus while it can be asked for, binoculars while it waits for
+    /// approval, and once it's approved, a ring filling as it downloads. Nil for an item on the server,
+    /// or once it's there.
+    public var requestIndicator: MediaRequestIndicator? {
+        requestStatus.flatMap { MediaRequestIndicator($0, kind: item.kind) }
+    }
+
+    /// What Request says and draws under the details of a platter of a movie beyond the server, as on its
+    /// full-screen card, which selecting the platter grows into: where asking for it has got to, for
+    /// `serverName`. An item on the server is there already.
+    public func requestActions(serverName: String) -> MovieRequestActions {
+        MovieRequestActions(status: requestStatus ?? .available, kind: item.kind, serverName: serverName)
+    }
+
+    /// Whether its request indicator shows: on a poster, while the labels are showing. A platter, and a
+    /// full-screen card's page, such as a suggestion's own, which offers Request, say it otherwise.
+    func showsRequestIndicator(in layer: ViewState) -> Bool {
+        requestIndicator != nil && form(in: layer) == .poster && showsLabels
+    }
+
+    // MARK: Logos
+
+    /// Finds the logo of a movie beyond the server, which the request service's answers leave out, from
+    /// TMDb (`MediaRequestUpdates.logo(for:)`): as the card warms up, or its details are prepared, and
+    /// only with a TMDb key, so a row of suggestions asks nothing until focus nears one. One known
+    /// already shows at once. One that arrives while the card's labels are away, as it moves, waits
+    /// until they're back, so nothing changes mid-motion; then its title gives way to it, which fades
+    /// in as a server's logo does once its image is in.
+    func findLogo() {
+        guard foundLogo == nil, waitingLogo == nil, findingLogo == nil, let requestUpdates, !item.hasImage(.logo) else { return }
+        if let known = requestUpdates.knownLogo(for: item) {
+            if let known { show(known) }
+            return
+        }
+        guard requestUpdates.canFindLogo(for: item) else { return }
+        let item = item
+        findingLogo = Task { [weak self] in
+            let found = await requestUpdates.logo(for: item)
+            guard let self, !Task.isCancelled else { return }
+            findingLogo = nil
+            if let found { show(found) }
+        }
+    }
+
+    /// Shows a logo found, unless the labels are away: then once they're back.
+    private func show(_ logo: String) {
+        if showsLabels {
+            foundLogo = logo
+        } else {
+            waitingLogo = logo
+        }
+    }
+
+    /// Shows the logo found while the labels were away, as they come back: in place before they fade
+    /// in, rather than changing with their fade.
+    private func showWaitingLogo() {
+        guard let waitingLogo else { return }
+        self.waitingLogo = nil
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { foundLogo = waitingLogo }
     }
 
     // MARK: Progress

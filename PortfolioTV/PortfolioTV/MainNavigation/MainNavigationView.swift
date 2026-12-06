@@ -105,6 +105,7 @@ struct MainNavigationView: View {
                                 isLeaving: page.isLeaving,
                                 destination: page.destination,
                                 openedFrom: page.openedFrom,
+                                request: page.request,
                                 onPlay: play
                             ) { action in
                                 viewModel.closeDetails(page.id, focusing: action)
@@ -124,6 +125,7 @@ struct MainNavigationView: View {
             }
         }
         .environment(\.isPlayerUp, isPlayerUp)
+        .environment(\.requestsServerName, currentProfile.serverName)
         .environment(\.hidesSpoilers, currentProfile.preferences?.hidesSpoilers ?? false)
         .environment(\.preparePlayback, PreparePlaybackAction(currentProfile))
         .environment(\.detailPages, DetailPagesAction(navigation: viewModel, profile: currentProfile))
@@ -144,10 +146,19 @@ struct MainNavigationView: View {
         }
         #if DEBUG
         .onAppear(perform: playTestVideoIfAsked)
+        .onAppear(perform: useSampleRequestsIfAsked)
         #endif
     }
 
     #if DEBUG
+    /// UI tests of the sample row of recommendations ask for a Seerr made believe, which offers an
+    /// admin's choices as they request a movie and takes requests: the sample session has no Seerr.
+    private func useSampleRequestsIfAsked() {
+        if ProcessInfo.processInfo.environment["PORTFOLIO_SAMPLE_REQUESTS"] != nil {
+            currentProfile.movieRequests.useSampleRequests()
+        }
+    }
+
     /// UI tests pass a test video's URL to play, so they can check playback without a server. The app
     /// itself only ever plays what its server sends.
     private func playTestVideoIfAsked() {
@@ -219,8 +230,10 @@ struct MainNavigationView: View {
     /// Plays `item` full screen, from the profile's server, from the beginning or resuming. A show plays
     /// its next episode (`CurrentProfileViewModel.nextEpisode(ofShow:)`), once the server has said which,
     /// resuming it if the user is partway through. `showDetails`, if given, shows its detail view behind
-    /// the player as it closes.
+    /// the player as it closes. A movie beyond the server, which Seerr suggested, doesn't play from it,
+    /// and nothing offers to play one.
     private func play(_ item: MediaItem, from start: PlaybackStart, showDetails: (() -> Void)?) {
+        guard item.isOnServer else { return }
         guard item.kind == .series else {
             present(item, from: start, showDetails: showDetails)
             return

@@ -158,4 +158,44 @@ struct JellyfinServerClientMediaTests {
 
         #expect(try await client.librariesLeftOutOfLatest(for: session) == ["kids", "4k"])
     }
+
+    @Test func givesEachCardItsTMDbIDFromItsProviderIDs() async throws {
+        var arrival = MockJellyfinServer.Item(name: "Arrival")
+        arrival.tmdbID = 329_865
+        let mock = MockJellyfinServer(items: [arrival, .init(name: "Home Video")])
+        let session = try await signIn(to: mock)
+
+        let items = try await client.recentlyAdded(for: session)
+
+        #expect(items.map(\.tmdbID) == [329_865, nil])
+        #expect(items.allSatisfy { $0.isOnServer })
+        #expect(try query(of: mock.requests.last).contains(URLQueryItem(name: "fields", value: "ProviderIds")))
+    }
+
+    @Test func listsTheTMDbIDsOfTheMoviesTheUserCanSee() async throws {
+        var arrival = MockJellyfinServer.Item(name: "Arrival")
+        arrival.tmdbID = 329_865
+        var dune = MockJellyfinServer.Item(name: "Dune")
+        dune.tmdbID = 438_631
+        let mock = MockJellyfinServer(items: [arrival, dune, .init(name: "Home Video")])
+        let session = try await signIn(to: mock)
+
+        // By each movie's identifier on the server, so a movie's own is found among them too.
+        #expect(try await client.movieTMDbIDs(for: session) == [arrival.id: 329_865, dune.id: 438_631])
+        let query = try query(of: mock.requests.last)
+        #expect(query.contains(URLQueryItem(name: "includeItemTypes", value: "Movie")))
+        #expect(query.contains(URLQueryItem(name: "hasTmdbId", value: "true")))
+        #expect(query.contains(URLQueryItem(name: "recursive", value: "true")))
+        // Only what it needs: no images or user data for a whole library.
+        #expect(query.contains(URLQueryItem(name: "enableImages", value: "false")))
+        #expect(query.contains(URLQueryItem(name: "enableUserData", value: "false")))
+    }
+
+    @Test func readsTheTMDbIDWhateverCaseItsProviderIsIn() {
+        #expect(tmdbProviderID(in: ["Tmdb": "603"]) == 603)
+        #expect(tmdbProviderID(in: ["tmdb": "603", "Imdb": "tt0133093"]) == 603)
+        #expect(tmdbProviderID(in: ["Imdb": "tt0133093"]) == nil)
+        #expect(tmdbProviderID(in: ["Tmdb": "not a number"]) == nil)
+        #expect(tmdbProviderID(in: nil) == nil)
+    }
 }
