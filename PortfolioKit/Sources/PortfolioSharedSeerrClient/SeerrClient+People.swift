@@ -19,16 +19,8 @@ extension SeerrClient {
         }
         var listed: Set<Int> = []
         return credited
-            .filter { $0.movie.map(Self.isOffered) ?? false }
+            .filter { $0.movie?.isOffered ?? false }
             .sorted { ($0.popularity ?? 0) > ($1.popularity ?? 0) }
             .compactMap { credit in listed.insert(credit.id).inserted ? credit.movie.map(MediaItem.init) : nil }
-    }
-
-    /// Whether `movie` is one to offer someone to ask for: Seerr hasn't seen it on its own media server,
-    /// hasn't blocklisted it, and it isn't adult. One requested already is, for its card to say where
-    /// that's got to.
-    private static func isOffered(_ movie: SeerrAPI.MovieResult) -> Bool {
-        movie.adult != true
-            && ![SeerrAPI.MediaInfo.available, SeerrAPI.MediaInfo.partiallyAvailable, SeerrAPI.MediaInfo.blocklisted].contains(movie.mediaInfo?.status)
     }
 }

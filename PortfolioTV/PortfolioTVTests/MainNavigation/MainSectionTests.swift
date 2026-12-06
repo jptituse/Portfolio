@@ -10,11 +10,12 @@ struct MainSectionTests {
         #expect(MainSection.home.title == "Home")
         #expect(MainSection.library(.kind(.tvShows)).title == "TV Shows")
         #expect(MainSection.library(.library(Library(id: "4k", name: "4K Movies", kind: .movies))).title == "4K Movies")
+        #expect(MainSection.discover.title == "Discover")
         #expect(MainSection.settings.title == "Settings")
     }
 
     @Test func givesEachSectionAnIcon() {
-        for section in [MainSection.search, .home, .library(.kind(.movies)), .settings] {
+        for section in [MainSection.search, .home, .library(.kind(.movies)), .discover, .settings] {
             #expect(!section.systemImage.isEmpty)
         }
     }

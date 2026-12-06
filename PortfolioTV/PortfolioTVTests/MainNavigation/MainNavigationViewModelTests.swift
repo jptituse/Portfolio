@@ -37,6 +37,53 @@ struct MainNavigationViewModelTests {
         #expect(viewModel.otherSections == [.library(.library(movies)), .library(.library(music)), .library(.library(movies4K)), .settings])
     }
 
+    // MARK: Discover
+
+    /// Whether Seerr is available to the profile, as a test sets it.
+    final class Seerr {
+        var isAvailable = false
+    }
+
+    @Test func listsDiscoverBelowTheSeparatorBeforeSettingsOnlyWhileSeerrIsAvailable() {
+        let seerr = Seerr()
+        let music = Library(id: "music", name: "Music", kind: .music)
+        let viewModel = MainNavigationViewModel(libraries: .preview(libraries: [music]), seerrIsAvailable: { seerr.isAvailable })
+        #expect(viewModel.otherSections == [.library(.library(music)), .settings])
+
+        seerr.isAvailable = true
+
+        #expect(viewModel.listsDiscover)
+        #expect(viewModel.otherSections == [.library(.library(music)), .discover, .settings])
+        #expect(!viewModel.mainSections.contains(.discover))
+    }
+
+    @Test func goesHomeAndLetsDiscoverGoOnceSeerrIsntAvailable() {
+        let seerr = Seerr()
+        seerr.isAvailable = true
+        let viewModel = MainNavigationViewModel(libraries: .preview(), seerrIsAvailable: { seerr.isAvailable })
+        viewModel.selection = .discover
+        #expect(viewModel.sectionsToKeep == [.home, .discover])
+
+        seerr.isAvailable = false
+        viewModel.discoverListingChanged()
+
+        #expect(viewModel.selection == .home)
+        #expect(viewModel.sectionsToKeep == [.home])
+        #expect(viewModel.otherSections == [.settings])
+    }
+
+    @Test func keepsTheSectionShowingWhenDiscoverIsListedAgain() {
+        let seerr = Seerr()
+        let viewModel = MainNavigationViewModel(libraries: .preview(), seerrIsAvailable: { seerr.isAvailable })
+        viewModel.selection = .settings
+
+        seerr.isAvailable = true
+        viewModel.discoverListingChanged()
+
+        #expect(viewModel.selection == .settings)
+        #expect(viewModel.otherSections == [.discover, .settings])
+    }
+
     @Test func keepsOnlyTheSectionsThatHaveBeenOpened() {
         let viewModel = viewModel()
         #expect(viewModel.sectionsToKeep == [.home])

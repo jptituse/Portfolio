@@ -19,12 +19,7 @@ extension SeerrClient {
         }
         var listed: Set<Int> = []
         return lists.flatMap { (try? $0.get()) ?? [] }
-            .filter { movie in
-                let status = movie.mediaInfo?.status
-                return movie.adult != true
-                    && ![SeerrAPI.MediaInfo.available, SeerrAPI.MediaInfo.partiallyAvailable, SeerrAPI.MediaInfo.blocklisted].contains(status)
-                    && listed.insert(movie.id).inserted
-            }
+            .filter { movie in movie.isOffered && listed.insert(movie.id).inserted }
             .map(MediaItem.init)
     }
 

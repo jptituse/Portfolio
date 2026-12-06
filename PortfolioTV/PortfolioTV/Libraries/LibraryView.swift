@@ -9,6 +9,9 @@ import SwiftUI
 /// the sidebar item showing; Back from the sidebar items brings in the sidebar, as usual. The library
 /// loads again each time it's shown, and as the app comes back from the background, the grid waiting
 /// while a card has grown out of it.
+///
+/// Discover is laid out as one, with Seerr's lists of movies beyond the server, whose posters grow to
+/// full screen as any, with Request and Information in place of a card's actions.
 struct LibraryView: View {
     let viewModel: LibraryViewModel
     /// Whether this library is the section on screen. Sections stay alive while another one shows.

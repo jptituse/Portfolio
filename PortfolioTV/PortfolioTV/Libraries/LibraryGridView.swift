@@ -70,6 +70,8 @@ struct LibraryGridView: View {
                     .focused(focus, equals: .poster(item.id))
                     .accessibilityIdentifier("library.poster")
                     .accessibilityLabel(item.name)
+                    // "Request Movie", "Requested" and the like, for a movie beyond the server, as its poster says.
+                    .accessibilityValue(viewModel.card(for: item).requestLabel ?? "")
                     .onAppear { viewModel.itemAppeared(item) }
                 }
             }
