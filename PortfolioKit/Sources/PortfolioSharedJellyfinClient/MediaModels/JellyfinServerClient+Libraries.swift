@@ -74,6 +74,9 @@ extension JellyfinServerClient {
             parameters.genreIDs = [genre.id]
             parameters.sortBy = [.sortName]
             parameters.sortOrder = [.ascending]
+        case .discover:
+            // A request service's movies beyond the server, which has none of them.
+            return MediaItemPage(items: [], startIndex: startIndex, totalCount: 0)
         }
         let result = try await perform(.request) {
             try await makeClient(url: session.server.url, accessToken: session.accessToken)

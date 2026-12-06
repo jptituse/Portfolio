@@ -7,7 +7,8 @@ import SwiftUI
 /// and people's pages open over the section.
 ///
 /// The sidebar lists Search and Home, then an entry for each standard kind of library the profile
-/// has (Movies, TV Shows and so on), then a separator, then libraries on their own, and Settings last.
+/// has (Movies, TV Shows and so on), then a separator, then libraries on their own, Discover while Seerr
+/// is available to the profile, and Settings last.
 @MainActor
 @Observable
 final class MainNavigationViewModel {
@@ -27,9 +28,13 @@ final class MainNavigationViewModel {
 
     /// The sections opened so far, in the order they were.
     private var openedSections: [MainSection] = [.home]
+    /// Whether Seerr is available to the profile, signed in and on, for the sidebar to list Discover.
+    /// Read as the sidebar is drawn, so it follows the sign-in and Settings as they change.
+    @ObservationIgnored private let seerrIsAvailable: () -> Bool
 
-    init(libraries: LibrariesViewModel) {
+    init(libraries: LibrariesViewModel, seerrIsAvailable: @escaping () -> Bool = { false }) {
         self.libraries = libraries
+        self.seerrIsAvailable = seerrIsAvailable
     }
 
     /// The sections above the separator: Search, Home, and the standard kinds of library.
@@ -37,9 +42,24 @@ final class MainNavigationViewModel {
         [.search, .home] + libraries.standard.map(MainSection.library)
     }
 
-    /// The sections below the separator: libraries on their own, and Settings.
+    /// The sections below the separator: libraries on their own, Discover while it's listed, and
+    /// Settings.
     var otherSections: [MainSection] {
-        libraries.special.map(MainSection.library) + [.settings]
+        libraries.special.map(MainSection.library) + (listsDiscover ? [.discover] : []) + [.settings]
+    }
+
+    /// Whether the sidebar lists Discover: only while Seerr is available to the profile.
+    var listsDiscover: Bool {
+        seerrIsAvailable()
+    }
+
+    /// Discover was listed or stopped being, as Seerr was turned on or off for the profile, or the profile
+    /// signed in to it or out. Gone, its view is let go of rather than kept alive hidden, and if it was
+    /// showing, Home shows in its place.
+    func discoverListingChanged() {
+        guard !listsDiscover else { return }
+        openedSections.removeAll { $0 == .discover }
+        if selection == .discover { selection = .home }
     }
 
     /// The sections to keep alive: each one opened so far, so moving between them keeps your place.

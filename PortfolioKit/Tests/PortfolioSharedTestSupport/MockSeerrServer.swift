@@ -60,9 +60,11 @@ public final class MockSeerrServer: Sendable {
         /// in order.
         public var recommendations: [Int] = []
         public var similar: [Int] = []
-        /// TMDb's measure of how much people are looking at it lately, by which someone's movies are
-        /// ordered.
-        public var popularity: Double?
+        /// How popular it is on TMDb, which orders the lists to discover (`MockSeerrServer+Discover`) and
+        /// the movies someone is credited on.
+        public var popularity = 0.0
+        /// Where it is among the movies trending today, from 1, if it's one of them.
+        public var trendingRank: Int?
 
         public init(id: Int, title: String, posterPath: String? = nil, backdropPath: String? = nil, releaseDate: String? = Movie.releasedLongAgo) {
             self.id = id
@@ -310,6 +312,8 @@ public final class MockSeerrServer: Sendable {
         }
         let parts = route.split(separator: "/").map(String.init)
         switch (method, parts.first, parts.count) {
+        case ("GET", "discover", _), ("GET", "genres", _):
+            return discover(parts, request)
         case ("GET", "auth", 2) where parts[1] == "me":
             return Response(status: 200, json: userJSON(user))
         case ("GET", "movie", 2):
@@ -440,7 +444,7 @@ public final class MockSeerrServer: Sendable {
     }
 
     /// `MovieResult`, as Seerr lists a movie, with its media's status if Seerr has a record of it.
-    private func resultJSON(_ movie: Movie) -> [String: Any] {
+    func resultJSON(_ movie: Movie) -> [String: Any] {
         var json: [String: Any] = [
             "id": movie.id,
             "mediaType": "movie",
@@ -454,7 +458,7 @@ public final class MockSeerrServer: Sendable {
         json["overview"] = movie.overview ?? ""
         json["releaseDate"] = movie.releaseDate ?? ""
         json["voteAverage"] = movie.voteAverage ?? 0
-        json["popularity"] = movie.popularity ?? 0
+        json["popularity"] = movie.popularity
         json["mediaInfo"] = movie.mediaStatus == nil && movie.mediaStatus4k == nil ? nil : mediaInfoJSON(movie)
         return json
     }

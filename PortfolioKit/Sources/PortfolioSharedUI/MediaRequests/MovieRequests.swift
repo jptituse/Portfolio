@@ -141,10 +141,10 @@ public final class MovieRequests {
         }
     }
 
-    /// `suggestions`, once `updates` has where asking for each has got to.
-    private func recorded(_ suggestions: [MediaItem]) -> [MediaItem] {
-        updates.record(suggestions)
-        return suggestions
+    /// `movies`, from one of Seerr's lists, once `updates` has where asking for each has got to.
+    func recorded(_ movies: [MediaItem]) -> [MediaItem] {
+        updates.record(movies)
+        return movies
     }
 
     /// Asks the server which movies it has, unless that's known, without waiting for the answer: so
@@ -163,7 +163,7 @@ public final class MovieRequests {
     }
 
     /// Of `suggested`, up to `limit` of those whose TMDb IDs aren't among `onServer`.
-    private static func leavingOut(_ onServer: Set<Int>, from suggested: [MediaItem], limit: Int) -> [MediaItem] {
+    static func leavingOut(_ onServer: Set<Int>, from suggested: [MediaItem], limit: Int) -> [MediaItem] {
         Array(suggested.filter { $0.tmdbID.map { !onServer.contains($0) } ?? false }.prefix(limit))
     }
 
@@ -292,7 +292,7 @@ public final class MovieRequests {
 
     /// The TMDb IDs of the movies the profile can see on their server, by each movie's identifier there.
     /// One that couldn't be found out is asked again next time.
-    private func serverMovieIDs() async throws -> [MediaItem.ID: Int] {
+    func serverMovieIDs() async throws -> [MediaItem.ID: Int] {
         guard let finding = findingServerMovies() else { throw JellyfinError.unauthorized }
         do {
             return try await finding.value

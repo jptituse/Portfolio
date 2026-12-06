@@ -7,8 +7,9 @@ import UIKit
 /// The open profile's app: a full-height sidebar, with the profile at the top and the top-level
 /// sections below, over the section on screen. The profile's libraries join the sidebar once they've
 /// loaded: one entry per standard kind, then, below a separator, libraries on their own and Settings. The app opens with the sidebar hidden and focus on the
-/// content. Left or Menu brings the sidebar in over the content, and moving back into the content
-/// dismisses it. Each section has its own navigation stack, so moving between sections keeps your
+/// content. Discover, movies beyond the server from Seerr, laid out as a library, joins them before
+/// Settings while Seerr is available to the profile. Left or Menu brings the sidebar in over the
+/// content, and moving back into the content dismisses it. Each section has its own navigation stack, so moving between sections keeps your
 /// place in each. Play anywhere plays full screen over all of it.
 ///
 /// Other apps and the server's dashboard can control it as well (`RemoteControlViewModel`), from when
@@ -23,6 +24,8 @@ struct MainNavigationView: View {
     @State private var home: HomeViewModel
     @State private var search: SearchViewModel
     @State private var settings: SettingsViewModel
+    /// Discover, kept while the profile is open, even while the sidebar doesn't list it.
+    @State private var discover: LibraryViewModel
     /// What's playing, while something is.
     @State private var player: PlayerViewModel?
     /// Shows what's playing's detail view behind the player as it closes, when it didn't open from there.
@@ -43,11 +46,35 @@ struct MainNavigationView: View {
     ) {
         self.currentProfile = currentProfile
         self.makePlaybackEngine = makePlaybackEngine
-        _viewModel = State(initialValue: MainNavigationViewModel(libraries: currentProfile.makeLibrariesViewModel()))
+        _viewModel = State(initialValue: MainNavigationViewModel(
+            libraries: currentProfile.makeLibrariesViewModel(),
+            seerrIsAvailable: Self.seerrIsAvailable(to: currentProfile)
+        ))
         _home = State(initialValue: currentProfile.makeHomeViewModel())
         _search = State(initialValue: currentProfile.makeSearchViewModel())
         _settings = State(initialValue: currentProfile.makeSettingsViewModel(engine: playbackEngine))
+        _discover = State(initialValue: Self.makeDiscover(for: currentProfile))
     }
+
+    /// Whether Seerr is available to the profile, signed in and on, for the sidebar to list Discover.
+    private static func seerrIsAvailable(to currentProfile: CurrentProfileViewModel) -> () -> Bool {
+        #if DEBUG
+        if showsSampleDiscover { return { true } }
+        #endif
+        return { [movieRequests = currentProfile.movieRequests] in movieRequests.isAvailable }
+    }
+
+    private static func makeDiscover(for currentProfile: CurrentProfileViewModel) -> LibraryViewModel {
+        #if DEBUG
+        if showsSampleDiscover { return .sampleDiscover() }
+        #endif
+        return currentProfile.makeDiscoverViewModel()
+    }
+
+    #if DEBUG
+    /// UI tests ask for Discover with sample movies beyond the server, without a Seerr.
+    private static let showsSampleDiscover = ProcessInfo.processInfo.environment["PORTFOLIO_SAMPLE_DISCOVER"] != nil
+    #endif
 
     var body: some View {
         NavigationSplitView(columnVisibility: $viewModel.columnVisibility) {
@@ -144,6 +171,8 @@ struct MainNavigationView: View {
         .onChange(of: currentProfile.remoteControl.playRequest) { _, request in
             if let request { play(asked: request) }
         }
+        // Seerr turned off or signed out takes Discover away, and Home shows if it was showing.
+        .onChange(of: viewModel.listsDiscover) { viewModel.discoverListingChanged() }
         #if DEBUG
         .onAppear(perform: playTestVideoIfAsked)
         .onAppear(perform: useSampleRequestsIfAsked)
@@ -313,6 +342,7 @@ struct MainNavigationView: View {
         switch section {
         case .home: HomeView(viewModel: home, isShowing: isShowing, onPlay: play)
         case .library(let scope): LibraryView(viewModel: viewModel.libraries.viewModel(for: scope), isShowing: isShowing, onPlay: play)
+        case .discover: LibraryView(viewModel: discover, isShowing: isShowing, onPlay: play)
         case .search: SearchView(viewModel: search, isShowing: isShowing, onPlay: play)
         case .settings: SettingsView(viewModel: settings)
         }

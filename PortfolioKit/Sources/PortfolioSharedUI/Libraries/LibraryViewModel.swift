@@ -6,7 +6,9 @@ import PortfolioSharedJellyfinClient
 import SwiftUI
 
 /// One library view: its sidebar items (Recently Added, all its items, and its genres) and a grid of
-/// the chosen sidebar item's items, which loads a page at a time as someone scrolls down.
+/// the chosen sidebar item's items, which loads a page at a time as someone scrolls down. Discover is
+/// laid out as one, with Seerr's lists of movies beyond the server in place of a library's
+/// (`LibrarySource`).
 ///
 /// The grid follows focus on the sidebar items, once focus has rested on one for a moment
 /// (`settleDelay`), so passing over sidebar items doesn't swap the grid back and forth. To make
@@ -22,24 +24,23 @@ import SwiftUI
 @MainActor
 @Observable
 public final class LibraryViewModel {
-    public let scope: LibraryScope
     /// The genres there are sidebar items for, by name.
     public private(set) var genres: [Genre] = []
     /// The sidebar item whose grid is showing.
-    public private(set) var shownSidebarItem: LibrarySidebarItem = .recentlyAdded
+    public private(set) var shownSidebarItem: LibrarySidebarItem
     /// The sidebar item chosen last: the one showing, or the one about to once it has loaded.
-    public private(set) var chosenSidebarItem: LibrarySidebarItem = .recentlyAdded
+    public private(set) var chosenSidebarItem: LibrarySidebarItem
     /// Why the grid couldn't be loaded.
     public private(set) var failure: String?
-    /// Where the items' artwork comes from: the profile's server.
+    /// Where the items' artwork comes from: the profile's server, or TMDb's for Seerr's movies.
     public let images: (any MediaImageResolver)?
 
     /// Each sidebar item's items loaded so far, and how many it has in all.
     private var loaded: [LibrarySidebarItem: LoadedItems] = [:]
 
-    @ObservationIgnored private let client: JellyfinServerClient
-    @ObservationIgnored private let session: UserSession?
+    @ObservationIgnored private let source: any LibrarySource
     @ObservationIgnored private let userDataUpdates: UserDataUpdates?
+    @ObservationIgnored private let requestUpdates: MediaRequestUpdates?
     @ObservationIgnored private let pipeline: ImagePipeline
     @ObservationIgnored private let settleDelay: Duration
     @ObservationIgnored private let firstPageSize: Int
@@ -76,9 +77,21 @@ public final class LibraryViewModel {
     private struct LoadedItems: Equatable {
         var items: [MediaItem]
         var totalCount: Int
+        /// Where the next page starts: past the items, and past any the source left out of them.
+        var nextIndex: Int
+
+        init(_ page: MediaItemPage) {
+            items = page.items
+            totalCount = page.totalCount
+            nextIndex = page.nextIndex
+        }
+
+        /// Whether the sidebar item has more to load.
+        var hasMore: Bool { nextIndex < totalCount }
     }
 
-    init(
+    /// One of the profile's libraries on their server, or every library of a kind together (`scope`).
+    convenience init(
         scope: LibraryScope,
         client: JellyfinServerClient,
         session: UserSession?,
@@ -89,34 +102,58 @@ public final class LibraryViewModel {
         pageSize: Int = 60,
         refreshAfter: Duration = .seconds(10)
     ) {
-        self.scope = scope
-        self.client = client
-        self.session = session
+        self.init(
+            source: ServerLibrarySource(scope: scope, client: client, session: session),
+            userDataUpdates: userDataUpdates,
+            pipeline: pipeline,
+            settleDelay: settleDelay,
+            firstPageSize: firstPageSize,
+            pageSize: pageSize,
+            refreshAfter: refreshAfter
+        )
+    }
+
+    /// What `source` lists, starting on its first sidebar item.
+    ///
+    /// - Parameter requestUpdates: where asking for movies beyond the server has got to since they
+    ///   loaded, for Discover's posters: a request made from a movie's card turns its poster to
+    ///   "Requested" in place.
+    init(
+        source: any LibrarySource,
+        userDataUpdates: UserDataUpdates? = nil,
+        requestUpdates: MediaRequestUpdates? = nil,
+        pipeline: ImagePipeline = .shared,
+        settleDelay: Duration = .milliseconds(100),
+        firstPageSize: Int = 24,
+        pageSize: Int = 60,
+        refreshAfter: Duration = .seconds(10)
+    ) {
+        self.source = source
         self.userDataUpdates = userDataUpdates
+        self.requestUpdates = requestUpdates
         self.pipeline = pipeline
         self.settleDelay = settleDelay
         self.firstPageSize = firstPageSize
         self.pageSize = pageSize
         self.refreshAfter = refreshAfter
-        images = session.map { JellyfinImageResolver(server: $0.server) }
+        images = source.images
+        let first = source.mainSidebarItems.first ?? .all
+        shownSidebarItem = first
+        chosenSidebarItem = first
     }
 
     // MARK: What it shows
 
-    public var title: String { scope.title }
+    public var title: String { source.title }
 
     /// The sidebar items before the genres.
-    public var mainSidebarItems: [LibrarySidebarItem] { [.recentlyAdded, .all] }
+    public var mainSidebarItems: [LibrarySidebarItem] { source.mainSidebarItems }
 
     /// Every sidebar item, in order.
     private var allSidebarItems: [LibrarySidebarItem] { mainSidebarItems + genres.map(LibrarySidebarItem.genre) }
 
     public func title(of sidebarItem: LibrarySidebarItem) -> String {
-        switch sidebarItem {
-        case .recentlyAdded: String(localized: "Recently Added")
-        case .all: String(localized: "All \(scope.kind.pluralName)")
-        case .genre(let genre): genre.name
-        }
+        sidebarItem.title(in: source.kind)
     }
 
     /// The items of the sidebar item showing, as far as they've loaded.
@@ -137,7 +174,7 @@ public final class LibraryViewModel {
     }
 
     /// The shape of the grid's posters, width over height, which suits the library's kind.
-    public var posterAspectRatio: Double { scope.kind.posterAspectRatio }
+    public var posterAspectRatio: Double { source.kind.posterAspectRatio }
 
     // MARK: Loading
 
@@ -198,26 +235,27 @@ public final class LibraryViewModel {
     public func itemAppeared(_ item: MediaItem) {
         let sidebarItem = shownSidebarItem
         guard nextPageLoad == nil,
-            let current = loaded[sidebarItem], current.items.count < current.totalCount,
+            let current = loaded[sidebarItem], current.hasMore,
             let index = current.items.firstIndex(where: { $0.id == item.id }),
             index >= current.items.count - Self.prefetchDistance else {
             return
         }
-        let start = current.items.count
+        let start = current.nextIndex
         loadNumber += 1
         let number = loadNumber
         let task = Task {
             defer { if nextPageLoad?.number == number { nextPageLoad = nil } }
-            guard let session,
-                let page = try? await client.items(sidebarItem, in: scope, startIndex: start, limit: pageSize, for: session),
+            guard let page = try? await source.items(sidebarItem, startIndex: start, limit: pageSize),
                 // Unless the sidebar item has started over meanwhile.
-                var updated = loaded[sidebarItem], updated.items.count == start else {
+                var updated = loaded[sidebarItem], updated.nextIndex == start else {
                 return
             }
             let known = Set(updated.items.map(\.id))
             updated.items += page.items.filter { !known.contains($0.id) }
-            // A server that runs out early has no more to give.
-            updated.totalCount = page.items.isEmpty ? updated.items.count : page.totalCount
+            updated.nextIndex = page.nextIndex
+            // A server that runs out early has no more to give, nor has Seerr once it has left out a few
+            // pages' worth on end.
+            updated.totalCount = page.items.isEmpty ? updated.nextIndex : page.totalCount
             loaded[sidebarItem] = updated
         }
         nextPageLoad = (number, task)
@@ -254,14 +292,13 @@ public final class LibraryViewModel {
     }
 
     private func performFirstPageLoad(of sidebarItem: LibrarySidebarItem) async {
-        guard let session else { return }
         do {
-            let page = try await client.items(sidebarItem, in: scope, startIndex: 0, limit: firstPageSize, for: session)
+            let page = try await source.items(sidebarItem, startIndex: 0, limit: firstPageSize)
             loadedAt[sidebarItem] = .now
             if sidebarItem == chosenSidebarItem || nearbySidebarItems.contains(sidebarItem) {
                 warmPosters(of: page.items)
             }
-            let fresh = LoadedItems(items: page.items, totalCount: page.totalCount)
+            let fresh = LoadedItems(page)
             if holdsItems, loaded[sidebarItem] != nil {
                 heldFirstPages[sidebarItem] = fresh
             } else {
@@ -275,7 +312,7 @@ public final class LibraryViewModel {
             // A sidebar item already loaded keeps what it has.
             guard sidebarItem == chosenSidebarItem, loaded[sidebarItem] == nil else { return }
             shownSidebarItem = sidebarItem
-            failure = LoadingFailure.message(for: error, server: session.server.name, activity: "loading this library")
+            failure = source.failureMessage(for: error)
         }
     }
 
@@ -284,8 +321,10 @@ public final class LibraryViewModel {
     /// does the grid's place. Anything new, or fewer items than have loaded, starts the sidebar item over
     /// from that page. Cards made already show the items as they are now.
     private func take(_ firstPage: LoadedItems, for sidebarItem: LibrarySidebarItem) {
-        if var updated = loaded[sidebarItem], !firstPage.items.isEmpty, firstPage.totalCount >= updated.items.count,
+        if var updated = loaded[sidebarItem], !firstPage.items.isEmpty, firstPage.totalCount >= updated.nextIndex,
             updated.items.prefix(firstPage.items.count).map(\.id) == firstPage.items.map(\.id) {
+            // Without later pages, the next starts where this one says.
+            if updated.items.count == firstPage.items.count { updated.nextIndex = firstPage.nextIndex }
             updated.items.replaceSubrange(0..<firstPage.items.count, with: firstPage.items)
             updated.totalCount = firstPage.totalCount
             if updated != loaded[sidebarItem] { loaded[sidebarItem] = updated }
@@ -300,7 +339,7 @@ public final class LibraryViewModel {
     private func loadGenres() async {
         if let genresLoad { return await genresLoad.value }
         let load = Task {
-            if let session, let genres = try? await client.genres(in: scope, for: session), genres != self.genres {
+            if let genres = try? await source.genres(), genres != self.genres {
                 self.genres = genres
             }
             genresLoad = nil
@@ -352,7 +391,7 @@ public final class LibraryViewModel {
     /// An item's poster in the grid.
     public func card(for item: MediaItem) -> MediaCardViewModel {
         if let card = cards[item.id] { return card }
-        let card = MediaCardViewModel(item: item, images: images, userDataUpdates: userDataUpdates)
+        let card = MediaCardViewModel(item: item, images: images, userDataUpdates: userDataUpdates, requestUpdates: requestUpdates)
         setArtworkSizes(of: card)
         cards[item.id] = card
         return card

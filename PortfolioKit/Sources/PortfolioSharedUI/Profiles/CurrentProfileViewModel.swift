@@ -139,6 +139,20 @@ public final class CurrentProfileViewModel {
         LibrariesViewModel(client: client, session: sessionManager.state.session, userDataUpdates: userDataUpdates)
     }
 
+    /// Discover: movies beyond the profile's server to find and request, from Seerr's lists and genres,
+    /// laid out as a library, for the sidebar to list while Seerr is available to the profile
+    /// (`movieRequests.isAvailable`). Each list's first page is one of Seerr's, so showing it asks Seerr
+    /// for a page of each list and genre. Its posters say where asking for each has got to as Seerr last
+    /// said (`movieRequests.updates`), as Home's do.
+    public func makeDiscoverViewModel() -> LibraryViewModel {
+        LibraryViewModel(
+            source: DiscoverSource(requests: movieRequests, serverName: sessionManager.state.session?.server.name ?? "The server"),
+            requestUpdates: movieRequests.updates,
+            firstPageSize: SeerrClient.moviesPerPage,
+            pageSize: 2 * SeerrClient.moviesPerPage
+        )
+    }
+
     /// Asks the profile's server for what `card`'s item's page shows beyond the card, once its full-screen
     /// actions are in use, so the card shows its format badges and credits, and its page opens on them.
     /// A movie beyond the server, which Seerr suggested, has none there, and nothing is asked of the

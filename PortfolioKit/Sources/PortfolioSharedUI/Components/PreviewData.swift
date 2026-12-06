@@ -142,4 +142,33 @@ extension HomeViewModel {
         HomeViewModel(client: .preview, session: .preview)
     }
 }
+
+extension LibraryViewModel {
+    /// Discover, for previews and UI tests without a Seerr: every list and genre the sample movies
+    /// beyond the server, each growing to full screen with Request.
+    public static func sampleDiscover() -> LibraryViewModel {
+        LibraryViewModel(source: SampleDiscoverSource())
+    }
+}
+
+/// Discover's lists and genres, each the sample movies beyond the server, with no artwork.
+private struct SampleDiscoverSource: LibrarySource {
+    var title: String { String(localized: "Discover") }
+    var kind: Library.Kind { .movies }
+    var mainSidebarItems: [LibrarySidebarItem] { DiscoverList.allCases.map(LibrarySidebarItem.discover) }
+    var images: (any MediaImageResolver)? { nil }
+
+    func genres() async throws -> [Genre] {
+        [Genre(id: "18", name: "Drama"), Genre(id: "878", name: "Science Fiction")]
+    }
+
+    func items(_ sidebarItem: LibrarySidebarItem, startIndex: Int, limit: Int) async throws -> MediaItemPage {
+        let movies = Array(MediaItem.sampleSuggestions.dropFirst(startIndex).prefix(limit))
+        return MediaItemPage(items: movies, startIndex: startIndex, totalCount: MediaItem.sampleSuggestions.count)
+    }
+
+    func failureMessage(for error: any Error) -> String {
+        error.localizedDescription
+    }
+}
 #endif
