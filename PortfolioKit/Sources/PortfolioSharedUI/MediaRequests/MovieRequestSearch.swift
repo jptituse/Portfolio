@@ -1,0 +1,45 @@
+import Foundation
+import PortfolioShared
+
+/// What Search asks of the request service, as the open profile: whether it's available to them, and what
+/// it finds for what's typed: titles beyond the server, which they can request, and titles on the server
+/// it found too. The profile's own is Seerr's, through their sign-in (`MovieRequests.searching`).
+struct MovieRequestSearch: Sendable {
+    /// What the service found for a term.
+    struct Found: Equatable, Sendable {
+        /// The titles beyond the server whose titles match, the best matches first, marked as not on the
+        /// server (`MediaItem.isOnServer`).
+        var beyondServer: [MediaItem] = []
+        /// The titles on the server it found, as the server has them, in the same order: those the
+        /// server's own search may have missed, such as one TMDb knows by another title. None of them is
+        /// among `beyondServer`.
+        var onServer: [MediaItem] = []
+    }
+
+    /// Whether it finds anything for the profile: Seerr connected for their server, signed in, and on.
+    /// Read while it's observed, so what it found goes once it isn't.
+    var isAvailable: @MainActor @Sendable () -> Bool
+    /// Starts finding what a search needs besides, such as what's on the server, without waiting for it.
+    var prepare: @MainActor @Sendable () -> Void
+    /// What it finds for a term.
+    var find: @MainActor @Sendable (_ term: String) async throws -> Found
+    /// Where the titles beyond the server have their images.
+    var images: any MediaImageResolver
+    /// Where asking for each title it finds has got to, as the service last said, which their posters show
+    /// over what they were found with: requesting one from its card turns its poster to "Requested" in
+    /// place. Without it, they show what they were found with.
+    var updates: MediaRequestUpdates? = nil
+}
+
+extension MovieRequests {
+    /// The profile's titles beyond the server in Seerr, as Search asks for them.
+    var searching: MovieRequestSearch {
+        MovieRequestSearch(
+            isAvailable: { [self] in isAvailable },
+            prepare: { [self] in prepareSearch() },
+            find: { [self] in try await titles(matching: $0) },
+            images: images,
+            updates: updates
+        )
+    }
+}

@@ -10,6 +10,7 @@ extension JellyfinServerClient {
     ///   `rowLimit` episodes and people besides.
     /// - A kind: up to `limit` of it.
     /// - A genre: up to `limit` movies, shows, music videos and collections in it.
+    /// - Beyond the server: nothing, without asking, since the server has none of it.
     ///
     /// The server puts the items whose titles match best first, from 10.10 on: the title itself, then
     /// titles starting with it as a word, then titles starting with it. It lists people by name, so
@@ -49,6 +50,8 @@ extension JellyfinServerClient {
             return try await SearchResults(people: people(matching: term, limit: limit, session: session))
         case .genre(let genre):
             return try await SearchResults(items: items(matching: term, of: Self.searchedMedia, in: genre, limit: limit, session: session))
+        case .beyondServer:
+            return SearchResults()
         }
     }
 
@@ -84,7 +87,7 @@ extension JellyfinServerClient {
         case .musicVideos: [.musicVideo]
         case .collections: [.boxSet]
         case .episodes: [.episode]
-        case .topResults, .people, .genre: searchedMedia
+        case .topResults, .people, .beyondServer, .genre: searchedMedia
         }
     }
 

@@ -25,6 +25,10 @@ public final class MovieRequests {
     /// The TMDb IDs of the movies the profile can see on their server, by each movie's identifier there,
     /// asked at most every `serverMoviesLifetime` and shared by whoever asks meanwhile.
     private var serverMovies: (asked: ContinuousClock.Instant, finding: Task<[MediaItem.ID: Int], any Error>)?
+    /// What the server last said it has, which stands while it's asked again.
+    private var knownServerMovies: [MediaItem.ID: Int]?
+    /// How long what's on the server is taken as known: a movie added since is suggested meanwhile.
+    var serverMoviesLifetime = Duration.seconds(300)
     /// Signing in to Seerr again, once it has let the profile's sign-in go, shared by whoever finds that
     /// out meanwhile, such as each of Home's rows at once. It isn't the caller's, so a row cut short
     /// doesn't cut it short: the next ask has the new sign-in.
@@ -45,6 +49,9 @@ public final class MovieRequests {
     /// Whether it makes believe a Seerr offers choices and takes requests, for UI tests.
     var usesSampleRequests = false
     #endif
+    /// TMDb's movie genres, as Seerr names them, which name the genres of the movies Search finds
+    /// (`MovieRequests+Search.swift`), once Seerr has said.
+    var searchGenres: [Genre]?
 
     init(accounts: SeerrAccounts, client: JellyfinServerClient, sessionManager: SessionManager, preferences: ProfilePreferences?) {
         self.accounts = accounts
@@ -268,12 +275,15 @@ public final class MovieRequests {
     }
 
     /// A sign-in in place of `expired`, which Seerr has let go of: one made meanwhile, else one made
-    /// now, shared by whoever else asks while it's made.
+    /// now, shared by whoever else asks while it's made. Waiting for it stops at a cancel, while it goes
+    /// on for the others.
     private func renewed(_ expired: SeerrSession, for profile: ProfileID) async throws -> SeerrSession {
         if let current = accounts.session(for: profile), current != expired { return current }
-        if let renewing { return try await renewing.value }
+        if let renewing { return try await renewing.valueUnlessCancelled }
         guard let jellyfin = sessionManager.state.session else { throw SeerrError.signedOut }
-        let renewal = Task { [accounts, client] in
+        let renewal = Task { [weak self, accounts, client] in
+            // Shared until it's made, whoever stops waiting for it.
+            defer { self?.renewing = nil }
             do {
                 return try await accounts.signIn(as: jellyfin, jellyfin: client)
             } catch is CancellationError {
@@ -286,43 +296,47 @@ public final class MovieRequests {
             }
         }
         renewing = renewal
-        defer { if renewing == renewal { renewing = nil } }
-        return try await renewal.value
+        return try await renewal.valueUnlessCancelled
     }
 
-    /// The TMDb IDs of the movies the profile can see on their server, by each movie's identifier there.
-    /// One that couldn't be found out is asked again next time.
+    /// The TMDb IDs of the movies the profile can see on their server, by each movie's identifier there:
+    /// what the server last said, which stands while it's asked again once `serverMoviesLifetime` has
+    /// passed, else what it says now. Waiting for that stops at a cancel, while it goes on for whoever else
+    /// waits. One that couldn't be found out is asked again next time.
     func serverMovieIDs() async throws -> [MediaItem.ID: Int] {
         guard let finding = findingServerMovies() else { throw JellyfinError.unauthorized }
-        do {
-            return try await finding.value
-        } catch {
-            if serverMovies?.finding == finding { serverMovies = nil }
-            throw error
-        }
+        if let knownServerMovies { return knownServerMovies }
+        return try await finding.valueUnlessCancelled
     }
 
     /// Finding out which movies are on the server: as asked within `serverMoviesLifetime`, else asked
     /// now. Nil without a profile open.
     private func findingServerMovies() -> Task<[MediaItem.ID: Int], any Error>? {
         let now = ContinuousClock.now
-        if let serverMovies, now - serverMovies.asked < Self.serverMoviesLifetime {
+        if let serverMovies, now - serverMovies.asked < serverMoviesLifetime {
             return serverMovies.finding
         }
         guard let session = sessionManager.state.session else { return nil }
-        let finding = Task { [client] in try await client.movieTMDbIDs(for: session) }
+        let finding = Task { [weak self, client] in
+            do {
+                let found = try await client.movieTMDbIDs(for: session)
+                self?.knownServerMovies = found
+                return found
+            } catch {
+                // Asked again next time.
+                if self?.serverMovies?.asked == now { self?.serverMovies = nil }
+                throw error
+            }
+        }
         serverMovies = (now, finding)
         return finding
     }
-
-    /// How long what's on the server is taken as known: a movie added since is suggested meanwhile.
-    static let serverMoviesLifetime = Duration.seconds(300)
 }
 
 /// Finds the images of items on the server with the server's resolver, and of movies Seerr suggested
-/// with TMDb's. People's pictures are the server's: only a suggestion's own page, which draws with
-/// TMDb's resolver alone, shows Seerr's people.
-private struct MixedImageResolver: MediaImageResolver {
+/// or found with TMDb's. People's pictures are the server's: only a suggestion's own page, which draws
+/// with TMDb's resolver alone, shows Seerr's people.
+struct MixedImageResolver: MediaImageResolver {
     let server: any MediaImageResolver
     let suggestions: any MediaImageResolver
 

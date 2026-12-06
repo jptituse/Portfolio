@@ -111,6 +111,41 @@ struct MovieRequestsTests {
         #expect(jellyfin.requests.filter { $0.url?.path == "/Items" && $0.url?.query?.contains("hasTmdbId=true") == true }.count == 1)
     }
 
+    @Test func usesWhatTheServerLastSaidItHasWhileItsAskedAgain() async throws {
+        let server = makeSeerr()
+        let profile = try await movieRequests(seerr: server)
+        let known = try await profile.movieRequests.serverMovieIDs()
+        profile.movieRequests.serverMoviesLifetime = .zero
+        jellyfin.hold("/Items", query: Self.serverMoviesQuery)
+
+        // At once, though the server is slow to say again.
+        #expect(try await profile.movieRequests.serverMovieIDs() == known)
+
+        for _ in 0..<300 where jellyfin.heldRequests(for: "/Items", query: Self.serverMoviesQuery) == 0 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(jellyfin.heldRequests(for: "/Items", query: Self.serverMoviesQuery) == 1, "It should be asked again meanwhile")
+        jellyfin.release("/Items", query: Self.serverMoviesQuery)
+    }
+
+    @Test func stopsWaitingForWhatsOnTheServerAtACancelWhileItsStillAsked() async throws {
+        let server = makeSeerr()
+        let profile = try await movieRequests(seerr: server)
+        jellyfin.hold("/Items", query: Self.serverMoviesQuery)
+        let waiting = Task { try await profile.movieRequests.serverMovieIDs() }
+        for _ in 0..<300 where jellyfin.heldRequests(for: "/Items", query: Self.serverMoviesQuery) == 0 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+
+        waiting.cancel()
+
+        await #expect(throws: CancellationError.self) { try await waiting.value }
+        // What the server says once it does is kept, for whoever asks next.
+        jellyfin.release("/Items", query: Self.serverMoviesQuery)
+        #expect(try await profile.movieRequests.serverMovieIDs().values.sorted() == [1, 2])
+        #expect(jellyfin.requests.count { $0.url?.query?.contains(Self.serverMoviesQuery) == true } == 1)
+    }
+
     @Test func signsInAgainOnceForEveryAskMeanwhile() async throws {
         let server = makeSeerr()
         let profile = try await movieRequests(seerr: server)
@@ -195,6 +230,9 @@ struct MovieRequestsTests {
         #expect(seerr.session(for: id) == nil)
         #expect(!profile.movieRequests.isAvailable)
     }
+
+    /// The server asked which movies it has, by TMDb ID.
+    static let serverMoviesQuery = "hasTmdbId=true"
 
     private var profileID: ProfileID? {
         sessionManager.state.session.map { ProfileID(serverID: $0.server.id, userID: $0.user.id) }

@@ -11,6 +11,19 @@ import PortfolioSharedJellyfinClient
 /// the filters with anything in them show, as Top Results finds them for the text (`availability`), so
 /// searching another filter asks Top Results too, once per text.
 ///
+/// While the request service (Seerr) is available to the profile, it finds titles beyond the server for
+/// the text too (`requests`), which can be requested: a row of them right after Top Results' grid, before
+/// its episodes and people, a row of those in a genre, by name, after the genre's grid, and a filter of
+/// their own, whose grid they are. It's asked once per text, alongside the server but apart from it, so
+/// the server's answer never waits for it and choosing another filter doesn't cut it short; what it finds
+/// shows once it has answered, while the text is still what it was asked for, and it's given up on after
+/// `requestsTimeout`. Meanwhile its row, or its filter's grid, holds its place with placeholders, so what
+/// it finds moves nothing as it comes, and Search says nothing matches only once both have answered with
+/// nothing. What it found for the last text stays until what it finds for the next replaces it, as the
+/// server's results do. Titles on the server it finds never join its row (the owner's call: "Don't show
+/// available ones if they already got matched by the top results"): those the server's own search missed,
+/// such as one TMDb knows by another title, join the server's grid after its own, as the server's items.
+///
 /// Each change to the text waits a moment for the next key (`typingPause`), then asks the server for
 /// the chosen filter, a newer search cancelling one on its way. What was found stays until the next
 /// answer arrives, so nothing blanks while typing; clearing the text clears it at once. A filter is
@@ -32,38 +45,59 @@ public final class SearchViewModel {
     public private(set) var results = SearchResults()
     /// What Top Results found for the text showing, which says which filters have anything in them.
     private(set) var availability: SearchResults?
+    /// The titles beyond the server the request service found for `beyondServerTerm`, the best first.
+    private(set) var foundBeyondServer: [MediaItem] = []
+    /// The titles on the server the request service found for `beyondServerTerm`, as the server has them.
+    private(set) var foundOnServer: [MediaItem] = []
+    /// What `foundBeyondServer` and `foundOnServer` were found for: nil until the service has answered, or
+    /// once it couldn't.
+    private(set) var beyondServerTerm: String?
+    /// The request service finding what it has for a term, on its own, apart from the server's search.
+    private var findingBeyondServer: (term: String, task: Task<Void, Never>)?
     /// What `results` were found for, or nil before any search, or once the text is cleared.
     public private(set) var resultsTerm: String?
     /// The filter `results` were found in.
     public private(set) var resultsFilter = SearchFilter.topResults
     /// Why the last search failed, if it did.
     public private(set) var failure: String?
-    /// Where the items' artwork and people's pictures come from: the profile's server.
+    /// Where the items' artwork and people's pictures come from: the profile's server, and the request
+    /// service's for the titles beyond it.
     public let images: (any MediaImageResolver)?
 
     @ObservationIgnored private let client: JellyfinServerClient
     @ObservationIgnored private let session: UserSession?
     @ObservationIgnored private let userDataUpdates: UserDataUpdates?
+    /// The request service, which finds titles beyond the server. Without it, Search is the server's
+    /// alone.
+    @ObservationIgnored private let requests: MovieRequestSearch?
+    @ObservationIgnored private let requestsTimeout: Duration
     @ObservationIgnored private let typingPause: Duration
     @ObservationIgnored private let settleDelay: Duration
     @ObservationIgnored private let limit: Int
     @ObservationIgnored private let rowLimit: Int
-    /// The search waiting for typing to pause, or on its way to the server.
-    @ObservationIgnored private var searching: Task<Void, Never>?
+    /// The search waiting for typing to pause, or on its way to the server or the request service, with
+    /// what it's for.
+    @ObservationIgnored private var searching: (term: String, filter: SearchFilter, task: Task<Void, Never>)?
     /// Focus resting on a filter, before it's chosen.
     @ObservationIgnored private var settling: Task<Void, Never>?
     @ObservationIgnored private var genresLoad: Task<Void, Never>?
-    /// What each filter found for `foundTerm`.
+    /// What each filter found on the server for `foundTerm`.
     @ObservationIgnored private var found: [SearchFilter: SearchResults] = [:]
     @ObservationIgnored private var foundTerm: String?
     @ObservationIgnored private var cards: [MediaItem.ID: MediaCardViewModel] = [:]
     /// The sizes artwork is fetched at, in pixels: a poster, a still, the screen and a logo.
     @ObservationIgnored private var artworkSizes: (poster: CGSize, still: CGSize, screen: CGSize, logo: CGSize)?
 
+    /// - Parameters:
+    ///   - requests: the request service, for the open profile, which finds titles beyond the server.
+    ///     Without it, Search is the server's alone.
+    ///   - requestsTimeout: how long Search gives the request service to answer before giving up on it.
     init(
         client: JellyfinServerClient,
         session: UserSession?,
         userDataUpdates: UserDataUpdates? = nil,
+        requests: MovieRequestSearch? = nil,
+        requestsTimeout: Duration = SearchViewModel.requestsTimeout,
         typingPause: Duration = .milliseconds(300),
         settleDelay: Duration = .milliseconds(100),
         limit: Int = 60,
@@ -72,21 +106,40 @@ public final class SearchViewModel {
         self.client = client
         self.session = session
         self.userDataUpdates = userDataUpdates
+        self.requests = requests
+        self.requestsTimeout = requestsTimeout
         self.typingPause = typingPause
         self.settleDelay = settleDelay
         self.limit = limit
         self.rowLimit = rowLimit
-        images = session.map { JellyfinImageResolver(server: $0.server) }
+        images = session.map { session in
+            let server = JellyfinImageResolver(server: session.server)
+            return requests.map { MixedImageResolver(server: server, suggestions: $0.images) } ?? server
+        }
     }
+
+    /// How long Search gives the request service to answer before it gives up on it: Seerr asks TMDb in
+    /// turn, and may be far away. Nothing waits on it meanwhile.
+    static let requestsTimeout = Duration.seconds(15)
 
     // MARK: What it shows
 
     /// The filters with anything in them for the text showing, in order: Top Results, each kind that
-    /// found anything, then the genres of what was found. The filter chosen stays, so it's never hidden
-    /// while it shows, found anything or not.
+    /// found anything, on the server or through the request service, the titles beyond the server if the
+    /// request service found any, then the genres of what was found, on the server or beyond it. The
+    /// filter chosen stays, so it's never hidden while it shows, found anything or not.
     public var filters: [SearchFilter] {
-        let kinds = SearchFilter.kinds.filter { $0 == .topResults || $0 == chosenFilter || availability?.kinds.contains($0) == true }
-        let found = genres.filter { .genre($0) == chosenFilter || availability?.genres.contains($0.name) == true }
+        let beyondServer = shownBeyondServer
+        let alsoOnServer = shownAlsoOnServer
+        let kinds = SearchFilter.kinds.filter { kind in
+            kind == .topResults || kind == chosenFilter || availability?.kinds.contains(kind) == true
+                || (kind == .beyondServer && !beyondServer.isEmpty)
+                || (kind == .movies && !alsoOnServer.isEmpty)
+        }
+        let found = genres.filter { genre in
+            .genre(genre) == chosenFilter || availability?.genres.contains(genre.name) == true
+                || (beyondServer + alsoOnServer).contains { Self.title($0, isIn: genre) }
+        }
         return kinds + found.map(SearchFilter.genre)
     }
 
@@ -99,6 +152,8 @@ public final class SearchViewModel {
         case .collections: String(localized: "Collections")
         case .episodes: String(localized: "Episodes")
         case .people: String(localized: "People")
+        // The owner's to rename; the row of them is titled the same.
+        case .beyondServer: String(localized: "Not in Library")
         case .genre(let genre): genre.name
         }
     }
@@ -108,26 +163,118 @@ public final class SearchViewModel {
         !Self.term(text).isEmpty
     }
 
-    /// The grid: the items found, or none in People's filter, which is all people.
-    public var items: [MediaItem] { results.items }
+    /// The grid: the items found, then in Top Results, Movies and a genre's filter, the titles on the
+    /// server the request service found that the server's own search missed; the titles beyond the server
+    /// in their own filter; or none in People's filter, which is all people.
+    public var items: [MediaItem] {
+        switch resultsFilter {
+        case .beyondServer: shownBeyondServer
+        // It finds only movies on the server, for now.
+        case .topResults, .movies: results.items + shownAlsoOnServer
+        case .genre(let genre): results.items + shownAlsoOnServer.filter { Self.title($0, isIn: genre) }
+        default: results.items
+        }
+    }
     /// The episodes found, in a row below Top Results' grid.
     public var episodes: [MediaItem] { results.episodes }
     /// The people found: a row below Top Results' grid, or the grid in People's filter.
     public var people: [Person] { results.people }
 
-    /// Why nothing shows, once a search has been answered: it failed, or found nothing.
+    /// The titles beyond the server the request service found, which can be requested, in a row right
+    /// after the grid: all of them in Top Results, and those in the genre in a genre's filter. None in
+    /// another filter; in their own, they're the grid (`items`).
+    public var titlesBeyondServer: [MediaItem] {
+        switch resultsFilter {
+        case .topResults: shownBeyondServer
+        case .genre(let genre): shownBeyondServer.filter { Self.title($0, isIn: genre) }
+        default: []
+        }
+    }
+
+    /// Whether the row of titles beyond the server holds its place with placeholders, in Top Results or a
+    /// genre's filter, while the request service is on its way for the text showing with none of them to
+    /// show yet: so what it finds moves nothing below as it comes. If it finds nothing, the row goes.
+    public var holdsRowForTitlesBeyondServer: Bool {
+        guard awaitsRequestService else { return false }
+        switch resultsFilter {
+        case .topResults, .genre: return titlesBeyondServer.isEmpty
+        default: return false
+        }
+    }
+
+    /// Whether the grid holds its place with placeholders while the request service is on its way for the
+    /// text showing, with nothing in it yet: in their own filter, and in Movies, where the server found
+    /// nothing, as the movies on the server the service finds join it.
+    public var holdsGridForRequestService: Bool {
+        awaitsRequestService && items.isEmpty && (resultsFilter == .beyondServer || resultsFilter == .movies)
+    }
+
+    /// Whether what the request service found shows: once the server has answered for some text, while the
+    /// service is available to the profile. It stays, for the text it was found for, until what it finds
+    /// for the next replaces it, as the server's results do.
+    private var showsRequestServiceFindings: Bool {
+        resultsTerm != nil && beyondServerTerm != nil && requests?.isAvailable() == true
+    }
+
+    /// What the server found for the text showing: in Top Results and in the filter showing.
+    private var foundOnServerBySearch: [MediaItem] {
+        (availability?.items ?? []) + results.items
+    }
+
+    /// What the request service found beyond the server, leaving out any the server found as well: one
+    /// added to the server since the service last asked what's there.
+    private var shownBeyondServer: [MediaItem] {
+        guard showsRequestServiceFindings else { return [] }
+        let onServer = Set(foundOnServerBySearch.compactMap(\.tmdbID))
+        return foundBeyondServer.filter { $0.tmdbID.map { !onServer.contains($0) } ?? true }
+    }
+
+    /// The titles on the server the request service found that the server's own search didn't, such as
+    /// one TMDb knows by another title: Se7en, for "seven". One the server found shows only where it put
+    /// it.
+    private var shownAlsoOnServer: [MediaItem] {
+        guard showsRequestServiceFindings else { return [] }
+        let found = Set(foundOnServerBySearch.map(\.id))
+        return foundOnServer.filter { !found.contains($0.id) }
+    }
+
+    /// Whether the request service is still on its way for the text showing, in a filter where what it
+    /// finds shows: Top Results, a genre's, their own, and Movies, where the movies on the server it found
+    /// join the server's.
+    private var awaitsRequestService: Bool {
+        guard let resultsTerm, findingBeyondServer?.term == resultsTerm, requests?.isAvailable() == true else { return false }
+        switch resultsFilter {
+        case .topResults, .genre, .beyondServer, .movies: return true
+        default: return false
+        }
+    }
+
+    /// Whether a title the request service found is in `genre`: whether one of its genres has the genre's
+    /// name, whatever the case or accents, since the server's genres and TMDb's are named apart.
+    private static func title(_ title: MediaItem, isIn genre: Genre) -> Bool {
+        title.genres.contains { $0.compare(genre.name, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame }
+    }
+
+    /// Why nothing shows, once a search has been answered: it failed, or found nothing, on the server and,
+    /// where what it finds shows, through the request service.
     public var message: String? {
         if let failure { return failure }
-        guard let resultsTerm, results.isEmpty else { return nil }
+        guard let resultsTerm, results.isEmpty, items.isEmpty, titlesBeyondServer.isEmpty, !awaitsRequestService else { return nil }
         return String(localized: "Nothing matches “\(resultsTerm)”.")
     }
 
-    /// Names of what was found to finish what's typed with, the best first: the items', then the
-    /// people's.
+    /// Names of what was found to finish what's typed with, the best first: the items', the titles'
+    /// beyond the server, then the people's.
     public var suggestions: [String] {
         var seen: Set<String> = []
-        let names = results.items.map(\.name) + results.people.map(\.name)
+        let names = items.map(\.name) + titlesBeyondServer.map(\.name) + results.people.map(\.name)
         return Array(names.filter { seen.insert($0.lowercased()).inserted }.prefix(Self.suggestionCount))
+    }
+
+    /// What was found with the identifier `id`, of what shows: in the grid, among the episodes or among
+    /// the titles beyond the server.
+    public func foundItem(withID id: MediaItem.ID) -> MediaItem? {
+        (items + episodes + titlesBeyondServer).first { $0.id == id }
     }
 
     /// The shape an item's poster is drawn in.
@@ -187,67 +334,130 @@ public final class SearchViewModel {
         chosenFilter = filter
         let term = Self.term(text)
         guard !term.isEmpty else { return }
-        searching?.cancel()
+        searching?.task.cancel()
         searching = nil
-        if foundTerm == term, let known = found[filter] {
+        if let known = knownResults(in: filter, for: term) {
             show(known, for: term, in: filter)
             failure = nil
+            // Asked again for the text if it couldn't say before.
+            findBeyondServer(term)
         } else {
-            searching = Task { await search(for: term, in: filter) }
+            searching = (term, filter, Task { await search(for: term, in: filter) })
         }
+    }
+
+    /// What `filter` is known to have found on the server for `term`, if it is. The server has none of
+    /// the titles beyond it, whose own filter shows the request service's once it has answered.
+    private func knownResults(in filter: SearchFilter, for term: String) -> SearchResults? {
+        guard foundTerm == term else { return nil }
+        return filter == .beyondServer ? SearchResults() : found[filter]
     }
 
     private func textChanged() {
         let term = Self.term(text)
-        searching?.cancel()
-        searching = nil
         guard !term.isEmpty else {
+            searching?.task.cancel()
+            searching = nil
+            findingBeyondServer?.task.cancel()
+            findingBeyondServer = nil
             results = SearchResults()
             resultsTerm = nil
             failure = nil
             availability = nil
             found = [:]
             foundTerm = nil
+            foundBeyondServer = []
+            foundOnServer = []
+            beyondServerTerm = nil
             return
         }
-        // Back to what's showing, or only a space added or taken away.
-        if term == resultsTerm, resultsFilter == chosenFilter, failure == nil { return }
+        // What a search needs of the request service besides, found while typing pauses.
+        requests?.prepare()
+        // Only a space added or taken away from what's on its way, which carries on.
+        if let searching, searching.term == term, searching.filter == chosenFilter { return }
+        searching?.task.cancel()
+        searching = nil
+        // Back to what's showing, or only a space added or taken away. The request service is asked for
+        // it again only if what it found for it was let go meanwhile.
+        if term == resultsTerm, resultsFilter == chosenFilter, failure == nil {
+            findBeyondServer(term)
+            return
+        }
         let filter = chosenFilter
-        searching = Task { [typingPause] in
+        searching = (term, filter, Task { [typingPause] in
             try? await Task.sleep(for: typingPause)
             guard !Task.isCancelled else { return }
             await search(for: term, in: filter)
-        }
+        })
     }
 
     /// Searches `filter` for `term`, and Top Results too, unless it's known, for which filters have
-    /// anything in them.
+    /// anything in them, showing the server's answer as it comes; and has the request service find what
+    /// it has for the text alongside, apart from it (`findBeyondServer(_:)`).
     private func search(for term: String, in filter: SearchFilter) async {
         guard let session else { return }
+        findBeyondServer(term)
         let asksTopResults = filter != .topResults && (foundTerm != term || found[.topResults] == nil)
+        let answer: Result<SearchResults, any Error>
         do {
             async let top = topResults(for: term, if: asksTopResults, session: session)
-            let answer = try await client.search(term, in: filter, for: session, limit: limit, rowLimit: rowLimit)
+            let found = try await client.search(term, in: filter, for: session, limit: limit, rowLimit: rowLimit)
             let topAnswer = try await top
             guard !Task.isCancelled else { return }
-            if foundTerm != term {
-                found = [:]
-                foundTerm = term
-            }
-            found[filter] = answer
-            if let topAnswer { found[.topResults] = topAnswer }
-            let known = found[.topResults]
-            if availability != known { availability = known }
-            show(answer, for: term, in: filter)
-            failure = nil
+            remember(found, in: filter, topResults: topAnswer, for: term)
+            answer = .success(found)
         } catch {
             // A newer search took over.
             guard !Task.isCancelled, !(error is CancellationError) else { return }
-            show(SearchResults(), for: term, in: filter)
-            availability = nil
-            failure = LoadingFailure.message(for: error, server: session.server.name, activity: "searching")
+            answer = .failure(error)
         }
+        show(answer, for: term, in: filter, session: session)
         searching = nil
+    }
+
+    /// Has the request service find what it has for `term`, if it's available to the profile, unless it
+    /// has answered for it or is on its way, cutting short what it's finding for another text. It's the
+    /// view model's own, apart from the server's search, so the server's answer never waits for it and a
+    /// filter chosen meanwhile doesn't cut it short. What it finds shows once it has answered, while the
+    /// text is still `term`; if it can't say within `requestsTimeout`, it's given up on, nothing it found
+    /// before shows any more, and it's asked again for the text next time.
+    private func findBeyondServer(_ term: String) {
+        if let findingBeyondServer, findingBeyondServer.term != term {
+            findingBeyondServer.task.cancel()
+            self.findingBeyondServer = nil
+        }
+        guard findingBeyondServer == nil, beyondServerTerm != term, let requests, requests.isAvailable() else { return }
+        findingBeyondServer = (term, Task { [requestsTimeout] in
+            let found = await Self.find(term, with: requests, givingUpAfter: requestsTimeout)
+            // A newer one took over.
+            guard !Task.isCancelled else { return }
+            findingBeyondServer = nil
+            guard Self.term(text) == term else { return }
+            if let found {
+                if foundBeyondServer != found.beyondServer { foundBeyondServer = found.beyondServer }
+                if foundOnServer != found.onServer { foundOnServer = found.onServer }
+                beyondServerTerm = term
+            } else {
+                foundBeyondServer = []
+                foundOnServer = []
+                beyondServerTerm = nil
+            }
+            keepCardsShowing()
+        })
+    }
+
+    /// What `requests` finds for `term`, or nil if it can't say, or hasn't within `timeout`, when it's
+    /// given up on.
+    private static func find(_ term: String, with requests: MovieRequestSearch, givingUpAfter timeout: Duration) async -> MovieRequestSearch.Found? {
+        await withTaskGroup(of: MovieRequestSearch.Found?.self) { group in
+            group.addTask { try? await requests.find(term) }
+            group.addTask {
+                try? await Task.sleep(for: timeout)
+                return nil
+            }
+            defer { group.cancelAll() }
+            return await group.next() ?? nil
+        }
     }
 
     private func topResults(for term: String, if asked: Bool, session: UserSession) async throws -> SearchResults? {
@@ -255,16 +465,47 @@ public final class SearchViewModel {
         return try await client.search(term, in: .topResults, for: session, limit: limit, rowLimit: rowLimit)
     }
 
-    /// Shows `answer`, keeping the cards of items still among it, so a poster that stays doesn't load
-    /// again.
+    /// Keeps what the server found for `term`: `answer` in `filter`, and `topAnswer` in Top Results, if
+    /// asked. The movies beyond the server are the request service's, kept on their own.
+    private func remember(_ answer: SearchResults, in filter: SearchFilter, topResults topAnswer: SearchResults?, for term: String) {
+        if foundTerm != term {
+            found = [:]
+            foundTerm = term
+        }
+        if filter != .beyondServer { found[filter] = answer }
+        if let topAnswer { found[.topResults] = topAnswer }
+    }
+
+    /// Shows what the server answered for `term` in `filter`, or why it couldn't.
+    private func show(_ answer: Result<SearchResults, any Error>, for term: String, in filter: SearchFilter, session: UserSession) {
+        switch answer {
+        case .success(let found):
+            show(found, for: term, in: filter)
+            failure = nil
+        case .failure(let error):
+            show(SearchResults(), for: term, in: filter)
+            availability = nil
+            failure = LoadingFailure.message(for: error, server: session.server.name, activity: "searching")
+        }
+    }
+
+    /// Shows `answer`, with which filters have anything in them for `term`, keeping the cards of items
+    /// still among it, so a poster that stays doesn't load again.
     private func show(_ answer: SearchResults, for term: String, in filter: SearchFilter) {
-        let kept = Set((answer.items + answer.episodes).map(\.id))
-        cards = cards.filter { kept.contains($0.key) }
+        let known = foundTerm == term ? found[.topResults] : nil
+        if availability != known { availability = known }
         if results != answer { results = answer }
         resultsTerm = term
         if resultsFilter != filter { resultsFilter = filter }
+        keepCardsShowing()
         // A music video's poster is a still on its own and a poster among other titles.
         cards.values.forEach(setArtworkSizes)
+    }
+
+    /// Lets go of the cards of items that no longer show.
+    private func keepCardsShowing() {
+        let showing = Set((items + episodes + titlesBeyondServer).map(\.id))
+        cards = cards.filter { showing.contains($0.key) }
     }
 
     /// What's searched for: `text` without spaces around it.
@@ -289,10 +530,12 @@ public final class SearchViewModel {
         cards.values.forEach(setArtworkSizes)
     }
 
-    /// An item's poster, which grows into its full-screen card.
+    /// An item's poster, which grows into its full-screen card, a title beyond the server's with Request,
+    /// its label saying where asking for it has got to as the request service last said
+    /// (`MovieRequestSearch.updates`).
     public func card(for item: MediaItem) -> MediaCardViewModel {
         if let card = cards[item.id] { return card }
-        let card = MediaCardViewModel(item: item, images: images, userDataUpdates: userDataUpdates)
+        let card = MediaCardViewModel(item: item, images: images, userDataUpdates: userDataUpdates, requestUpdates: requests?.updates)
         setArtworkSizes(of: card)
         cards[item.id] = card
         return card

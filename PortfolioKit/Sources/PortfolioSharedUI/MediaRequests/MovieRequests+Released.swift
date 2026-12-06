@@ -2,7 +2,8 @@ import Foundation
 import PortfolioShared
 
 // Seerr suggests only movies out to watch at home (the owner's call): on digital or disc, not only in
-// theaters, which is when Radarr can usually find one to download.
+// theaters, which is when Radarr can usually find one to download. Search doesn't ask this, since
+// someone looking for a film by name may want to ask for it ahead.
 
 extension MovieRequests {
     /// What a movie's first release date says of whether it's out at home.

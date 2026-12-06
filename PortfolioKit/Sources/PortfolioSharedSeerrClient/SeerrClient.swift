@@ -211,12 +211,28 @@ public struct SeerrClient: Sendable {
     /// - Throws: `SeerrError.signedOut`, `.notAllowed`, `.unreachable` or `.serverError`;
     ///   `CancellationError` if the task is cancelled.
     func value<Value: Decodable>(_ type: Value.Type, of request: URLRequest, session: SeerrSession) async throws -> Value {
+        let answer = try await answer(to: request, session: session)
+        return try Self.decoded(Value.self, from: answer)
+    }
+
+    /// What a signed-in request answers, as it came, with its status, which says it went well.
+    ///
+    /// - Throws: `SeerrError.signedOut`, `.notAllowed`, `.unreachable` or `.serverError`;
+    ///   `CancellationError` if the task is cancelled.
+    func answer(to request: URLRequest, session: SeerrSession) async throws -> (data: Data, status: Int) {
         let (data, response) = try await send(request, on: session.server.url, session: session)
         guard (200..<300).contains(response.statusCode) else { throw Self.failure(status: response.statusCode, data: data) }
+        return (data, response.statusCode)
+    }
+
+    /// An answer that went well, read as `Value`.
+    ///
+    /// - Throws: `SeerrError.serverError` if it doesn't read as one.
+    static func decoded<Value: Decodable>(_ type: Value.Type, from answer: (data: Data, status: Int)) throws -> Value {
         do {
-            return try JSONDecoder().decode(Value.self, from: data)
+            return try JSONDecoder().decode(Value.self, from: answer.data)
         } catch {
-            throw SeerrError.serverError(statusCode: response.statusCode)
+            throw SeerrError.serverError(statusCode: answer.status)
         }
     }
 

@@ -18,6 +18,9 @@ public final class MockSeerrServer: Sendable {
         /// Its TMDb ID.
         public var id: Int
         public var title: String
+        /// What else TMDb knows it as, such as in another country, which its search matches as well:
+        /// "Seven", for Se7en.
+        public var alternativeTitles: [String] = []
         public var overview: String?
         public var posterPath: String?
         public var backdropPath: String?
@@ -324,6 +327,8 @@ public final class MockSeerrServer: Sendable {
         switch (method, parts.first, parts.count) {
         case ("GET", "discover", _), ("GET", "genres", _):
             return discover(parts, request)
+        case ("GET", "search", 1):
+            return search(request)
         case ("GET", "auth", 2) where parts[1] == "me":
             return Response(status: 200, json: userJSON(user))
         case ("GET", "movie", 2):
@@ -467,14 +472,14 @@ public final class MockSeerrServer: Sendable {
             "title": movie.title,
             "originalTitle": movie.title,
             "adult": movie.adult,
-            "genreIds": [18],
+            "genreIds": movie.genres.compactMap { Self.movieGenreID($0) },
+            "popularity": movie.popularity,
             "posterPath": movie.posterPath ?? NSNull(),
             "backdropPath": movie.backdropPath ?? NSNull(),
         ]
         json["overview"] = movie.overview ?? ""
         json["releaseDate"] = movie.releaseDate ?? ""
         json["voteAverage"] = movie.voteAverage ?? 0
-        json["popularity"] = movie.popularity
         json["mediaInfo"] = movie.mediaStatus == nil && movie.mediaStatus4k == nil ? nil : mediaInfoJSON(movie)
         return json
     }

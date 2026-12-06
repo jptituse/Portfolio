@@ -11,6 +11,12 @@ import SwiftUI
 /// library's does, and Back shrinks it back onto the poster. Selecting someone opens their page over
 /// Search, and Back from there lands on them again.
 ///
+/// While Seerr is available to the profile, the titles beyond the server it finds follow the grid in a
+/// row of their own, in Top Results and a genre's filter, and have a filter of their own, whose grid they
+/// are. While Seerr is on its way, placeholders hold that row's place, or that grid's, so what it finds
+/// moves nothing as it comes. Selecting one grows it to full screen as any, with Request and Information
+/// in place of a card's actions.
+///
 /// With the one-line keyboard, the keyboard scrolls away as focus goes down into the results. With the
 /// grid keyboard, the system puts the results beside it, where they stay within their bounds, so they
 /// never slide under the keyboard or up past the divider below the suggestions. Apple keeps hiding the
@@ -45,6 +51,17 @@ struct SearchView: View {
                     peopleGrid
                 } else if !viewModel.items.isEmpty {
                     itemGrid
+                } else if viewModel.holdsGridForRequestService {
+                    placeholderGrid
+                }
+                // Right under the grid, its place held while Seerr is on its way, so they move nothing as
+                // they come.
+                if !viewModel.titlesBeyondServer.isEmpty {
+                    row(viewModel.title(of: .beyondServer)) {
+                        ForEach(viewModel.titlesBeyondServer) { poster(viewModel.card(for: $0)) }
+                    }
+                } else if viewModel.holdsRowForTitlesBeyondServer {
+                    placeholderRow(viewModel.title(of: .beyondServer))
                 }
                 if !viewModel.episodes.isEmpty {
                     row(viewModel.title(of: .episodes)) {
@@ -94,7 +111,7 @@ struct SearchView: View {
                     self.focus = .filter(viewModel.chosenFilter)
                 }
             case .poster(let id):
-                guard let item = (viewModel.items + viewModel.episodes).first(where: { $0.id == id }) else { break }
+                guard let item = viewModel.foundItem(withID: id) else { break }
                 viewModel.posterFocused(item)
                 // Once focus rests there, the backdrop follows, with the art the poster has loaded to
                 // grow into.
@@ -178,7 +195,7 @@ struct SearchView: View {
     // MARK: Results
 
     /// The items found, as a grid that fills the width: posters, or stills for episodes and music videos
-    /// on their own.
+    /// on their own; in their own filter, the titles beyond the server.
     private var itemGrid: some View {
         let size = viewModel.gridShape == .still ? Metrics.stillSize : Metrics.posterSize
         return LazyVGrid(
@@ -189,6 +206,19 @@ struct SearchView: View {
             ForEach(viewModel.items) { poster(viewModel.card(for: $0)) }
         }
         .focusSection()
+    }
+
+    /// Where what Seerr finds will be in a grid with nothing in it yet, while it's on its way: posters
+    /// waiting for it, which take no focus.
+    private var placeholderGrid: some View {
+        LazyVGrid(
+            columns: [GridItem(.adaptive(minimum: Metrics.posterSize.width, maximum: Metrics.posterSize.width), spacing: Metrics.itemSpacing, alignment: .top)],
+            alignment: .leading,
+            spacing: Metrics.gridRowSpacing
+        ) {
+            ForEach(0..<Metrics.placeholderGridCount, id: \.self) { _ in placeholderPoster }
+        }
+        .accessibilityHidden(true)
     }
 
     /// The people found, in People's filter.
@@ -205,10 +235,30 @@ struct SearchView: View {
 
     /// A titled row that scrolls sideways, below Top Results' grid.
     private func row<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        rowLayout(title, content: content)
+            .focusSection()
+    }
+
+    /// A titled row of posters waiting for what Seerr finds, holding the place of the row of them, which
+    /// is as tall. It takes no focus, so it's no focus section: one with nothing in it to focus can catch
+    /// moves meant for the rows beside it.
+    private func placeholderRow(_ title: String) -> some View {
+        rowLayout(title) {
+            ForEach(0..<Metrics.placeholderRowCount, id: \.self) { _ in
+                placeholderPoster
+                    .accessibilityHidden(true)
+            }
+        }
+    }
+
+    /// A row's title over what's in it, which scrolls sideways.
+    private func rowLayout<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: Metrics.titleSpacing) {
             Text(title)
                 .font(Metrics.rowTitleFont)
                 .vibrantTitle()
+                // Apart from a filter's title, which can read the same.
+                .accessibilityIdentifier("search.rowTitle")
             ScrollView(.horizontal) {
                 HStack(alignment: .top, spacing: Metrics.itemSpacing) {
                     content()
@@ -217,7 +267,14 @@ struct SearchView: View {
             .scrollIndicators(.hidden)
             .scrollClipDisabled()
         }
-        .focusSection()
+    }
+
+    /// A poster's place, waiting for what Seerr finds, as a card waits for its artwork.
+    private var placeholderPoster: some View {
+        ImagePlaceholderView()
+            .environment(\.isLoadingImage, true)
+            .frame(width: Metrics.posterSize.width, height: Metrics.posterSize.height)
+            .clipShape(.rect(cornerRadius: MediaCardView.Metrics.posterCornerRadius))
     }
 
     /// A poster, which grows to full screen when selected, as a library's. An episode's still shows its
@@ -244,6 +301,8 @@ struct SearchView: View {
             .environment(\.viewState, .root)
             .accessibilityIdentifier("search.poster")
             .accessibilityLabel(card.item.name)
+            // "Request Movie", "Requested" and the like, for a movie beyond the server, as its poster says.
+            .accessibilityValue(card.requestLabel ?? "")
             if let caption = viewModel.caption(of: card.item) {
                 VStack(alignment: .leading, spacing: Metrics.captionLineSpacing) {
                     Text(card.item.name)
@@ -326,6 +385,10 @@ extension SearchView {
         /// As a library's grid draws a 16:9 still.
         static let stillSize = LibraryGridView.Metrics.posterSize(for: 16 / 9)
         static let pictureSize = MediaDetailPageView.Metrics.pictureSize
+        /// How many posters wait for what Seerr finds in their row, enough to reach past the screen's
+        /// edge, and in their own filter's grid, enough for a few rows of it.
+        static let placeholderRowCount = 8
+        static let placeholderGridCount = 18
         static let captionSpacing: CGFloat = 16
         static let captionLineSpacing: CGFloat = 2
         /// How far past the results' bounds a focused poster's lift may draw beside the grid keyboard:

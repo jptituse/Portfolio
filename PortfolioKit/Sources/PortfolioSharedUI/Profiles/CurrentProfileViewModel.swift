@@ -135,9 +135,14 @@ public final class CurrentProfileViewModel {
         MediaRequestsViewModel(service: movieRequests.managing, serverName: sessionManager.state.session?.server.name ?? "the server")
     }
 
-    /// Search, of the profile's server.
+    /// Search, of the profile's server, and of Seerr for movies beyond it while Seerr is available to
+    /// them (`movieRequests.isAvailable`).
     public func makeSearchViewModel() -> SearchViewModel {
-        SearchViewModel(client: client, session: sessionManager.state.session, userDataUpdates: userDataUpdates)
+        makeSearchViewModel(requests: movieRequests.searching)
+    }
+
+    func makeSearchViewModel(requests: MovieRequestSearch) -> SearchViewModel {
+        SearchViewModel(client: client, session: sessionManager.state.session, userDataUpdates: userDataUpdates, requests: requests)
     }
 
     /// The profile's libraries, loading from their server.
