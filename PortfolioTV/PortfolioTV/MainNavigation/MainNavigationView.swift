@@ -54,7 +54,7 @@ struct MainNavigationView: View {
             requests: Self.makeRequestsViewModel(for: currentProfile)
         ))
         _home = State(initialValue: currentProfile.makeHomeViewModel())
-        _search = State(initialValue: currentProfile.makeSearchViewModel())
+        _search = State(initialValue: Self.makeSearch(for: currentProfile))
         _settings = State(initialValue: currentProfile.makeSettingsViewModel(engine: playbackEngine))
         _discover = State(initialValue: Self.makeDiscover(for: currentProfile))
     }
@@ -72,6 +72,14 @@ struct MainNavigationView: View {
         if showsSampleDiscover { return .sampleDiscover() }
         #endif
         return currentProfile.makeDiscoverViewModel()
+    }
+
+    private static func makeSearch(for currentProfile: CurrentProfileViewModel) -> SearchViewModel {
+        #if DEBUG
+        // UI tests find sample movies beyond the server for anything typed, without a Seerr.
+        if ProcessInfo.processInfo.environment["PORTFOLIO_SAMPLE_SEERR_SEARCH"] != nil { return currentProfile.makeSampleSeerrSearchViewModel() }
+        #endif
+        return currentProfile.makeSearchViewModel()
     }
 
     #if DEBUG

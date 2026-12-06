@@ -13,6 +13,12 @@ extension MediaItem {
 
     /// A movie in one of Seerr's lists, as a poster shows it, with where asking for it has got to.
     init(_ movie: SeerrAPI.MovieResult) {
+        self.init(movie, genreNames: [:])
+    }
+
+    /// A movie in one of Seerr's lists, as a poster shows it, with where asking for it has got to and its
+    /// genres named from `genreNames`, TMDb's names by TMDb's IDs.
+    init(_ movie: SeerrAPI.MovieResult, genreNames: [Int: String]) {
         self.init(
             id: Self.seerrID(tmdbID: movie.id),
             name: movie.title,
@@ -20,6 +26,7 @@ extension MediaItem {
             overview: nonEmpty(movie.overview),
             productionYear: year(of: movie.releaseDate),
             communityRating: rating(movie.voteAverage),
+            genres: (movie.genreIds ?? []).compactMap { genreNames[$0] },
             images: tmdbImages(poster: movie.posterPath, backdrop: movie.backdropPath),
             primaryImageAspectRatio: tmdbPosterAspectRatio,
             premiereDate: day(of: movie.releaseDate),

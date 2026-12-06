@@ -77,11 +77,13 @@ extension SeerrClient {
 
 extension SeerrAPI {
     /// A page of one of Seerr's lists of movies to discover: `GET /discover/movies` and `/discover/trending`,
-    /// which also say which page it is and how many results there are.
+    /// which also say which page it is and how many results there are; and of what a search found
+    /// (`GET /search`).
     struct MoviePage: Decodable {
         let totalPages: Int?
         /// Its movies. A result that isn't one is left out: an older Seerr's trending, which takes no
-        /// `mediaType`, lists shows and people (`TvResult`, `PersonResult`) among them.
+        /// `mediaType`, lists shows and people (`TvResult`, `PersonResult`) among them, and a search finds
+        /// them and collections too.
         let results: [MovieResult]
 
         init(from decoder: any Decoder) throws {

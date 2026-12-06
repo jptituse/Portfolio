@@ -289,8 +289,18 @@ public final class MockJellyfinServer: Sendable {
     private let userUpdates = Mutex<[Data]>([])
     /// Access tokens the server currently accepts, and whose they are.
     private let sessions = Mutex<[String: Account]>([:])
-    /// The answers to requests held, by path, until they're let go.
-    private let held = Mutex<[String: [@Sendable () -> Void]]>([:])
+    /// The answers to requests held, by path and what their query must contain, until they're let go.
+    private let held = Mutex<[HeldRequests: [@Sendable () -> Void]]>([:])
+
+    /// Which requests are held: those for a path, or only those of them whose query contains something.
+    private struct HeldRequests: Hashable {
+        let path: String
+        let query: String?
+
+        func matches(_ url: URL) -> Bool {
+            url.path == path && query.map { url.query?.contains($0) == true } ?? true
+        }
+    }
 
     public init(
         url: URL = MockJellyfinServer.uniqueURL(),
@@ -369,29 +379,30 @@ public final class MockJellyfinServer: Sendable {
         sessions.withLock { $0.removeAll() }
     }
 
-    /// Holds the answers to requests for `path` until `release(_:)`, as a slow server keeps them: what
-    /// asked waits meanwhile. A held request is recorded (`requests`), and answered from what the server
-    /// has, only as it's let go.
-    public func hold(_ path: String) {
-        held.withLock { $0[path] = $0[path] ?? [] }
+    /// Holds the answers to requests for `path`, only those whose query contains `query` if it's given,
+    /// until `release(_:query:)`, as a slow server keeps them: what asked waits meanwhile. A held request
+    /// is recorded (`requests`), and answered from what the server has, only as it's let go.
+    public func hold(_ path: String, query: String? = nil) {
+        let key = HeldRequests(path: path, query: query)
+        held.withLock { $0[key] = $0[key] ?? [] }
     }
 
-    /// How many requests for `path` are held, waiting for `release(_:)`.
-    public func heldRequests(for path: String) -> Int {
-        held.withLock { $0[path]?.count ?? 0 }
+    /// How many requests held as `hold(_:query:)` held them are waiting for `release(_:query:)`.
+    public func heldRequests(for path: String, query: String? = nil) -> Int {
+        held.withLock { $0[HeldRequests(path: path, query: query)]?.count ?? 0 }
     }
 
-    /// Answers the requests for `path` held so far, and those to come at once.
-    public func release(_ path: String) {
-        let answers = held.withLock { $0.removeValue(forKey: path) } ?? []
+    /// Answers the requests held as `hold(_:query:)` held them so far, and those to come at once.
+    public func release(_ path: String, query: String? = nil) {
+        let answers = held.withLock { $0.removeValue(forKey: HeldRequests(path: path, query: query)) } ?? []
         answers.forEach { $0() }
     }
 
-    /// Keeps `answer` for later if requests for `path` are held, and says whether it did.
-    fileprivate func hold(_ path: String, answer: @escaping @Sendable () -> Void) -> Bool {
+    /// Keeps `answer` for later if requests for `url` are held, and says whether it did.
+    fileprivate func hold(_ url: URL, answer: @escaping @Sendable () -> Void) -> Bool {
         held.withLock { held in
-            guard held[path] != nil else { return false }
-            held[path]?.append(answer)
+            guard let key = held.keys.first(where: { $0.matches(url) }) else { return false }
+            held[key]?.append(answer)
             return true
         }
     }
@@ -1084,7 +1095,7 @@ private final class MockURLProtocol: URLProtocol, @unchecked Sendable {
             client?.urlProtocol(self, didFailWithError: URLError(.cannotConnectToHost))
             return
         }
-        let isHeld = server.hold(url.path) { [self, weak server] in
+        let isHeld = server.hold(url) { [self, weak server] in
             guard let server, !isStopped.withLock({ $0 }) else { return }
             answer(from: server)
         }

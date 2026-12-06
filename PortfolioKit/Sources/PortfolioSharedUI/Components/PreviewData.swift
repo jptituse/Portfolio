@@ -52,6 +52,34 @@ extension MediaItem {
     ]
 }
 
+extension MovieRequestSearch {
+    /// Finds the sample movies beyond the server for anything typed, with no artwork, all but the one on
+    /// the server, and the first sample movies on it, as Seerr finds those the server's own search
+    /// missed, for UI tests without a Seerr.
+    static func sample() -> MovieRequestSearch {
+        MovieRequestSearch(
+            isAvailable: { true },
+            prepare: {},
+            find: { _ in
+                Found(
+                    beyondServer: MediaItem.sampleSuggestions.filter { $0.requestStatus != .available },
+                    onServer: Array(MediaItem.samples.prefix(4))
+                )
+            },
+            images: SeerrImageResolver()
+        )
+    }
+}
+
+extension CurrentProfileViewModel {
+    /// Search of the profile's server, finding the sample movies beyond it for anything typed, as Seerr
+    /// would, and sample movies on it, for UI tests without a Seerr. The sample session's server doesn't
+    /// exist, so they show beside why it couldn't be searched.
+    public func makeSampleSeerrSearchViewModel() -> SearchViewModel {
+        makeSearchViewModel(requests: .sample())
+    }
+}
+
 extension RelatedMediaGroup {
     /// A sample row of recommendations, as Home mixes them: sample movies on the server, then movies
     /// beyond it that Seerr suggests, for previews, and for UI tests without a Seerr.

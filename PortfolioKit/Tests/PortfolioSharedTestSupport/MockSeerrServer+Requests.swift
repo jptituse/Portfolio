@@ -18,6 +18,8 @@ extension MockSeerrServer {
         public var genres: [String] = []
         /// Its content rating in the US.
         public var contentRating: String?
+        /// How popular it is on TMDb, which orders what a search finds (`MockSeerrServer+Search`).
+        public var popularity = 0.0
 
         public init(id: Int, name: String, posterPath: String? = nil, backdropPath: String? = nil, firstAirDate: String? = nil) {
             self.id = id
