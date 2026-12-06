@@ -113,6 +113,58 @@ final class BrowsingUITests: PortfolioUITestCase {
     }
 
     @MainActor
+    func testMovingFromAWidePosterOntoTheLastOneRestsItAtTheRowsEnd() throws {
+        focusFirstPoster()
+        let rowStart = poster("Sample Movie 1").frame.minX
+        press(.right, times: 19)
+        XCTAssertTrue(waitForFocus(poster("Sample Movie 20")))
+        Thread.sleep(forTimeInterval: 1)
+        let rowEnd = poster("Sample Movie 20").frame.maxX
+
+        // A poster right of center widens, pushing the last one out of view.
+        press(.left)
+        XCTAssertTrue(waitForFocus(poster("Sample Movie 19")))
+        let normalWidth = poster("Sample Movie 19").frame.width
+        XCTAssertTrue(waitForWidth(of: poster("Sample Movie 19"), toExceed: normalWidth * 1.5), "The poster didn't widen")
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertFalse(app.frame.contains(poster("Sample Movie 20").frame), "The wide poster didn't push the last one out of view")
+
+        // Moving on to the last one, the row scrolls to its end and no further.
+        press(.right)
+        XCTAssertTrue(waitForFocus(poster("Sample Movie 20")))
+        Thread.sleep(forTimeInterval: 1.5)
+        XCTAssertEqual(poster("Sample Movie 20").frame.maxX, rowEnd, accuracy: 2, "The row scrolled past its end")
+
+        // And back, all the way to its start.
+        press(.left, times: 19)
+        XCTAssertTrue(waitForFocus(poster("Sample Movie 1")), "Left didn't reach the first poster")
+        Thread.sleep(forTimeInterval: 1.5)
+        XCTAssertEqual(poster("Sample Movie 1").frame.minX, rowStart, accuracy: 2, "The row didn't scroll back to its start")
+    }
+
+    @MainActor
+    func testMovingOnQuicklyFromAWidePosterStopsAtTheRowsEnd() throws {
+        focusFirstPoster()
+        press(.right, times: 19)
+        XCTAssertTrue(waitForFocus(poster("Sample Movie 20")))
+        Thread.sleep(forTimeInterval: 1)
+        let rowEnd = poster("Sample Movie 20").frame.maxX
+
+        press(.left, times: 2)
+        XCTAssertTrue(waitForFocus(poster("Sample Movie 18")))
+        let normalWidth = poster("Sample Movie 18").frame.width
+        XCTAssertTrue(waitForWidth(of: poster("Sample Movie 18"), toExceed: normalWidth * 1.5), "The poster didn't widen")
+        Thread.sleep(forTimeInterval: 1)
+
+        // The second press comes while the first poster is still narrowing.
+        remote.press(.right)
+        remote.press(.right)
+        XCTAssertTrue(waitForFocus(poster("Sample Movie 20")))
+        Thread.sleep(forTimeInterval: 1.5)
+        XCTAssertEqual(poster("Sample Movie 20").frame.maxX, rowEnd, accuracy: 2, "The row scrolled past its end")
+    }
+
+    @MainActor
     func testClosingLandsOnAWidePosterEvenIfFocusDidNotStayOnIt() throws {
         focusFirstPoster()
         let normalWidth = poster("Sample Movie 1").frame.width

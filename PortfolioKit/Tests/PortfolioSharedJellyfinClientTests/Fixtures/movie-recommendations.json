@@ -1,0 +1,128 @@
+[
+  {
+    "BaselineItemName": "Arrival",
+    "CategoryId": "3e5c7a9b1d2f4e6a8c0b2d4f6a8c0e2b",
+    "RecommendationType": "SimilarToRecentlyPlayed",
+    "Items": [
+      {
+        "Name": "Contact",
+        "ServerId": "f2a4c1d3e5b64a7f9c8d0e1f2a3b4c5d",
+        "Id": "a1b2c3d4e5f60718293a4b5c6d7e8f90",
+        "Type": "Movie",
+        "IsFolder": false,
+        "PrimaryImageAspectRatio": 0.6666666666666666,
+        "ProductionYear": 1997,
+        "Genres": ["Drama", "Science Fiction"],
+        "ImageTags": { "Primary": "p-c0n7" },
+        "BackdropImageTags": ["b-c0n7"],
+        "UserData": { "PlaybackPositionTicks": 0, "PlayCount": 0, "IsFavorite": false, "Played": false, "Key": "686" }
+      },
+      {
+        "Name": "Contact (Trailer)",
+        "ServerId": "f2a4c1d3e5b64a7f9c8d0e1f2a3b4c5d",
+        "Id": "0f1e2d3c4b5a69788796a5b4c3d2e1f0",
+        "Type": "Trailer",
+        "IsFolder": false,
+        "ImageTags": {},
+        "BackdropImageTags": []
+      }
+    ]
+  },
+  {
+    "BaselineItemName": "Dune",
+    "CategoryId": "9d8c7b6a5f4e3d2c1b0a9f8e7d6c5b4a",
+    "RecommendationType": "SimilarToLikedItem",
+    "Items": [
+      {
+        "Name": "Blade Runner 2049",
+        "ServerId": "f2a4c1d3e5b64a7f9c8d0e1f2a3b4c5d",
+        "Id": "b2c3d4e5f6a7081928374a5b6c7d8e9f",
+        "Type": "Movie",
+        "IsFolder": false,
+        "Genres": ["Science Fiction"],
+        "ImageTags": { "Primary": "p-br49" },
+        "BackdropImageTags": []
+      }
+    ]
+  },
+  {
+    "BaselineItemName": "Denis Villeneuve",
+    "CategoryId": "5f1b2c3d4e5f60718293a4b5c6d7e8f9",
+    "RecommendationType": "HasDirectorFromRecentlyPlayed",
+    "Items": [
+      {
+        "Name": "Prisoners",
+        "ServerId": "f2a4c1d3e5b64a7f9c8d0e1f2a3b4c5d",
+        "Id": "c3d4e5f6a7b8091a2b3c4d5e6f708192",
+        "Type": "Movie",
+        "IsFolder": false,
+        "ImageTags": {},
+        "BackdropImageTags": []
+      }
+    ]
+  },
+  {
+    "BaselineItemName": "Amy Adams",
+    "CategoryId": "6a2b3c4d5e6f708192a3b4c5d6e7f809",
+    "RecommendationType": "HasActorFromRecentlyPlayed",
+    "Items": [
+      {
+        "Name": "Nocturnal Animals",
+        "ServerId": "f2a4c1d3e5b64a7f9c8d0e1f2a3b4c5d",
+        "Id": "d4e5f6a7b8c9102a3b4c5d6e7f809123",
+        "Type": "Movie",
+        "IsFolder": false,
+        "ImageTags": {},
+        "BackdropImageTags": []
+      }
+    ]
+  },
+  {
+    "BaselineItemName": "Greta Gerwig",
+    "CategoryId": "7b3c4d5e6f708192a3b4c5d6e7f8091a",
+    "RecommendationType": "HasLikedDirector",
+    "Items": [
+      {
+        "Name": "Little Women",
+        "ServerId": "f2a4c1d3e5b64a7f9c8d0e1f2a3b4c5d",
+        "Id": "e5f6a7b8c9d0213a4b5c6d7e8f901234",
+        "Type": "Movie",
+        "IsFolder": false,
+        "ImageTags": {},
+        "BackdropImageTags": []
+      }
+    ]
+  },
+  {
+    "BaselineItemName": "Saoirse Ronan",
+    "CategoryId": "8c4d5e6f708192a3b4c5d6e7f8091a2b",
+    "RecommendationType": "HasLikedActor",
+    "Items": [
+      {
+        "Name": "Brooklyn",
+        "ServerId": "f2a4c1d3e5b64a7f9c8d0e1f2a3b4c5d",
+        "Id": "f6a7b8c9d0e1324a5b6c7d8e9f012345",
+        "Type": "Movie",
+        "IsFolder": false,
+        "ImageTags": {},
+        "BackdropImageTags": []
+      }
+    ]
+  },
+  {
+    "BaselineItemName": "Tenet",
+    "CategoryId": "1a2b3c4d5e6f708192a3b4c5d6e7f809",
+    "RecommendationType": "SimilarToRecentlyPlayed",
+    "Items": [
+      {
+        "Name": "Tenet (Trailer)",
+        "ServerId": "f2a4c1d3e5b64a7f9c8d0e1f2a3b4c5d",
+        "Id": "1f2e3d4c5b6a79887766554433221100",
+        "Type": "Trailer",
+        "IsFolder": false,
+        "ImageTags": {},
+        "BackdropImageTags": []
+      }
+    ]
+  }
+]

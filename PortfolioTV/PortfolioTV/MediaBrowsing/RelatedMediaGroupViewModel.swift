@@ -36,6 +36,9 @@ final class RelatedMediaGroupViewModel: Identifiable {
     /// of them. Not observed: posters report their frames on every scroll, and that shouldn't redraw
     /// anything. They're read when the row opens or closes.
     @ObservationIgnored private var globalPosterFrames: [MediaItem.ID: CGRect] = [:]
+    /// Where the part of the row in view starts, in its content, as it last scrolled. Not observed, like
+    /// the poster frames.
+    @ObservationIgnored private var scrolledTo: CGFloat = 0
     @ObservationIgnored private var idleTimer: Task<Void, Never>?
     @ObservationIgnored private let idleDelay: Duration
     @ObservationIgnored private let images: (any MediaImageResolver)?
@@ -115,6 +118,38 @@ final class RelatedMediaGroupViewModel: Identifiable {
 
     func posterMoved(_ item: MediaItem.ID, to globalFrame: CGRect) {
         globalPosterFrames[item] = globalFrame
+    }
+
+    /// The row scrolled, or its content changed size.
+    func rowScrolled(_ geometry: ScrollGeometry) {
+        scrolledTo = geometry.contentOffset.x + geometry.contentInsets.leading
+    }
+
+    /// Where the row scrolls when tvOS scrolls it to show `target`, a part of its content.
+    ///
+    /// tvOS works out where to scroll as focus moves, from the row as it is then. Moving on from the wide
+    /// poster to the one after it, the wide poster is still wide: it narrows only once focus has moved.
+    /// Everything after it then ends up further back than tvOS aimed, by as much as it narrows, so the
+    /// row went that much too far, and onto the last poster, past its end, where it stayed: a scroll on
+    /// its way keeps the scroll view from pulling back inside its content as it shrinks. So the row goes
+    /// where tvOS would have aimed with the poster narrow, which is usually where it is: the poster focus
+    /// moved to comes into view as the wide one narrows, and at the end of the row, the row pulls back
+    /// with it, its end staying at the edge. Moving on again while it narrows, tvOS aims from the row
+    /// partway there, so the row also never goes past where it ends once it has.
+    func scrollTarget(for target: CGRect) -> CGRect {
+        // Only forward: going back, tvOS aims for a poster that doesn't move.
+        guard !isInProgress, target.minX > scrolledTo else { return target }
+        var aimed = target
+        // Past the wide poster, not to it, as it widens.
+        if let wide = extendedItem, extensionRoom > 0, target.maxX > contentMaxX(of: wide) + 1 {
+            // Never back from where the row is: tvOS doesn't scroll to a poster that's in view.
+            aimed.origin.x = max(scrolledTo, target.minX - extensionRoom)
+        }
+        // A point's leeway, as the row's laid out on whole pixels.
+        if aimed.maxX > contentWidth + 1 {
+            aimed.origin.x = max(scrolledTo, contentWidth - aimed.width)
+        }
+        return aimed
     }
 
     /// Whether the poster at `index` is drawn, rather than space of its size.
@@ -260,6 +295,21 @@ final class RelatedMediaGroupViewModel: Identifiable {
         guard let index = group.items.firstIndex(where: { $0.id == item }) else { return }
         let count = index + 1 + RelatedMediaGroupPosterView.Metrics.postersDrawnAhead
         if count > drawnPosterCount { drawnPosterCount = count }
+    }
+
+    /// Where a poster ends in the row's content, which starts at the first poster, once the posters have
+    /// the widths they're going to.
+    private func contentMaxX(of item: MediaItem.ID) -> CGFloat {
+        guard let index = group.items.firstIndex(where: { $0.id == item }) else { return 0 }
+        let widths = group.items[...index].map { posterSize(of: card(for: $0)).width }
+        return widths.reduce(0, +) + CGFloat(index) * RelatedMediaGroupPosterView.Metrics.posterSpacing
+    }
+
+    /// How wide the row's content is once the posters have the widths they're going to, with the room
+    /// it's making at its end.
+    private var contentWidth: CGFloat {
+        guard let last = group.items.last else { return 0 }
+        return contentMaxX(of: last.id) + (isMakingRoomToExtend ? extensionRoom : 0)
     }
 
     private func moveHighlight(to item: MediaItem.ID?) {

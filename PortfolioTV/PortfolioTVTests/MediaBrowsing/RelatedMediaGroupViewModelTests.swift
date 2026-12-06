@@ -1,6 +1,7 @@
 import CoreGraphics
 import PortfolioShared
 import PortfolioSharedUI
+import SwiftUI
 import Testing
 
 @testable import PortfolioTV
@@ -320,5 +321,85 @@ extension RelatedMediaGroupViewModelTests {
         viewModel.willOpen(on: group.items[0].id)
         viewModel.highlightPlatter(group.items[6].id)
         #expect(viewModel.isDrawn(6 + ahead))
+    }
+}
+
+// MARK: Scrolling on from a wide poster
+
+extension RelatedMediaGroupViewModelTests {
+    /// A row of 20 movie posters, 1760 points wide inside 80-point margins as on Home, with focus on the
+    /// 19th. Wide, it runs from 5220 to 5886.67, and the row to 6176.67; the row is scrolled to show it
+    /// at the trailing edge, which pushed the last poster out of view. Narrow, the row ends at 5760.
+    func rowOfTwenty(
+        focusingOn index: Int = 18,
+        isExtended: Bool = true,
+        scrolledTo offset: CGFloat = 4046.67
+    ) -> RelatedMediaGroupViewModel {
+        let group = RelatedMediaGroup(id: "long", title: "Long", items: MediaItem.samples)
+        let viewModel = RelatedMediaGroupViewModel(group: group, idleDelay: .seconds(60))
+        viewModel.posterFocused(group.items[index].id)
+        viewModel.card(for: group.items[index]).isExtended = isExtended
+        viewModel.rowScrolled(ScrollGeometry(
+            contentOffset: CGPoint(x: offset, y: 0),
+            contentSize: CGSize(width: isExtended ? 6176.67 : 5760, height: 423),
+            contentInsets: EdgeInsets(top: 0, leading: 80, bottom: 0, trailing: 80),
+            containerSize: CGSize(width: 1760, height: 423)
+        ))
+        return viewModel
+    }
+
+    /// What tvOS shows, in the row's content, with the part in view starting at `x`.
+    func shown(from x: CGFloat) -> CGRect {
+        CGRect(x: x, y: 0, width: 1760, height: 423)
+    }
+
+    @Test func movingOnToTheLastPosterKeepsTheRowWhereItIsAsTheWidePosterNarrows() {
+        let viewModel = rowOfTwenty()
+
+        // tvOS aims for the last poster as the row is, with the wide poster still wide: past its end
+        // once the wide poster has narrowed.
+        let target = viewModel.scrollTarget(for: shown(from: 6176.67 - 1760))
+
+        #expect(abs(target.minX - 4126.67) < 0.01)
+    }
+
+    @Test func scrollingFurtherThanTheWidePosterNarrowsGoesThatMuchLess() {
+        // The fifth poster, wide, from 1160 to 1826.67, at the trailing edge.
+        let viewModel = rowOfTwenty(focusingOn: 4, scrolledTo: 66.67 - 80)
+
+        let target = viewModel.scrollTarget(for: shown(from: 66.67 + 500))
+
+        #expect(abs(target.minX - (66.67 + 500 - (PosterMetrics.extendedPosterWidth - PosterMetrics.posterSize.width))) < 0.01)
+    }
+
+    @Test func neverScrollsPastWhereTheRowEndsOnceAPosterHasNarrowed() {
+        // Focus moved on from the wide poster at the row's end, and on again as it narrows.
+        let viewModel = rowOfTwenty(isExtended: false, scrolledTo: 3920)
+
+        // tvOS aims from the row partway there.
+        let target = viewModel.scrollTarget(for: shown(from: 4000 + 150))
+
+        #expect(target.minX == 4000)
+    }
+
+    @Test func leavesAScrollBackAlone() {
+        let viewModel = rowOfTwenty()
+        let back = shown(from: 4126.67 - 290)
+
+        #expect(viewModel.scrollTarget(for: back) == back)
+    }
+
+    @Test func leavesTheScrollThatKeepsTheWidePosterInViewAlone() {
+        let viewModel = rowOfTwenty()
+        let widePoster = CGRect(x: 5220, y: 0, width: PosterMetrics.extendedPosterWidth, height: 375)
+
+        #expect(viewModel.scrollTarget(for: widePoster) == widePoster)
+    }
+
+    @Test func leavesAScrollWithinTheRowAloneWithoutAWidePoster() {
+        let viewModel = rowOfTwenty(isExtended: false, scrolledTo: 3000)
+        let forward = shown(from: 3080 + 290)
+
+        #expect(viewModel.scrollTarget(for: forward) == forward)
     }
 }

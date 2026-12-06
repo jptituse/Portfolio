@@ -212,7 +212,7 @@ struct PersonDetailPageView: View {
         return VStack(alignment: .leading, spacing: Metrics.titleSpacing) {
             Text(viewModel.title(of: row))
                 .font(Metrics.rowTitleFont)
-                .foregroundStyle(.secondary)
+                .vibrantTitle()
                 .padding(.horizontal, Metrics.margin)
             ScrollView(.horizontal) {
                 HStack(alignment: .top, spacing: Metrics.itemSpacing) {

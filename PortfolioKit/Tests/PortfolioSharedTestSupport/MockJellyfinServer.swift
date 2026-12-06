@@ -50,6 +50,12 @@ public final class MockJellyfinServer: Sendable {
         public var lastPlayed: Date?
         /// Whether the user has watched it to the end.
         public var isPlayed = false
+        /// How many times the user has played it.
+        public var playCount = 0
+        /// Whether the user likes it: one of their favorites.
+        public var isFavorite = false
+        /// Its audience score, out of 10.
+        public var communityRating: Double?
         /// Where it is, as Jellyfin says, such as `FileSystem` or `Virtual`, if the server says.
         public var locationType: String?
         /// Whether it's the next episode of a show the user is watching.
@@ -274,6 +280,8 @@ public final class MockJellyfinServer: Sendable {
     private let userUpdates = Mutex<[Data]>([])
     /// Access tokens the server currently accepts, and whose they are.
     private let sessions = Mutex<[String: Account]>([:])
+    /// The answers to requests held, by path, until they're let go.
+    private let held = Mutex<[String: [@Sendable () -> Void]]>([:])
 
     public init(
         url: URL = MockJellyfinServer.uniqueURL(),
@@ -348,6 +356,33 @@ public final class MockJellyfinServer: Sendable {
     /// Revokes every session, like removing the device in the Jellyfin dashboard.
     public func revokeAllSessions() {
         sessions.withLock { $0.removeAll() }
+    }
+
+    /// Holds the answers to requests for `path` until `release(_:)`, as a slow server keeps them: what
+    /// asked waits meanwhile. A held request is recorded (`requests`), and answered from what the server
+    /// has, only as it's let go.
+    public func hold(_ path: String) {
+        held.withLock { $0[path] = $0[path] ?? [] }
+    }
+
+    /// How many requests for `path` are held, waiting for `release(_:)`.
+    public func heldRequests(for path: String) -> Int {
+        held.withLock { $0[path]?.count ?? 0 }
+    }
+
+    /// Answers the requests for `path` held so far, and those to come at once.
+    public func release(_ path: String) {
+        let answers = held.withLock { $0.removeValue(forKey: path) } ?? []
+        answers.forEach { $0() }
+    }
+
+    /// Keeps `answer` for later if requests for `path` are held, and says whether it did.
+    fileprivate func hold(_ path: String, answer: @escaping @Sendable () -> Void) -> Bool {
+        held.withLock { held in
+            guard held[path] != nil else { return false }
+            held[path]?.append(answer)
+            return true
+        }
     }
 
     /// Hand this to the client under test so its requests reach mock servers.
@@ -461,6 +496,9 @@ public final class MockJellyfinServer: Sendable {
         case ("GET", "/Persons"):
             guard account(for: request) != nil else { return Response(status: 401) }
             return Response(status: 200, json: personsResponse(for: request))
+        case ("GET", "/Movies/Recommendations"):
+            guard account(for: request) != nil else { return Response(status: 401) }
+            return Response(status: 200, json: movieRecommendations(for: request))
         case ("GET", "/Genres"):
             guard account(for: request) != nil else { return Response(status: 401) }
             let names = Set(matchingItems(for: request).flatMap(\.genres)).sorted()
@@ -620,24 +658,87 @@ public final class MockJellyfinServer: Sendable {
     }
 
     /// The items a `/Items` or `/Genres` request asks about: in its library (`ParentId`), of its types
-    /// (`IncludeItemTypes`), in its genre (`GenreIds`), crediting its people (`PersonIds`), whose names
-    /// contain its search term (`SearchTerm`, ignoring case).
+    /// (`IncludeItemTypes`), in any of its genres (`GenreIds`, or by name, `Genres`), crediting any of its
+    /// people (`PersonIds`), watched or not (`IsPlayed`), whose names contain its search term
+    /// (`SearchTerm`, ignoring case).
     private func matchingItems(for request: URLRequest) -> [Item] {
         let query = request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }?.queryItems ?? []
         let parent = query.first { $0.name == "parentId" }?.value
         let types = query.filter { $0.name == "includeItemTypes" }.compactMap(\.value)
         let genres = query.filter { $0.name == "genreIds" }.compactMap(\.value)
+        // Jellyfin takes genre names a pipe apart, or one to a query item.
+        let genreNames = query.filter { $0.name == "genres" }.compactMap(\.value).flatMap { $0.split(separator: "|").map(String.init) }
         let ids = query.filter { $0.name == "ids" }.compactMap(\.value).flatMap { $0.split(separator: ",").map(String.init) }
         let term = query.first { $0.name == "searchTerm" }?.value
         let people = query.filter { $0.name == "personIds" }.compactMap(\.value).flatMap { $0.split(separator: ",").map(String.init) }
+        let isPlayed = query.first { $0.name == "isPlayed" }?.value.map { $0 == "true" }
         return items.filter { item in
             (ids.isEmpty || ids.contains(item.id))
                 && (people.isEmpty || item.people.contains { people.contains($0.id) })
                 && (parent == nil || item.libraryID == parent)
                 && (types.isEmpty || types.contains(item.type))
                 && (genres.isEmpty || item.genres.contains { genres.contains(Self.genreID($0)) })
+                && (genreNames.isEmpty || item.genres.contains { genreNames.contains($0) })
+                && (isPlayed.map { item.isPlayed == $0 } ?? true)
                 && (term.map { item.name.localizedCaseInsensitiveContains($0) } ?? true)
         }
+    }
+
+    /// `/Movies/Recommendations`, as Jellyfin makes them for the user, each of up to `ItemLimit` movies:
+    /// movies like each of the seven played most recently, and like each they like (their favorites but
+    /// those), as the server finds them (`similar`); then movies by each director, and with each of the
+    /// first three actors, of the six played most recently. It takes them in turn (two like movies played
+    /// recently, two like liked ones, a director's, an actor's) until it has `CategoryLimit`, and lists
+    /// them in that order of kind.
+    private func movieRecommendations(for request: URLRequest) -> [[String: Any]] {
+        let query = request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }?.queryItems ?? []
+        let categoryLimit = query.first { $0.name == "categoryLimit" }?.value.flatMap(Int.init) ?? 5
+        let itemLimit = query.first { $0.name == "itemLimit" }?.value.flatMap(Int.init) ?? 8
+        let movies = items.filter { $0.type == "Movie" }
+        let recent = Array(movies.filter(\.isPlayed).sorted { ($0.lastPlayed ?? .distantPast) > ($1.lastPlayed ?? .distantPast) }.prefix(7))
+        let liked = movies.filter { movie in movie.isFavorite && !recent.contains { $0.id == movie.id } }.prefix(10)
+        func similar(to baseline: Item, kind: String) -> [String: Any]? {
+            let found = baseline.similar.compactMap { id in items.first { $0.id == id } }.prefix(itemLimit)
+            guard !found.isEmpty else { return nil }
+            return ["BaselineItemName": baseline.name, "CategoryId": baseline.id, "RecommendationType": kind, "Items": found.map(itemJSON)]
+        }
+        func credited(_ name: String, as personType: String, kind: String) -> [String: Any]? {
+            let found = movies.filter { $0.people.contains { $0.name == name && $0.type == personType } }.prefix(itemLimit)
+            guard !found.isEmpty else { return nil }
+            return ["BaselineItemName": name, "CategoryId": "\(personType)-\(name)", "RecommendationType": kind, "Items": found.map(itemJSON)]
+        }
+        var directors: [String] = []
+        var actors: [String] = []
+        for movie in recent.prefix(6) {
+            for person in movie.people where person.type == "Director" && !directors.contains(person.name) {
+                directors.append(person.name)
+            }
+            for person in movie.people.filter({ $0.type == "Actor" }).prefix(3) where !actors.contains(person.name) {
+                actors.append(person.name)
+            }
+        }
+        let kinds = ["SimilarToRecentlyPlayed", "SimilarToLikedItem", "HasDirectorFromRecentlyPlayed", "HasActorFromRecentlyPlayed"]
+        let available = [
+            recent.compactMap { similar(to: $0, kind: kinds[0]) },
+            liked.compactMap { similar(to: $0, kind: kinds[1]) },
+            directors.compactMap { credited($0, as: "Director", kind: kinds[2]) },
+            actors.compactMap { credited($0, as: "Actor", kind: kinds[3]) },
+        ]
+        var taken = Array(repeating: 0, count: kinds.count)
+        var categories: [(kind: Int, category: [String: Any])] = []
+        taking: while categories.count < categoryLimit {
+            var tookAny = false
+            for kind in [0, 0, 1, 1, 2, 3] where taken[kind] < available[kind].count {
+                categories.append((kind, available[kind][taken[kind]]))
+                taken[kind] += 1
+                tookAny = true
+                if categories.count >= categoryLimit { break taking }
+            }
+            if !tookAny { break }
+        }
+        return categories.enumerated()
+            .sorted { ($0.element.kind, $0.offset) < ($1.element.kind, $1.offset) }
+            .map(\.element.category)
     }
 
     /// `/Persons`, as Jellyfin answers it: everyone credited on its items, once each, by name, whose
@@ -659,19 +760,36 @@ public final class MockJellyfinServer: Sendable {
         return ["Items": page, "TotalRecordCount": people.count, "StartIndex": 0]
     }
 
-    /// A page of `/Items`: sorted by name, or with `DateCreated` (or `DateLastContentAdded`) first, in
-    /// the order items were added, most recent first.
+    /// A page of `/Items`: sorted by name, by when the user last played each (`DatePlayed`, most recent
+    /// first, then by name), by audience score (`CommunityRating`, highest first, then by name), or with
+    /// `DateCreated` (or `DateLastContentAdded`) first, in the order items were added, most recent first.
+    /// With the people, studios and files of each, if its fields ask for them.
     private func itemsResponse(for request: URLRequest) -> [String: Any] {
         let query = request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }?.queryItems ?? []
         var matching = matchingItems(for: request)
         let sortBy = query.first { $0.name == "sortBy" }?.value
-        if sortBy == "SortName" {
+        switch sortBy {
+        case "SortName":
             matching.sort { $0.name < $1.name }
+        case "DatePlayed":
+            matching.sort { ($0.lastPlayed ?? .distantPast, $1.name) > ($1.lastPlayed ?? .distantPast, $0.name) }
+        case "CommunityRating":
+            matching.sort { ($0.communityRating ?? -1, $1.name) > ($1.communityRating ?? -1, $0.name) }
+        default:
+            break
         }
         let start = query.first { $0.name == "startIndex" }?.value.flatMap(Int.init) ?? 0
         let limit = query.first { $0.name == "limit" }?.value.flatMap(Int.init) ?? matching.count
         let page = matching.dropFirst(start).prefix(limit)
-        return ["Items": page.map(itemJSON), "TotalRecordCount": matching.count, "StartIndex": start]
+        let fields = Set(query.filter { $0.name == "fields" }.compactMap(\.value))
+        let json = page.map { item in
+            var json = itemJSON(item)
+            if fields.contains("People") { json["People"] = peopleJSON(item) }
+            if fields.contains("Studios") { json["Studios"] = studiosJSON(item) }
+            if fields.contains("MediaSources") { json["MediaSources"] = mediaSourcesJSON(item) }
+            return json
+        }
+        return ["Items": json, "TotalRecordCount": matching.count, "StartIndex": start]
     }
 
     private func itemJSON(_ item: Item) -> [String: Any] {
@@ -695,6 +813,7 @@ public final class MockJellyfinServer: Sendable {
         json["IndexNumber"] = item.episodeNumber
         json["PremiereDate"] = item.premiereDate.map { $0.formatted(.iso8601) }
         json["ProductionYear"] = item.productionYear
+        json["CommunityRating"] = item.communityRating
         return json
     }
 
@@ -719,13 +838,8 @@ public final class MockJellyfinServer: Sendable {
     /// version's file.
     private func detailsJSON(_ item: Item) -> [String: Any] {
         var json = itemJSON(item)
-        json["People"] = item.people.map { person in
-            var json: [String: Any] = ["Name": person.name, "Id": person.id, "Type": person.type]
-            json["Role"] = person.role
-            json["PrimaryImageTag"] = person.imageTag
-            return json
-        }
-        json["Studios"] = item.studios.enumerated().map { ["Name": $1, "Id": "studio-\($0)"] }
+        json["People"] = peopleJSON(item)
+        json["Studios"] = studiosJSON(item)
         if !item.trickplay.isEmpty {
             json["Trickplay"] = [item.id: Dictionary(uniqueKeysWithValues: item.trickplay.map { size in
                 ("\(size.width)", [
@@ -734,7 +848,27 @@ public final class MockJellyfinServer: Sendable {
                 ] as [String: Any])
             })]
         }
-        json["MediaSources"] = [[
+        json["MediaSources"] = mediaSourcesJSON(item)
+        return json
+    }
+
+    /// The item's cast and crew, as its `People` field lists them.
+    private func peopleJSON(_ item: Item) -> [[String: Any]] {
+        item.people.map { person in
+            var json: [String: Any] = ["Name": person.name, "Id": person.id, "Type": person.type]
+            json["Role"] = person.role
+            json["PrimaryImageTag"] = person.imageTag
+            return json
+        }
+    }
+
+    private func studiosJSON(_ item: Item) -> [[String: Any]] {
+        item.studios.enumerated().map { ["Name": $1, "Id": "studio-\($0)"] }
+    }
+
+    /// The item's default version's file, as its `MediaSources` field lists it.
+    private func mediaSourcesJSON(_ item: Item) -> [[String: Any]] {
+        [[
             "Id": item.id, "Container": "mkv", "Bitrate": item.bitrate,
             "MediaStreams": item.streams.map { stream in
                 var json: [String: Any] = [
@@ -746,13 +880,14 @@ public final class MockJellyfinServer: Sendable {
                 return json
             },
         ] as [String: Any]]
-        return json
     }
 
     private func userDataJSON(_ item: Item) -> [String: Any] {
         var json: [String: Any] = [
             "PlaybackPositionTicks": item.watchedMinutes * Self.ticksPerMinute,
             "Played": item.isPlayed,
+            "PlayCount": item.playCount,
+            "IsFavorite": item.isFavorite,
             "Key": item.id,
             "ItemId": item.id,
         ]
@@ -880,12 +1015,18 @@ public final class MockJellyfinServer: Sendable {
     }
 }
 
-/// Delivers each request to the `MockJellyfinServer` listening at its scheme, host and port. Nothing
-/// listening there fails like a closed port.
+/// Delivers each request to the `MockJellyfinServer` listening at its scheme, host and port, once it
+/// lets the request go if it holds it. Nothing listening there fails like a closed port.
 private final class MockURLProtocol: URLProtocol, @unchecked Sendable {
+    /// Set once the request is given up on, so a held answer isn't delivered.
+    private let isStopped = Mutex(false)
+
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
-    override func stopLoading() {}
+
+    override func stopLoading() {
+        isStopped.withLock { $0 = true }
+    }
 
     override func startLoading() {
         guard let url = request.url,
@@ -893,6 +1034,14 @@ private final class MockURLProtocol: URLProtocol, @unchecked Sendable {
             client?.urlProtocol(self, didFailWithError: URLError(.cannotConnectToHost))
             return
         }
+        let isHeld = server.hold(url.path) { [self, weak server] in
+            guard let server, !isStopped.withLock({ $0 }) else { return }
+            answer(from: server)
+        }
+        if !isHeld { answer(from: server) }
+    }
+
+    private func answer(from server: MockJellyfinServer) {
         do {
             let response = try server.respond(to: request)
             let body: Data

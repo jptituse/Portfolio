@@ -21,7 +21,7 @@ struct LibrarySidebarView: View {
                 if !viewModel.genres.isEmpty {
                     Text("Genres")
                         .font(.headline)
-                        .foregroundStyle(.secondary)
+                        .vibrantTitle()
                         .padding(.top, Metrics.headingSpacing)
                     ForEach(viewModel.genres) { genre in
                         row(for: .genre(genre))
