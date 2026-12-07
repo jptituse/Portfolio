@@ -91,9 +91,12 @@ struct HomeViewModelTopMoviesTests {
         home.groups.first { $0.id == HomeViewModel.topMoviesID }
     }
 
-    /// Requests that ask Seerr what's trending.
+    /// Requests that ask Seerr which movies are trending, apart from the Top 10 Shows' for shows.
     func trendingRequests(to server: MockSeerrServer) -> [URLRequest] {
-        server.requests.filter { $0.url?.path == "/api/v1/discover/trending" }
+        server.requests.filter { request in
+            let query = request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }?.queryItems ?? []
+            return request.url?.path == "/api/v1/discover/trending" && query.contains(URLQueryItem(name: "mediaType", value: "movie"))
+        }
     }
 
     @Test func ranksTheMoviesTrendingTodayAsSeerrDoes() async throws {
@@ -156,7 +159,7 @@ struct HomeViewModelTopMoviesTests {
 
     @Test func passesOverSeerrsMoviesNotOutAtHomeForTheNextButNotTheServers() async throws {
         let jellyfin = makeJellyfin()
-        let server = makeSeerr(jellyfin: jellyfin)
+        let server = makeSeerr(jellyfin: jellyfin, extra: 12)
         let lately = MockSeerrServer.Movie.date(daysFromNow: -20)
         func set(_ title: String, _ change: (inout MockSeerrServer.Movie) -> Void) throws {
             let index = try #require(server.movies.firstIndex { $0.title == title })
@@ -172,21 +175,51 @@ struct HomeViewModelTopMoviesTests {
         }
         try set("Arrival") { $0.releaseDate = lately }
         try set("Extra 9") { $0.releaseDate = lately }
+        try set("Extra 11") { $0.releaseDate = lately }
         let (_, home) = try await home(jellyfin: jellyfin, seerr: server)
 
         await home.load()
 
         let top = try #require(topMovies(in: home))
         #expect(top.items.map(\.name) == ["Arrival", "Heat"] + (1...8).map { "Extra \($0)" })
-        // Only Seerr's out lately, and only as many as could make up ten.
+        // Only Seerr's out lately, all together, up to where those that need nothing asked make up ten
+        // (with Extra 10): Extra 9 too, though Extra 1 is enough, and not Extra 11.
         func detailsAsked(_ id: Int) -> Int {
             server.requests.count { $0.url?.path == "/api/v1/movie/\(id)" }
         }
         #expect(detailsAsked(2) == 1)
         #expect(detailsAsked(100) == 1)
+        #expect(detailsAsked(108) == 1)
         #expect(detailsAsked(1) == 0)
         #expect(detailsAsked(3) == 0)
-        #expect(detailsAsked(108) == 0)
+        #expect(detailsAsked(110) == 0)
+        // Nor their Rotten Tomatoes scores, which Seerr looks up as it's asked.
+        #expect(!server.requests.contains { $0.url?.path.hasSuffix("/ratings") == true })
+    }
+
+    @Test func asksForTheNextPageWhileItLooksIntoOneThatCantMakeTenWithoutLookups() async throws {
+        let jellyfin = makeJellyfin()
+        let server = makeSeerr(jellyfin: jellyfin, extra: 30)
+        // Every one of Seerr's on the first page came out lately; the first four are on disc already.
+        let lately = MockSeerrServer.Movie.date(daysFromNow: -20)
+        for index in server.movies.indices where (8...20).contains(server.movies[index].trendingRank ?? 0) {
+            server.movies[index].releaseDate = lately
+            if server.movies[index].trendingRank ?? 0 < 12 {
+                server.movies[index].releases = [.digital(on: MockSeerrServer.Movie.date(daysFromNow: -2))]
+            }
+        }
+        let (_, home) = try await home(jellyfin: jellyfin, seerr: server)
+
+        await home.load()
+
+        let top = try #require(topMovies(in: home))
+        #expect(top.items.map(\.name) == ["Dune", "Arrival", "Contact", "Heat"] + (1...4).map { "Extra \($0)" } + ["Extra 14", "Extra 15"])
+        // The second page was asked for while the first's were looked into, and no further.
+        #expect(trendingRequests(to: server).count == 2)
+        let pages = trendingRequests(to: server).compactMap { request in
+            request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }?.queryItems?.first { $0.name == "page" }?.value
+        }
+        #expect(pages == ["1", "2"])
     }
 
     @Test func goesOnToTheNextPageToMakeTen() async throws {

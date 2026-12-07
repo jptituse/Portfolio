@@ -49,6 +49,9 @@ extension MockSeerrServer {
         public var similar: [Int] = []
         /// How popular it is on TMDb, which orders what a search finds (`MockSeerrServer+Search`).
         public var popularity = 0.0
+        /// Where it is among the shows trending today, from 1, if it's one of them
+        /// (`MockSeerrServer+Discover`).
+        public var trendingRank: Int?
 
         public init(id: Int, name: String, posterPath: String? = nil, backdropPath: String? = nil, firstAirDate: String? = nil) {
             self.id = id

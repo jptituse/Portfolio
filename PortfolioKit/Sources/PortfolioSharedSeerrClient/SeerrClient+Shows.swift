@@ -166,9 +166,39 @@ public struct SeerrRequestSettings: Hashable, Sendable {
 }
 
 extension SeerrAPI {
-    /// A page of `GET /tv/{tvId}/recommendations` or `/similar`.
+    /// A page of one of Seerr's lists of shows: `GET /tv/{tvId}/recommendations` or `/similar`, or
+    /// `/discover/trending` with `mediaType=tv`, which also say which page it is and how many results
+    /// there are.
     struct ShowPage: Decodable {
+        let totalPages: Int?
+        /// Its shows. A result that isn't one is left out: an older Seerr's trending, which takes no
+        /// `mediaType` before 3.2, lists movies and people (`MovieResult`, `PersonResult`) among them.
         let results: [ShowResult]
+
+        init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            totalPages = try? container.decodeIfPresent(Int.self, forKey: .totalPages)
+            results = try container.decode([Listed].self, forKey: .results).compactMap(\.show)
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case totalPages, results
+        }
+
+        /// One of a list's results, if it's a show that reads as one: Seerr marks each show "tv"
+        /// (`mapTvResult`), whatever TMDb says.
+        private struct Listed: Decodable {
+            let show: ShowResult?
+
+            init(from decoder: any Decoder) throws {
+                let mediaType = try? decoder.container(keyedBy: CodingKeys.self).decodeIfPresent(String.self, forKey: .mediaType)
+                show = mediaType == nil || mediaType == "tv" ? try? ShowResult(from: decoder) : nil
+            }
+
+            private enum CodingKeys: String, CodingKey {
+                case mediaType
+            }
+        }
     }
 
     /// `TvResult`: a show as TMDb lists it, with what Seerr knows of it (`mediaInfo`) if anything.

@@ -2,9 +2,10 @@ import Foundation
 
 /// Seerr's lists of movies to discover, as `server/routes/discover.ts` and `server/routes/index.ts` answer
 /// them, from TMDb's: the most popular (`/discover/movies`, by `popularity`, only a `genre`'s if asked),
-/// those trending today (`/discover/trending`, by `trendingRank`), and TMDb's movie and TV genres
-/// (`/genres/movie`, `/genres/tv`). Each lists
-/// 20 to a page, as TMDb does, and Seerr adds what it knows of each movie, as it does to any list.
+/// the movies or the shows trending today (`/discover/trending` with `mediaType`, by `trendingRank`, or
+/// every kind mixed by it for an older Seerr), and TMDb's movie and TV genres (`/genres/movie`,
+/// `/genres/tv`). Each lists 20 to a page, as TMDb does, and Seerr adds what it knows of each title, as it
+/// does to any list.
 extension MockSeerrServer {
     /// TMDb's movie genres, by name, with TMDb's IDs for them.
     public static let movieGenres: [(id: Int, name: String)] = [
@@ -47,13 +48,24 @@ extension MockSeerrServer {
                 let name = Self.movieGenres.first { String($0.id) == genre }?.name
                 listed = listed.filter { movie in name.map(movie.genres.contains) ?? false }
             }
-            return page(of: listed.sorted { $0.popularity > $1.popularity }, query)
+            return page(of: listed.sorted { $0.popularity > $1.popularity }.map(resultJSON), query)
         case "trending":
-            let listed = movies.filter { $0.trendingRank != nil }.sorted { ($0.trendingRank ?? 0) < ($1.trendingRank ?? 0) }
-            if takesTrendingMediaType, query["mediaType"] == "movie" { return page(of: listed, query) }
-            // What's trending of every kind: before 3.4, Seerr took no `mediaType`.
-            return page(of: listed, query, leading: [
-                ["id": 1399, "mediaType": "tv", "name": "A Show", "firstAirDate": "2011-04-17", "posterPath": NSNull()],
+            let trendingMovies = movies.filter { $0.trendingRank != nil }.sorted { ($0.trendingRank ?? 0) < ($1.trendingRank ?? 0) }
+            let trendingShows = shows.filter { $0.trendingRank != nil }.sorted { ($0.trendingRank ?? 0) < ($1.trendingRank ?? 0) }
+            if takesTrendingMediaType {
+                switch query["mediaType"] {
+                // TMDb's `/trending/movie/day` and `/trending/tv/day`.
+                case "movie": return page(of: trendingMovies.map(resultJSON), query)
+                case "tv": return page(of: trendingShows.map(showListJSON), query)
+                default: break
+                }
+            }
+            // What's trending of every kind, TMDb's `/trending/all/day`, mixed by rank, a movie before a
+            // show of the same rank, with someone first: before 3.2, Seerr took no `mediaType`.
+            let mixed = (trendingMovies.map { (rank: $0.trendingRank ?? 0, isShow: false, json: resultJSON($0)) }
+                + trendingShows.map { (rank: $0.trendingRank ?? 0, isShow: true, json: showListJSON($0)) })
+                .sorted { ($0.rank, $0.isShow ? 1 : 0) < ($1.rank, $1.isShow ? 1 : 0) }
+            return page(of: mixed.map { $0.json }, query, leading: [
                 ["id": 287, "mediaType": "person", "name": "Someone", "profilePath": NSNull()],
             ])
         default:
@@ -61,18 +73,20 @@ extension MockSeerrServer {
         }
     }
 
-    /// Whether this version of Seerr lists only movies trending when asked (`mediaType=movie`): since 3.4.
+    /// Whether this version of Seerr lists only the movies, or the shows, trending when asked
+    /// (`mediaType`): since 3.2.
     private var takesTrendingMediaType: Bool {
         let parts = version.split(separator: ".").compactMap { Int($0) }
-        return (parts.first ?? 0, parts.dropFirst().first ?? 0) >= (3, 4)
+        return (parts.first ?? 0, parts.dropFirst().first ?? 0) >= (3, 2)
     }
 
-    /// The page of `listed` the request asks for, as Seerr sends one, with `leading` first among its
-    /// results. TMDb gives none past its 500th page, and Seerr fails with it.
-    private func page(of listed: [Movie], _ query: [String: String], leading: [[String: Any]] = []) -> Response {
+    /// The page of `listed`, each result as Seerr lists it, the request asks for, as Seerr sends one,
+    /// with `leading` first among its results. TMDb gives none past its 500th page, and Seerr fails with
+    /// it.
+    private func page(of listed: [[String: Any]], _ query: [String: String], leading: [[String: Any]] = []) -> Response {
         let page = max(1, Int(query["page"] ?? "") ?? 1)
         guard page <= 500 else { return Response(status: 500, json: ["message": "Unable to retrieve movies."]) }
-        let results = listed.dropFirst((page - 1) * Self.moviesPerPage).prefix(Self.moviesPerPage).map(resultJSON)
+        let results = Array(listed.dropFirst((page - 1) * Self.moviesPerPage).prefix(Self.moviesPerPage))
         return Response(status: 200, json: [
             "page": page,
             "totalPages": (listed.count + Self.moviesPerPage - 1) / Self.moviesPerPage,

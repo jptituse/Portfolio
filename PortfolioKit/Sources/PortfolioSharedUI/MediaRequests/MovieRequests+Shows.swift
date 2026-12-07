@@ -21,8 +21,16 @@ extension MovieRequests {
             try await accounts.client.suggestedShows(like: tmdbID, session: session)
         }
         guard let suggested, let onServer = await onServer else { return [] }
-        let aired = suggested.filter { Self.releaseCheck(premiering: $0.premiereDate, now: now) != .notOut }
-        return recorded(Self.leavingOut(Set(onServer.values), from: aired, limit: limit))
+        return recorded(Self.leavingOut(Set(onServer.values), from: aired(suggested, now: now), limit: limit))
+    }
+
+    /// Of `shows`, Seerr's beyond the server that it would offer (`SeerrAPI.ShowResult.isOffered`), in
+    /// their order, those to suggest to the profile `now`: those that have started airing, as only movies
+    /// out at home are suggested (`released(_:limit:now:)`). Every list of shows Seerr suggests goes
+    /// through it: a show's Related (`suggestions(likeShow:limit:now:)`) and Home's Top 10 Shows
+    /// (`topShows(limit:)`). Search doesn't, as it doesn't ask whether movies are out.
+    func aired(_ shows: [MediaItem], now: Date = .now) -> [MediaItem] {
+        shows.filter { Self.releaseCheck(premiering: $0.premiereDate, now: now) != .notOut }
     }
 
     /// The show as Seerr describes it, for its full-screen card and its page, with where asking for it and
