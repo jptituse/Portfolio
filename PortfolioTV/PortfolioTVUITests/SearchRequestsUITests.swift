@@ -1,11 +1,12 @@
 import XCTest
 
 /// Search's titles beyond the server, with the Siri Remote. The sample session's server doesn't exist and
-/// no Seerr is connected, so a debug launch value has Search find sample movies and a sample show beyond
-/// the server for anything typed, as Seerr would, and sample movies on the server its own search missed,
-/// which make up the grid, beside why the server couldn't be searched. A title beyond the server grows to
-/// full screen as any, with Request and Information in place of a card's actions; another has Request go
-/// to a Seerr made believe, which offers an admin's choices, a show's seasons among them.
+/// no Seerr is connected, so a debug launch value has Search find sample movies, a sample show and a
+/// sample collection beyond the server for anything typed, as Seerr would, and sample movies on the server
+/// its own search missed, which make up the grid, beside why the server couldn't be searched. A title
+/// beyond the server grows to full screen as any, with Request and Information in place of a card's
+/// actions; another has Request go to a Seerr made believe, which offers an admin's choices, a show's
+/// seasons and a collection's movies among them.
 final class SearchRequestsUITests: PortfolioUITestCase {
     override var launchEnvironment: [String: String] {
         ["PORTFOLIO_SAMPLE_SEERR_SEARCH": "1", "PORTFOLIO_SAMPLE_REQUESTS": "1"]
@@ -108,5 +109,39 @@ final class SearchRequestsUITests: PortfolioUITestCase {
         press(.menu)
         XCTAssertTrue(requestActions.waitForNonExistence(timeout: 5), "Back didn't shrink it")
         XCTAssertTrue(waitForFocus(show), "Back didn't land on the show")
+    }
+
+    @MainActor
+    func testACollectionGrowsToFullScreenAndItsRequestOffersItsMovies() throws {
+        search(for: "sample")
+        let collection = searchPoster("Sample Collection")
+        XCTAssertTrue(collection.waitForExistence(timeout: 5), "The collection didn't join their row")
+        XCTAssertEqual(collection.value as? String, "Request Movies", "The collection isn't labeled to ask for the rest of it")
+        // Among the movies and the show, as Seerr found them.
+        XCTAssertLessThan(searchPoster("Sample Show Suggestion").frame.maxX, collection.frame.minX, "The collection isn't where Seerr found it")
+        XCTAssertLessThan(collection.frame.maxX, searchPoster("Sample Suggestion 2").frame.minX, "The collection isn't where Seerr found it")
+        focus(collection, moving: .down, orElse: .right)
+
+        // It grows to full screen, as a movie beyond the server does, Request asking for more of it.
+        press(.select)
+        XCTAssertTrue(requestActions.waitForExistence(timeout: 5), "Selecting the collection didn't grow it to full screen")
+        XCTAssertTrue(focusedAction("Request More").waitForExistence(timeout: 5), "Request didn't take focus")
+        XCTAssertFalse(fullScreenDetail.exists, "The poster grew to full screen with a card's actions")
+
+        // Request opens its choices, on Request, with every movie not asked for yet.
+        press(.select)
+        XCTAssertTrue(requestOptions.waitForExistence(timeout: 5), "Request didn't open its choices")
+        XCTAssertTrue(waitForFocus(optionsRequest), "Focus didn't move into the choices, on Request")
+        XCTAssertEqual(optionsRequest.label, "Request 2 Movies", "Request doesn't say how many movies it asks for")
+        XCTAssertTrue(moviesRow.exists, "The collection's choices don't offer its movies")
+        XCTAssertTrue(moviesRow.label.contains("All Movies"), "Movies doesn't say what's picked: \(moviesRow.label)")
+
+        // Menu closes them without asking, then shrinks the card back onto the collection's poster.
+        press(.menu)
+        XCTAssertTrue(requestOptions.waitForNonExistence(timeout: 5), "Menu didn't close the choices")
+        XCTAssertTrue(focusedAction("Request More").waitForExistence(timeout: 5), "Focus didn't go back to Request")
+        press(.menu)
+        XCTAssertTrue(requestActions.waitForNonExistence(timeout: 5), "Back didn't shrink it")
+        XCTAssertTrue(waitForFocus(collection), "Back didn't land on the collection")
     }
 }

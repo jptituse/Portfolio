@@ -3,18 +3,19 @@ import Observation
 import PortfolioShared
 import PortfolioSharedSeerrClient
 
-/// What Request opens on a movie's or a show's full-screen card or page (`MovieRequestOffer`): a panel
-/// drawn as the player's menus are (`PlayerMenu`), as Seerr's own request window offers it. For a show,
-/// its seasons; then the version, Standard or 4K, for someone who may ask for 4K; then, under Advanced,
-/// for someone Seerr takes them from, the server (only while there's more than one for the version),
-/// quality profile, root folder and a Sonarr's language profile, each a submenu showing what's chosen
-/// under it. Everything starts on Seerr's default: the version's default server, and its default profile,
-/// folder and language profile (a Sonarr's anime ones for a show TMDb marks anime).
+/// What Request opens on a movie's, a show's or a collection's full-screen card or page
+/// (`MovieRequestOffer`): a panel drawn as the player's menus are (`PlayerMenu`), as Seerr's own request
+/// window offers it. For a show, its seasons, and for a collection of movies, its movies; then the
+/// version, Standard or 4K, for someone who may ask for 4K; then, under Advanced, for someone Seerr takes
+/// them from, the server (only while there's more than one for the version), quality profile, root folder
+/// and a Sonarr's language profile, each a submenu showing what's chosen under it. Everything starts on
+/// Seerr's default: the version's default server, and its default profile, folder and language profile
+/// (a Sonarr's anime ones for a show TMDb marks anime).
 ///
 /// Request isn't one of its rows but a button at its bottom (`requestButton`), which asks with what's
 /// chosen, focus starting on it (the owner's call), or on the first row while it can't ask, as for a
-/// show with nothing left to ask for. It stays there while a submenu opens above it, so what's chosen
-/// there can be asked for at once.
+/// show or a collection with nothing left to ask for. It stays there while a submenu opens above it, so
+/// what's chosen there can be asked for at once.
 ///
 /// A movie's opens only for someone with anything to choose. A show's always does, for its seasons
 /// (`seasons`): All Seasons, then each season with episodes, those asked for already or there in the
@@ -26,9 +27,16 @@ import PortfolioSharedSeerrClient
 /// together (partial requests off), there are none to pick, and Request asks for every one not asked for
 /// yet.
 ///
-/// Choosing a version changes it in place, a show's seasons starting over on those not asked for in it;
-/// choosing in a submenu goes back to the panel, on the row it opened from, but for seasons, which are
-/// picked and unpicked in place. Menu goes back out of a submenu, else closes the panel without asking.
+/// A collection's always opens too, for its movies (`movies`), as Seerr's own window for a collection
+/// does: All Movies, then each movie in release order, those there or asked for already marked as such
+/// and not to be picked. It starts on every movie not asked for yet (Seerr's window starts on none), All
+/// Movies picking them all unless they're all picked, when it unpicks them all, as All Seasons does, and
+/// its version and Advanced are a movie's, on Radarr.
+///
+/// Choosing a version changes it in place, a show's seasons starting over on those not asked for in it,
+/// and a collection's movies on all those not asked for; choosing in a submenu goes back to the panel, on
+/// the row it opened from, but for seasons and movies, which are picked and unpicked in place. Menu goes
+/// back out of a submenu, else closes the panel without asking.
 ///
 /// What's sent (`options`) is the version and a show's seasons, and for someone who may choose, the
 /// server, and its profile, folder and language profile only where they aren't its defaults: left to
@@ -48,17 +56,22 @@ public final class MovieRequestOptionsViewModel: Identifiable {
     public private(set) var languageProfileID: Int?
     /// A show's seasons picked, by number.
     public private(set) var pickedSeasons: Set<Int> = []
+    /// A collection's movies picked.
+    public private(set) var pickedMovies: Set<MediaItem.ID> = []
     /// Where focus goes as the panel, or a submenu, opens or comes back: Request, at the panel's bottom,
     /// at first, or the first row while it can't ask.
     public private(set) var focusTarget: PlayerMenu.Item.ID? = Row.request
 
-    /// A show's seasons, with where asking for each has got to: nil for a movie.
+    /// A show's seasons, with where asking for each has got to: nil for a movie or a collection.
     public let seasons: Seasons?
+    /// A collection's movies, with where asking for each has got to: nil for a movie or a show.
+    public let movies: Movies?
     /// Whether it's a show TMDb marks anime, for which a Sonarr has defaults of its own.
     private let isAnime: Bool
     /// The submenu open, if one is.
     private var submenu: PlayerMenu.ID?
-    @ObservationIgnored private let onRequest: (MovieRequestOptions) -> Void
+    /// Asks with what's chosen, and for a collection, its movies picked.
+    @ObservationIgnored private let onRequest: (MovieRequestOptions, [MediaItem]) -> Void
     @ObservationIgnored private let onClose: () -> Void
 
     /// A show's seasons, to pick among.
@@ -74,6 +87,31 @@ public final class MovieRequestOptionsViewModel: Identifiable {
         }
     }
 
+    /// A collection's movies, to pick among.
+    public struct Movies {
+        /// Its movies, in release order: the server's own where the profile can see them there.
+        public let all: [MediaItem]
+        /// Where asking for each of those beyond the server has got to, by its identifier.
+        public let statuses: [MediaItem.ID: MediaRequest.Status]
+
+        public init(all: [MediaItem], statuses: [MediaItem.ID: MediaRequest.Status]) {
+            self.all = all
+            self.statuses = statuses
+        }
+
+        /// Where asking for `movie` has got to: there, for one on the server.
+        func status(of movie: MediaItem) -> MediaRequest.Status {
+            movie.isOnServer ? .available : statuses[movie.id] ?? .notRequested
+        }
+
+        /// Whether `movie` can be asked for: it isn't on the server, and nobody's asked for it, or a
+        /// request for it was declined.
+        func isOpen(_ movie: MediaItem) -> Bool {
+            let status = status(of: movie)
+            return status == .notRequested || status == .declined
+        }
+    }
+
     /// For a movie.
     ///
     /// - Parameters:
@@ -82,10 +120,29 @@ public final class MovieRequestOptionsViewModel: Identifiable {
     init(offer: MovieRequestOffer, onRequest: @escaping (MovieRequestOptions) -> Void, onClose: @escaping () -> Void) {
         self.offer = offer
         seasons = nil
+        movies = nil
+        isAnime = false
+        self.onRequest = { options, _ in onRequest(options) }
+        self.onClose = onClose
+        chooseVersion(is4K: false)
+    }
+
+    /// For a collection of movies, on the movies' offer, Radarr's.
+    ///
+    /// - Parameters:
+    ///   - movies: its movies, and where asking for each has got to.
+    ///   - onRequest: asks for the movies picked with what's chosen, and closes the panel.
+    ///   - onClose: closes the panel without asking.
+    init(offer: MovieRequestOffer, movies: Movies, onRequest: @escaping (MovieRequestOptions, [MediaItem]) -> Void, onClose: @escaping () -> Void) {
+        self.offer = offer
+        seasons = nil
+        self.movies = movies
         isAnime = false
         self.onRequest = onRequest
         self.onClose = onClose
         chooseVersion(is4K: false)
+        // Request can't take focus while it can't ask.
+        if !canRequest { focusTarget = menu.firstFocus(asSubmenu: false) }
     }
 
     /// For a show: starts on the standard version, unless every season's asked for in it while the 4K
@@ -99,8 +156,9 @@ public final class MovieRequestOptionsViewModel: Identifiable {
     init(offer: MovieRequestOffer, seasons: Seasons, isAnime: Bool, onRequest: @escaping (MovieRequestOptions) -> Void, onClose: @escaping () -> Void) {
         self.offer = offer
         self.seasons = seasons
+        movies = nil
         self.isAnime = isAnime
-        self.onRequest = onRequest
+        self.onRequest = { options, _ in onRequest(options) }
         self.onClose = onClose
         let startsIn4K = offer.offers4K && Self.seasonsOpen(in: seasons, offer: offer, is4K: false).isEmpty && !Self.seasonsOpen(in: seasons, offer: offer, is4K: true).isEmpty
         chooseVersion(is4K: startsIn4K)
@@ -178,9 +236,46 @@ public final class MovieRequestOptionsViewModel: Identifiable {
         }
     }
 
+    // MARK: Movies
+
+    /// A collection's movies that can still be asked for: not on the server, and not asked for yet, or
+    /// declined. Unlike a show's seasons, a movie of it asked for or there in either version is taken in
+    /// both, as on a movie's own card.
+    public var openMovies: [MediaItem] {
+        movies.map { movies in movies.all.filter(movies.isOpen) } ?? []
+    }
+
+    /// The movies Request asks for: those picked, in release order.
+    public var requestedMovies: [MediaItem] {
+        openMovies.filter { pickedMovies.contains($0.id) }
+    }
+
+    /// Whether every movie not asked for yet is picked.
+    public var picksAllMovies: Bool {
+        !openMovies.isEmpty && openMovies.allSatisfy { pickedMovies.contains($0.id) }
+    }
+
+    /// Picks every movie not asked for yet, else, with them all picked, none.
+    private func toggleAllMovies() {
+        if picksAllMovies {
+            pickedMovies.removeAll()
+        } else {
+            pickedMovies = Set(openMovies.map(\.id))
+        }
+    }
+
+    private func toggle(movie: MediaItem.ID) {
+        if pickedMovies.contains(movie) {
+            pickedMovies.remove(movie)
+        } else {
+            pickedMovies.insert(movie)
+        }
+    }
+
     // MARK: Menus
 
-    /// The panel's rows, as they are now: a show's seasons, the version, and Advanced.
+    /// The panel's rows, as they are now: a show's seasons or a collection's movies, the version, and
+    /// Advanced.
     public var menu: PlayerMenu {
         var sections: [PlayerMenu.Section] = []
         if seasons != nil, offer.settings.partialRequests {
@@ -191,6 +286,17 @@ public final class MovieRequestOptionsViewModel: Identifiable {
                     detail: seasonsDetail,
                     kind: .submenu(seasonsMenu),
                     isEnabled: !openSeasons.isEmpty
+                ),
+            ]))
+        }
+        if movies != nil {
+            sections.append(PlayerMenu.Section(id: "movies", header: nil, items: [
+                PlayerMenu.Item(
+                    id: Row.movies,
+                    title: String(localized: "Movies"),
+                    detail: moviesDetail,
+                    kind: .submenu(moviesMenu),
+                    isEnabled: !openMovies.isEmpty
                 ),
             ]))
         }
@@ -284,8 +390,10 @@ public final class MovieRequestOptionsViewModel: Identifiable {
 
     /// What Request says, as Seerr's own window does: for a movie, "Request", or "Request in 4K" with the
     /// 4K version chosen; for a show, "Request 2 Seasons", "Select Seasons" with none picked, or "Already
-    /// Requested" with none left in the version.
+    /// Requested" with none left in the version; for a collection, "Request 2 Movies", "Select Movies" or
+    /// "Already Requested".
     private var requestTitle: String {
+        if movies != nil { return moviesRequestTitle }
         guard seasons != nil else { return is4K ? String(localized: "Request in 4K") : String(localized: "Request") }
         if openSeasons.isEmpty { return String(localized: "Already Requested") }
         let count = requestedSeasons.count
@@ -299,22 +407,40 @@ public final class MovieRequestOptionsViewModel: Identifiable {
         }
     }
 
-    /// Whether Request can ask: for a show, with seasons to ask for.
+    /// A collection's Request: "Request 2 Movies", "Request 1 Movie in 4K", "Select Movies" with none
+    /// picked, or "Already Requested" with none left.
+    private var moviesRequestTitle: String {
+        if openMovies.isEmpty { return String(localized: "Already Requested") }
+        let count = requestedMovies.count
+        if count == 0 { return String(localized: "Select Movies") }
+        return switch (count, is4K) {
+        case (1, false): String(localized: "Request 1 Movie")
+        case (1, true): String(localized: "Request 1 Movie in 4K")
+        case (_, false): String(localized: "Request \(count) Movies")
+        case (_, true): String(localized: "Request \(count) Movies in 4K")
+        }
+    }
+
+    /// Whether Request can ask: for a show, with seasons to ask for; for a collection, with movies.
     private var canRequest: Bool {
-        seasons == nil || !requestedSeasons.isEmpty
+        if seasons != nil { return !requestedSeasons.isEmpty }
+        if movies != nil { return !requestedMovies.isEmpty }
+        return true
     }
 
     private func request() {
         guard canRequest else { return }
-        onRequest(options)
+        onRequest(options, requestedMovies)
     }
 
     /// The version's default server, at its default profile, folder and language profile, and for a
-    /// show, every season not asked for in it yet but the specials.
+    /// show, every season not asked for in it yet but the specials; for a collection, every movie not
+    /// asked for yet.
     private func chooseVersion(is4K: Bool) {
         self.is4K = is4K
         chooseServer(offer.defaultServer(is4K: is4K))
         pickedSeasons = Set(openSeasons.filter { !$0.isSpecials }.map(\.number))
+        pickedMovies = Set(openMovies.map(\.id))
     }
 
     private func chooseServer(_ server: ServarrServer?) {
@@ -366,6 +492,45 @@ public final class MovieRequestOptionsViewModel: Identifiable {
         }
         return PlayerMenu(id: Self.seasonsMenuID, title: String(localized: "Seasons"), sections: [
             PlayerMenu.Section(id: "seasons", header: String(localized: "Seasons"), items: items),
+        ])
+    }
+
+    /// Under Movies: "All Movies", the movie's name for one, "2 Movies", or "None".
+    private var moviesDetail: String {
+        let picked = requestedMovies
+        if picksAllMovies { return String(localized: "All Movies") }
+        return switch picked.count {
+        case 0: String(localized: "None")
+        case 1: picked[0].name
+        default: String(localized: "\(picked.count) Movies")
+        }
+    }
+
+    /// All Movies, then each movie in release order, checked while picked, or while there or asked for
+    /// already, when it can't be picked and says where it has got to; one that can says the year it came
+    /// out.
+    private var moviesMenu: PlayerMenu {
+        var items = [
+            PlayerMenu.Item(
+                id: Row.allMovies,
+                title: String(localized: "All Movies"),
+                kind: .toggle(isOn: picksAllMovies),
+                isEnabled: !openMovies.isEmpty
+            ) { [weak self] in self?.toggleAllMovies() },
+        ]
+        for movie in movies?.all ?? [] {
+            let isOpen = movies?.isOpen(movie) == true
+            let detail = isOpen ? movie.productionYear.map(String.init) : movies?.status(of: movie).seasonStatusName
+            items.append(PlayerMenu.Item(
+                id: Row.movie(movie.id),
+                title: movie.name,
+                detail: detail,
+                kind: .toggle(isOn: !isOpen || pickedMovies.contains(movie.id)),
+                isEnabled: isOpen
+            ) { [weak self] in self?.toggle(movie: movie.id) })
+        }
+        return PlayerMenu(id: Self.moviesMenuID, title: String(localized: "Movies"), sections: [
+            PlayerMenu.Section(id: "movies", header: String(localized: "Movies"), items: items),
         ])
     }
 
@@ -447,15 +612,23 @@ public final class MovieRequestOptionsViewModel: Identifiable {
         public static let profile = "profile"
         public static let folder = "folder"
         public static let language = "language"
+        public static let movies = "movies"
+        public static let allMovies = "movie.all"
 
         /// A show's season, by its number.
         public static func season(_ number: Int) -> String {
             "season.\(number)"
         }
+
+        /// A collection's movie, by its identifier.
+        public static func movie(_ id: MediaItem.ID) -> String {
+            "movie.\(id)"
+        }
     }
 
     static let menuID = "requestOptions"
     static let seasonsMenuID = "requestOptions.seasons"
+    static let moviesMenuID = "requestOptions.movies"
     static let serverMenuID = "requestOptions.server"
     static let profileMenuID = "requestOptions.profile"
     static let folderMenuID = "requestOptions.folder"

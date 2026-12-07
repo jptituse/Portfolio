@@ -78,6 +78,8 @@ enum SeerrAPI {
         /// In US dollars, 0 where TMDb doesn't know. Numbers, which the spec doesn't say are whole.
         let budget: Double?
         let revenue: Double?
+        /// The collection it's part of, if TMDb puts it in one (`SeerrClient+Collections.swift`).
+        let collection: CollectionSummary?
         let mediaInfo: MediaInfo?
     }
 

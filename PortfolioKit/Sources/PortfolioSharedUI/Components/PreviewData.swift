@@ -67,6 +67,42 @@ extension MediaItem {
     )
 }
 
+extension MediaItem {
+    /// A sample collection of movies beyond the server, as a search or a movie's page finds it: a sample
+    /// movie on the server, then three beyond it (`sampleCollectionMovies`), the second asked for, so the
+    /// rest can be asked for.
+    static let sampleCollectionSuggestion = MediaItem(
+        id: "seerr-collection-1",
+        name: "Sample Collection",
+        kind: .boxSet,
+        overview: "A sample of a collection of movies not all on the server.",
+        genres: ["Drama"],
+        tmdbID: 1,
+        isOnServer: false,
+        requestStatus: .partiallyAvailable
+    )
+
+    /// The sample collection's movies, in release order: the first sample movie, on the server, then
+    /// three beyond it, the second waiting for approval. Seerr made believe turns down the last
+    /// (`MovieRequests.sampleRequest(_:options:)`).
+    static let sampleCollectionMovies: [MediaItem] = [samples[0]] + [MediaRequest.Status.notRequested, .requested, .notRequested]
+        .enumerated()
+        .map { index, status in
+            let number = index + 1
+            return MediaItem(
+                id: "seerr-movie-\(100 + number)",
+                name: "Sample Collection Movie \(number)",
+                kind: .movie,
+                overview: "A sample of a movie in a collection, which isn't on the server.",
+                productionYear: 2020 + number,
+                genres: ["Drama"],
+                tmdbID: 100 + number,
+                isOnServer: false,
+                requestStatus: status
+            )
+        }
+}
+
 extension MediaItemDetails {
     /// The sample show's details: its specials, three seasons with episodes and one still to air, and
     /// where it airs.
@@ -91,8 +127,9 @@ extension MediaRequest.SeasonStatuses {
 
 extension MovieRequestSearch {
     /// Finds the sample movies beyond the server for anything typed, with no artwork, all but the one on
-    /// the server, with the sample show among them, as Seerr mixes them, and the first sample movies on
-    /// it, as Seerr finds those the server's own search missed, for UI tests without a Seerr.
+    /// the server, with the sample show and the sample collection among them, as Seerr mixes them, and the
+    /// first sample movies on it, as Seerr finds those the server's own search missed, for UI tests without
+    /// a Seerr.
     static func sample() -> MovieRequestSearch {
         MovieRequestSearch(
             isAvailable: { true },
@@ -100,7 +137,8 @@ extension MovieRequestSearch {
             find: { _ in
                 let movies = MediaItem.sampleSuggestions.filter { $0.requestStatus != .available }
                 return Found(
-                    beyondServer: Array(movies.prefix(1)) + [MediaItem.sampleShowSuggestion] + movies.dropFirst(),
+                    beyondServer: Array(movies.prefix(1)) + [MediaItem.sampleShowSuggestion, MediaItem.sampleCollectionSuggestion]
+                        + movies.dropFirst(),
                     onServer: Array(MediaItem.samples.prefix(4))
                 )
             },
@@ -110,9 +148,9 @@ extension MovieRequestSearch {
 }
 
 extension CurrentProfileViewModel {
-    /// Search of the profile's server, finding the sample movies and show beyond it for anything typed,
-    /// as Seerr would, and sample movies on it, for UI tests without a Seerr. The sample session's server doesn't
-    /// exist, so they show beside why it couldn't be searched.
+    /// Search of the profile's server, finding the sample movies, show and collection beyond it for
+    /// anything typed, as Seerr would, and sample movies on it, for UI tests without a Seerr. The sample
+    /// session's server doesn't exist, so they show beside why it couldn't be searched.
     public func makeSampleSeerrSearchViewModel() -> SearchViewModel {
         makeSearchViewModel(requests: .sample())
     }
@@ -120,11 +158,12 @@ extension CurrentProfileViewModel {
 
 extension RelatedMediaGroup {
     /// A sample row of recommendations, as Home mixes them: sample movies on the server, then movies
-    /// beyond it that Seerr suggests, and a show, for previews, and for UI tests without a Seerr.
+    /// beyond it that Seerr suggests, a show and a collection, for previews, and for UI tests without a
+    /// Seerr.
     public static let sampleWithSuggestions = RelatedMediaGroup(
         id: "sample-suggestions",
         title: "Because You Watched Sample Movie 1",
-        items: Array(MediaItem.samples.prefix(2)) + MediaItem.sampleSuggestions + [MediaItem.sampleShowSuggestion]
+        items: Array(MediaItem.samples.prefix(2)) + MediaItem.sampleSuggestions + [MediaItem.sampleShowSuggestion, MediaItem.sampleCollectionSuggestion]
     )
 }
 

@@ -57,7 +57,8 @@ extension MovieRequests {
     /// Makes believe a Seerr offers an admin's choices (`MovieRequestOffer.sample`) and takes requests,
     /// marking each movie requested, for UI tests: the sample session has no Seerr. It turns down one for
     /// the 4K version, as Seerr does once the profile's movie quota is used up, so UI tests can see a
-    /// request fail.
+    /// request fail, and so the sample collection's last movie (`MediaItem.sampleCollectionMovies`), as
+    /// if the quota ran out partway through asking for the collection.
     public func useSampleRequests() {
         usesSampleRequests = true
     }
@@ -65,10 +66,13 @@ extension MovieRequests {
     /// A request for `movie`, made believe: every card of it shows it's asked for, unless it's for the
     /// 4K version.
     ///
-    /// - Throws: `SeerrError.notAllowed` with Seerr's words for a quota used up, for the 4K version.
+    /// - Throws: `SeerrError.notAllowed` with Seerr's words for a quota used up, for the 4K version, or
+    ///   the sample collection's last movie.
     func sampleRequest(_ movie: MediaItem, options: MovieRequestOptions?) throws -> MediaRequest {
         // Seerr's own words for it (its `QuotaRestrictedError`).
-        if options?.is4K == true { throw SeerrError.notAllowed("Movie Quota exceeded.") }
+        if options?.is4K == true || movie.id == MediaItem.sampleCollectionMovies.last?.id {
+            throw SeerrError.notAllowed("Movie Quota exceeded.")
+        }
         updates.update(.requested, for: movie.id)
         return MediaRequest(id: "sample-\(movie.id)", status: .requested)
     }

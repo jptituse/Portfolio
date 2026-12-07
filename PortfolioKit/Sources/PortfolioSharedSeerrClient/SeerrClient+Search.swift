@@ -6,9 +6,9 @@ extension SeerrClient {
     /// shows before it's scrolled (`initialSize` in `useDiscover.ts`), each of TMDb's 20.
     public static let searchPages = 3
 
-    /// The movies and shows whose titles match `term`, the best matches first, mixed as Seerr finds them
-    /// (`GET /search`, TMDb's multi search, without adult titles): its first `searchPages` pages, asked all
-    /// at once, joined in order, each title once. Seerr lists them as TMDb does, so a page can repeat a
+    /// The movies, shows and collections of movies whose titles match `term`, the best matches first,
+    /// mixed as Seerr finds them (`GET /search`, TMDb's multi search, without adult titles): its first
+    /// `searchPages` pages, asked all at once, joined in order, each title once. Seerr lists them as TMDb does, so a page can repeat a
     /// title an earlier one had.
     ///
     /// Each is as a poster shows it, marked as not on the server, with its genres named from TMDb's
@@ -16,9 +16,11 @@ extension SeerrClient {
     /// `showGenres(session:)` does: TMDb numbers them apart), so they can be filtered by name, and with
     /// whether it's one to offer someone to ask for: a movie not on Seerr's own media server, not
     /// blocklisted, and not adult; a show not all on it (one with some seasons there is, for the rest),
-    /// and not blocklisted. Each is kept whatever Seerr has of it, so one on the server can be found
-    /// there. What TMDb finds besides, people and collections, is left out, so there can be fewer than the
-    /// pages hold, or none. Seerr reads a few forms of `term` as asking for something else, such as
+    /// and not blocklisted; a collection not adult. Each is kept whatever Seerr has of it, so one on the
+    /// server can be found there. A collection comes as a search lists it (`CollectionResult`), with
+    /// neither its movies nor genres, so nothing of where asking for them has got to: describing it is
+    /// `collection(_:genres:session:)`'s. What TMDb finds besides, people, is left out, so there can be
+    /// fewer than the pages hold, or none. Seerr reads a few forms of `term` as asking for something else, such as
     /// "tmdb:603" for the title with that TMDb ID, which it answers the same on every page.
     ///
     /// Without either kind of genres, Seerr's are asked for alongside the pages and given back, to be kept
@@ -50,6 +52,7 @@ extension SeerrClient {
                 switch found {
                 case .movie(let movie): (MediaItem(movie, genreNames: movieNames), movie.isOffered)
                 case .show(let show): (MediaItem(show, genreNames: showNames), show.isOffered)
+                case .collection(let collection): (MediaItem(collection), collection.adult != true)
                 }
             }
             .filter { listed.insert($0.title.id).inserted }
@@ -96,15 +99,16 @@ extension SeerrClient {
 }
 
 extension SeerrAPI {
-    /// A page of what a search found (`GET /search`): its movies and shows, in order. People and
-    /// collections, which a search finds too, are left out.
+    /// A page of what a search found (`GET /search`): its movies, shows and collections, in order. People,
+    /// which a search finds too, are left out.
     struct TitlePage: Decodable {
         let results: [Title]
 
-        /// A movie or a show.
+        /// A movie, a show or a collection of movies.
         enum Title {
             case movie(MovieResult)
             case show(ShowResult)
+            case collection(CollectionResult)
         }
 
         init(from decoder: any Decoder) throws {
@@ -115,7 +119,7 @@ extension SeerrAPI {
             case results
         }
 
-        /// One of a page's results, if it's a movie or a show that reads as one.
+        /// One of a page's results, if it's a movie, a show or a collection that reads as one.
         private struct Listed: Decodable {
             let title: Title?
 
@@ -124,6 +128,7 @@ extension SeerrAPI {
                 title = switch mediaType {
                 case "movie": (try? MovieResult(from: decoder)).map(Title.movie)
                 case "tv": (try? ShowResult(from: decoder)).map(Title.show)
+                case "collection": (try? CollectionResult(from: decoder)).map(Title.collection)
                 default: nil
                 }
             }

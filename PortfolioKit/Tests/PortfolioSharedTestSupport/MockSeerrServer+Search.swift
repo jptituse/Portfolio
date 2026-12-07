@@ -4,7 +4,8 @@ import Foundation
 /// without adult titles): the shows, movies and people whose names contain the query, ignoring case and
 /// accents, a movie by any title TMDb knows it by (`Movie.alternativeTitles`), all mixed together, the most
 /// popular first, as TMDb mixes them, 20 to a page, with what Seerr knows of each movie and show, as it adds
-/// to any list. Someone is as popular as the most popular movie they're in. A page past the last has nothing on
+/// to any list, and its collections (`MockSeerrServer+Collections.swift`) by name. Someone, and a
+/// collection, is as popular as the most popular movie they're in. A page past the last has nothing on
 /// it, as TMDb answers. A query of the form "tmdb:603" finds the movie with that TMDb ID, on whichever page
 /// is asked, as Seerr's own search answers it (`server/lib/search.ts`).
 extension MockSeerrServer {
@@ -33,7 +34,8 @@ extension MockSeerrServer {
                 return (popularity, json)
             }
         // The most popular first, and in the order above where they're as popular.
-        let found = (shows + titles + people).enumerated()
+        let collections = collectionResults(matching: query).map { ($0.popularity, $0.json) }
+        let found = (shows + titles + collections + people).enumerated()
             .sorted { ($0.element.0, -$0.offset) > ($1.element.0, -$1.offset) }
             .map(\.element.1)
         let perPage = Self.moviesPerPage

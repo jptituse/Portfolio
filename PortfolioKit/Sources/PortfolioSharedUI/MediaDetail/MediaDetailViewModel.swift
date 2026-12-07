@@ -8,9 +8,10 @@ import PortfolioShared
 /// The page's top is the item's full-screen card, the very same card (`card`), so it shows what the card
 /// shows.
 ///
-/// What it shows comes from whoever makes it (`loadDetails`, `loadSimilar`, `loadEpisodes`, `images`):
-/// the profile's server for an item on it, or Seerr for a movie beyond it (`MovieRequestViewModel.page`),
-/// whose people aren't on the server, so they open nothing (`opensPeople`).
+/// What it shows comes from whoever makes it (`loadDetails`, `loadSimilar`, `loadEpisodes`,
+/// `loadCollectionItems`, `images`): the profile's server for an item on it, or Seerr for a movie beyond it
+/// (`MovieRequestViewModel.page`), whose people aren't on the server, so they open nothing (`opensPeople`),
+/// or a collection of movies beyond it (`MovieRequests.collectionPage(for:userDataUpdates:)`).
 @MainActor
 @Observable
 public final class MediaDetailViewModel: Identifiable {
@@ -25,12 +26,19 @@ public final class MediaDetailViewModel: Identifiable {
     /// Cards of every episode of its show, season by season, on a show's page or an episode's, once the
     /// server has said which.
     public private(set) var episodes: [MediaCardViewModel] = []
+    /// Cards of the movies in a collection, in release order, on the collection's page, once its source
+    /// has said which: the server's own where the profile can see them there, else a request service's.
+    public private(set) var collectionItems: [MediaCardViewModel] = []
+    /// The card of the collection a movie is part of, where its details say, on its page: its poster opens
+    /// the collection's card.
+    public private(set) var collection: MediaCardViewModel?
     /// Why its details couldn't be loaded, if they couldn't.
     public private(set) var failure: String?
 
     @ObservationIgnored private let loadDetails: @MainActor () async throws -> MediaItemDetails
     @ObservationIgnored private let loadSimilar: @MainActor () async throws -> [MediaItem]
     @ObservationIgnored private let loadEpisodes: (@MainActor () async throws -> [MediaItem])?
+    @ObservationIgnored private let loadCollectionItems: (@MainActor () async throws -> [MediaItem])?
     @ObservationIgnored private let images: (any MediaImageResolver)?
     @ObservationIgnored private let userDataUpdates: UserDataUpdates?
     @ObservationIgnored private let requestUpdates: MediaRequestUpdates?
@@ -42,6 +50,7 @@ public final class MediaDetailViewModel: Identifiable {
     ///   - loadDetails: finds what the item's page shows beyond its card, such as by asking its server.
     ///   - loadSimilar: finds items like it.
     ///   - loadEpisodes: finds its show's episodes, for a show or an episode.
+    ///   - loadCollectionItems: finds the movies in it, for a collection.
     ///   - images: where people's pictures and similar items' artwork are.
     ///   - userDataUpdates: where the user got to in what they've played here, for similar items' cards.
     ///   - requestUpdates: where asking for similar movies beyond the server has got to, for their cards.
@@ -54,6 +63,7 @@ public final class MediaDetailViewModel: Identifiable {
         loadDetails: @escaping @MainActor () async throws -> MediaItemDetails,
         loadSimilar: @escaping @MainActor () async throws -> [MediaItem] = { [] },
         loadEpisodes: (@MainActor () async throws -> [MediaItem])? = nil,
+        loadCollectionItems: (@MainActor () async throws -> [MediaItem])? = nil,
         images: (any MediaImageResolver)? = nil,
         userDataUpdates: UserDataUpdates? = nil,
         requestUpdates: MediaRequestUpdates? = nil,
@@ -66,6 +76,7 @@ public final class MediaDetailViewModel: Identifiable {
         self.loadDetails = loadDetails
         self.loadSimilar = loadSimilar
         self.loadEpisodes = loadEpisodes
+        self.loadCollectionItems = loadCollectionItems
         self.images = images
         self.userDataUpdates = userDataUpdates
         self.requestUpdates = requestUpdates
@@ -76,7 +87,7 @@ public final class MediaDetailViewModel: Identifiable {
         self.episodes = (episodes ?? []).map { MediaCardViewModel(item: $0, images: images, userDataUpdates: userDataUpdates) }
         showNextEpisode()
         // All known: nothing to load.
-        if details != nil, similar != nil, loadEpisodes == nil || episodes != nil { loading = Task {} }
+        if details != nil, similar != nil, loadEpisodes == nil || episodes != nil, loadCollectionItems == nil { loading = Task {} }
     }
 
     /// The show whose episodes `item`'s page lists: its own, for a show, or an episode's.
@@ -105,6 +116,8 @@ public final class MediaDetailViewModel: Identifiable {
         )
         similar.forEach(setArtworkSizes)
         episodes.forEach(setStillSize)
+        collectionItems.forEach(setArtworkSizes)
+        if let collection { setArtworkSizes(of: collection) }
     }
 
     /// An episode's still, else its show's landscape art, at the size the row draws it.
@@ -121,14 +134,15 @@ public final class MediaDetailViewModel: Identifiable {
         card.logoArtworkSize = artworkSizes.logo
     }
 
-    /// Loads the item's details, items like it and its show's episodes, once; the card shows its badges
-    /// and credits as soon as the details are in. It belongs to the page, not to the view's task, which
-    /// SwiftUI can cancel.
+    /// Loads the item's details, items like it, its show's episodes and a collection's movies, once; the
+    /// card shows its badges and credits as soon as the details are in. It belongs to the page, not to the
+    /// view's task, which SwiftUI can cancel.
     public func load() async {
         if loading == nil {
-            loading = Task { [weak self, loadDetails, loadSimilar, loadEpisodes] in
+            loading = Task { [weak self, loadDetails, loadSimilar, loadEpisodes, loadCollectionItems] in
                 let similar = Task { (try? await loadSimilar()) ?? [] }
                 let episodes = Task { (try? await loadEpisodes?()) ?? [] }
+                let collectionItems = Task { (try? await loadCollectionItems?()) ?? [] }
                 let found: MediaItemDetails?
                 var error: (any Error)?
                 do {
@@ -139,10 +153,13 @@ public final class MediaDetailViewModel: Identifiable {
                 }
                 let alike = await similar.value
                 let shown = await episodes.value
+                let collected = await collectionItems.value
                 guard let self else { return }
                 if let found {
                     details = found
                     card.detailInfo.update(with: found)
+                    collection = found.collection.map { MediaCardViewModel(item: $0, images: images, requestUpdates: requestUpdates) }
+                    if let collection { setArtworkSizes(of: collection) }
                 } else {
                     failure = error.flatMap { describe?($0) } ?? "Couldn't load more about \(item.name)."
                 }
@@ -150,6 +167,8 @@ public final class MediaDetailViewModel: Identifiable {
                 self.similar.forEach(setArtworkSizes)
                 self.episodes = shown.map { MediaCardViewModel(item: $0, images: images, userDataUpdates: userDataUpdates) }
                 self.episodes.forEach(setStillSize)
+                self.collectionItems = collected.map { MediaCardViewModel(item: $0, images: images, userDataUpdates: userDataUpdates, requestUpdates: requestUpdates) }
+                self.collectionItems.forEach(setArtworkSizes)
                 showNextEpisode()
             }
         }
@@ -383,7 +402,7 @@ public final class MediaDetailViewModel: Identifiable {
     }
 
     private var information: Column? {
-        var facts: [Fact] = []
+        var facts = collectionFacts
         if let studios = details?.studios, !studios.isEmpty {
             facts.append(Fact(label: studios.count == 1 ? "Studio" : "Studios", value: studios.joined(separator: ", ")))
         }
@@ -427,6 +446,17 @@ public final class MediaDetailViewModel: Identifiable {
         case .planned: "Planned"
         case .pilot: "Pilot"
         }
+    }
+
+    /// A collection's: how many movies it has, and the years they came out in, "2005–2012".
+    private var collectionFacts: [Fact] {
+        guard !collectionItems.isEmpty else { return [] }
+        var facts = [Fact(label: "Movies", value: collectionItems.count.formatted())]
+        let years = collectionItems.compactMap { $0.item.productionYear }
+        if let first = years.min(), let last = years.max() {
+            facts.append(Fact(label: "Released", value: first == last ? String(first) : "\(first)–\(last)"))
+        }
+        return facts
     }
 
     /// "$165M", or "$1.2B": a budget or box office, in US dollars.

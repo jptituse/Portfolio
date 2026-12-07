@@ -158,15 +158,17 @@ public final class MediaCardViewModel {
 
     /// Where asking for something beyond the server has got to, in words, as its poster's and platter's
     /// buttons say it to accessibility after its name, and UI tests read it, for what its indicator draws
-    /// (`requestIndicator`): "Request Movie" ("Request Show" for a show) while no one has asked for it,
-    /// or a request was turned down, and "Request Episodes" for a show some of which is on the server;
-    /// then "Requested" while it waits for approval, "Approved" until its download starts, "Downloading",
-    /// and "Available". Nil for an item on the server.
+    /// (`requestIndicator`): "Request Movie" ("Request Show" for a show, "Request Collection" for a
+    /// collection of movies) while no one has asked for it, or a request was turned down, and "Request
+    /// Episodes" for a show some of which is on the server ("Request Movies" for a collection); then
+    /// "Requested" while it waits for approval, "Approved" until its download starts, "Downloading", and
+    /// "Available". Nil for an item on the server.
     public var requestLabel: String? {
         switch requestStatus {
         case nil: nil
         case .notRequested, .declined: Self.requestTitle(for: item.kind)
         case .partiallyAvailable where item.kind == .series: String(localized: "Request Episodes")
+        case .partiallyAvailable where item.kind == .boxSet: String(localized: "Request Movies")
         case .requested: String(localized: "Requested")
         case .approved: String(localized: "Approved")
         case .downloading: String(localized: "Downloading")
@@ -181,6 +183,7 @@ public final class MediaCardViewModel {
         switch kind {
         case .movie: String(localized: "Request Movie")
         case .series: String(localized: "Request Show")
+        case .boxSet: String(localized: "Request Collection")
         default: String(localized: "Request")
         }
     }

@@ -173,6 +173,8 @@ public final class MockSeerrServer: Sendable {
     let users: Mutex<[String: Int]>
     /// TMDb's shows: see `MockSeerrServer+Requests.swift`.
     let showStore = Mutex<[Show]>([])
+    /// TMDb's collections: see `MockSeerrServer+Collections.swift`.
+    let collectionStore = Mutex<[Collection]>([])
     /// Sessions Seerr keeps, by cookie: whose each is.
     private let sessions = Mutex<[String: String]>([:])
     /// CSRF tokens handed out, by the secret behind each.
@@ -384,6 +386,8 @@ public final class MockSeerrServer: Sendable {
             return listSonarrServers()
         case ("GET", "service", 3) where parts[1] == "sonarr":
             return sonarrServerDetails(parts[2])
+        case ("GET", "collection", 2):
+            return collectionDetails(parts[1])
         case ("GET", "request", 2):
             guard let found = movieRequests.first(where: { String($0.id) == parts[1] }) else {
                 return Response(status: 404, json: ["message": "Request not found."])
@@ -422,6 +426,10 @@ public final class MockSeerrServer: Sendable {
         guard let body, body["mediaType"] as? String == "movie", let tmdbID = body["mediaId"] as? Int,
             let index = movies.firstIndex(where: { $0.id == tmdbID }) else {
             return Response(status: 500, json: ["message": "Unable to request."])
+        }
+        // Seerr won't take a request for a blocklisted movie (`BlocklistedMediaError`).
+        guard movies[index].mediaStatus != 6 else {
+            return Response(status: 403, json: ["message": "This media is blocklisted."])
         }
         let is4k = body["is4k"] as? Bool ?? false
         guard !is4k || mayRequest4K(user) else {
@@ -575,6 +583,7 @@ public final class MockSeerrServer: Sendable {
         json["spokenLanguages"] = movie.spokenLanguages.map { ["iso_639_1": $0, "name": $0, "englishName": $0] }
         json["budget"] = movie.budget
         json["revenue"] = movie.revenue
+        json["collection"] = collectionJSON(of: movie)
         let requests = movieRequests.filter { $0.tmdbID == movie.id }
         if movie.mediaStatus != nil || movie.mediaStatus4k != nil || !requests.isEmpty {
             json["mediaInfo"] = mediaInfoJSON(movie, requests: requests)
