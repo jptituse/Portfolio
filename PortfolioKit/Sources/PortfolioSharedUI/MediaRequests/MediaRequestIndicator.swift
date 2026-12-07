@@ -13,14 +13,14 @@ public enum MediaRequestIndicator: Hashable, Sendable {
     /// of its download arrives, from 0 to 1. It sits empty until Seerr reports a download.
     case approved(progress: Double)
 
-    /// How `status` is drawn for something of `kind`. Nil once it's on the server: a movie, or a show
-    /// all of whose seasons are there. Some of a show can be on the server with the rest still to ask
-    /// for.
+    /// How `status` is drawn for something of `kind`. Nil once it's on the server: a movie, a show all of
+    /// whose seasons are there, or a collection all of whose movies are. Some of a show, or of a
+    /// collection, can be on the server with the rest still to ask for.
     init?(_ status: MediaRequest.Status, kind: MediaItem.Kind) {
         switch status {
         case .notRequested, .declined:
             self = .requestable
-        case .partiallyAvailable where kind == .series:
+        case .partiallyAvailable where kind == .series || kind == .boxSet:
             self = .requestable
         case .requested:
             self = .requested

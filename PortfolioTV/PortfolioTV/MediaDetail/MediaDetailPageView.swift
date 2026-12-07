@@ -22,7 +22,9 @@ import SwiftUI
 /// place of a card's actions (`request`): its people aren't on the server, so they open nothing, and a
 /// title in its Related row, beyond the server too, grows to full screen as any, its Information opening
 /// its own page. A show's seasons come first, where its episodes would be, each saying where asking for
-/// it has got to.
+/// it has got to. A collection of movies beyond it lists its movies first, in release order, each growing
+/// to full screen as a Related title does, the server's own with a card's actions; and a movie that's
+/// part of a collection names it, below Related, its poster growing into the collection's card.
 struct MediaDetailPageView: View {
     let viewModel: MediaDetailViewModel
     /// Whether it shows, rather than built ahead, hidden.
@@ -262,6 +264,13 @@ struct MediaDetailPageView: View {
             if !viewModel.requestSeasons.isEmpty {
                 requestSeasons
             }
+            if !viewModel.collectionItems.isEmpty {
+                row("Movies in the Collection") {
+                    ForEach(viewModel.collectionItems, id: \.item.id) { card in
+                        similarPoster(card)
+                    }
+                }
+            }
             if !viewModel.episodes.isEmpty {
                 MediaDetailEpisodesView(viewModel: viewModel, focus: $focus) { card in
                     onPlay(card.item, card.playStart, nil)
@@ -290,6 +299,11 @@ struct MediaDetailPageView: View {
                     ForEach(viewModel.similar, id: \.item.id) { card in
                         similarPoster(card)
                     }
+                }
+            }
+            if let collection = viewModel.collection {
+                row(collection.item.name) {
+                    similarPoster(collection)
                 }
             }
             about
@@ -321,7 +335,8 @@ struct MediaDetailPageView: View {
             .padding(.horizontal, Metrics.margin)
     }
 
-    /// A similar item's poster, which grows to full screen when selected, as a library's.
+    /// A similar item's poster, which grows to full screen when selected, as a library's: Related's, a
+    /// collection's movies', or the collection a movie is part of.
     private func similarPoster(_ card: MediaCardViewModel) -> some View {
         Button {
             expansion.select(card)
@@ -341,6 +356,7 @@ struct MediaDetailPageView: View {
         .focused($focus, equals: .similar(card.item.id))
         .environment(\.viewState, .root)
         .accessibilityLabel(card.item.name)
+        .accessibilityIdentifier("detail.poster")
         // "Request Movie", "Requested", "Downloading" and the like, for a movie beyond the server, as its
         // poster says.
         .accessibilityValue(card.requestLabel ?? "")
@@ -487,12 +503,15 @@ struct MediaDetailPageView: View {
     }
 
     /// The first thing in the sections focus can go to: on a show's page or an episode's, where the user
-    /// is in the show; on a show's beyond the server, its first season.
+    /// is in the show; on a show's beyond the server, its first season; on a collection's, its first
+    /// movie; else its first row of people or posters.
     private var firstSection: MediaDetailFocus? {
         if let season = viewModel.requestSeasons.first { return .requestSeason(season.id) }
+        if let movie = viewModel.collectionItems.first { return .similar(movie.item.id) }
         if let episode = viewModel.startingEpisodeID { return .episode(episode) }
         if let person = viewModel.people.first { return .person(person.id) }
         if let similar = viewModel.similar.first { return .similar(similar.item.id) }
+        if let collection = viewModel.collection { return .similar(collection.item.id) }
         if viewModel.overview != nil { return .overview }
         return viewModel.columns.first.map { .column($0.id) }
     }
@@ -544,6 +563,8 @@ enum MediaDetailFocus: Hashable {
     /// A season of a show beyond the server, by its number.
     case requestSeason(Int)
     case person(String)
+    /// A poster that grows to full screen: Related's, a collection's movies', or the collection a movie is
+    /// part of.
     case similar(MediaItem.ID)
     /// A similar item's card's actions, once it's full screen.
     case expanded(MediaItem.ID)

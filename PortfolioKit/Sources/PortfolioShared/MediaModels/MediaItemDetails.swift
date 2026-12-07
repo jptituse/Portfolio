@@ -34,6 +34,9 @@ public struct MediaItemDetails: Hashable, Sendable {
     /// Database says.
     public let networks: [String]
     public let showStatus: ShowStatus?
+    /// The collection it's part of, such as a series of films, as a poster shows it, where a source such
+    /// as The Movie Database says.
+    public let collection: MediaItem?
 
     public init(
         credits: [Credit] = [],
@@ -50,7 +53,8 @@ public struct MediaItemDetails: Hashable, Sendable {
         homeReleaseDate: Date? = nil,
         seasons: [ShowSeason] = [],
         networks: [String] = [],
-        showStatus: ShowStatus? = nil
+        showStatus: ShowStatus? = nil,
+        collection: MediaItem? = nil
     ) {
         self.credits = credits
         self.studios = studios
@@ -67,5 +71,6 @@ public struct MediaItemDetails: Hashable, Sendable {
         self.seasons = seasons
         self.networks = networks
         self.showStatus = showStatus
+        self.collection = collection
     }
 }

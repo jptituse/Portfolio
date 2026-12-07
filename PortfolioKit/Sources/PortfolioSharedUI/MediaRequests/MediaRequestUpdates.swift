@@ -17,6 +17,9 @@ public final class MediaRequestUpdates {
     /// Where asking for each season of a show beyond the server has got to, by the show, from its page
     /// and requests made here: a list of shows doesn't say.
     private var seasonStatuses: [MediaItem.ID: MediaRequest.SeasonStatuses] = [:]
+    /// The movies of each collection beyond the server whose movies are known, by the collection's
+    /// identifier, whose statuses sum to the collection's (`record(collection:movies:)`).
+    private var collectionMovies: [MediaItem.ID: [MediaItem]] = [:]
 
     /// TMDb's logo for each title asked about: its path, or nil for one TMDb has none for.
     @ObservationIgnored private var logos: [TMDbTitle: String?] = [:]
@@ -40,6 +43,7 @@ public final class MediaRequestUpdates {
     /// for an item on the server, or where nothing's known.
     public func status(for item: MediaItem) -> MediaRequest.Status? {
         guard !item.isOnServer else { return nil }
+        if let movies = collectionMovies[item.id] { return collectionStatus(of: movies) }
         return statuses[item.id] ?? item.requestStatus
     }
 
@@ -68,6 +72,29 @@ public final class MediaRequestUpdates {
             if let status = item.requestStatus { updated[item.id] = status }
         }
         if updated != statuses { statuses = updated }
+    }
+
+    // MARK: Collections
+
+    /// Records the movies of the collection `collection`, beyond the server: its own movies on the server
+    /// (`MediaItem.isOnServer`), and the rest, the request service's, with where asking for each has got
+    /// to, which `record(_:)` takes on. From then on, where asking for the collection has got to sums
+    /// theirs as it is (`MediaRequest.Status(summing:)`), so a movie of it requested anywhere moves every
+    /// poster of the collection along too.
+    func record(collection: MediaItem.ID, movies: [MediaItem]) {
+        record(movies)
+        if collectionMovies[collection] != movies { collectionMovies[collection] = movies }
+    }
+
+    /// The movies of the collection `collection` beyond the server, as last recorded, in its order: nil
+    /// until they're known.
+    func movies(ofCollection collection: MediaItem.ID) -> [MediaItem]? {
+        collectionMovies[collection]
+    }
+
+    /// Where asking for a collection has got to: its movies', those on the server counting as there.
+    private func collectionStatus(of movies: [MediaItem]) -> MediaRequest.Status {
+        MediaRequest.Status(summing: movies.map { $0.isOnServer ? .available : statuses[$0.id] ?? $0.requestStatus ?? .notRequested })
     }
 
     // MARK: Logos

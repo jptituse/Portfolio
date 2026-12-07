@@ -3,8 +3,9 @@ import Observation
 import PortfolioShared
 import PortfolioSharedSeerrClient
 
-/// A movie or a show beyond the server that Seerr suggested (`MovieRequests`), at full screen as any
-/// item's card is, and below it, its page (`page`), as an item's page is below its card. The card's actions are
+/// A movie, a show or a collection of movies beyond the server that Seerr suggested (`MovieRequests`), at
+/// full screen as any item's card is, and below it, its page (`page`), as an item's page is below its
+/// card. The card's actions are
 /// Request in place of Play and the others, then Information, and a failed request is told in an alert;
 /// its page has its cast and crew, movies like it beyond the server, what it's about and its facts, all
 /// from Seerr, and nothing from the server, which doesn't have it.
@@ -13,7 +14,10 @@ import PortfolioSharedSeerrClient
 /// or its server, quality profile and root folder, it opens a panel of choices first
 /// (`requestOptions`), which it asks Seerr for as it's made, once per profile, so the panel opens at
 /// once. A show's always opens, for its seasons, which its page lists with where asking for each has got
-/// to (`MediaDetailViewModel.requestSeasons`).
+/// to (`MediaDetailViewModel.requestSeasons`). A collection's always opens too, for its movies, which its
+/// page lists (`MediaDetailViewModel.collectionItems`), and asks for those picked, one request apiece
+/// (`MovieRequests.request(_:options:)` for a collection's movies), telling what Seerr didn't take in
+/// the same alert as a movie's failure.
 ///
 /// One is made for the card each time the card comes to full screen, and its page asks Seerr afresh, so
 /// it shows where a request has got to since, wherever it was made. Its loads and requests belong to it,
@@ -36,6 +40,9 @@ public final class MovieRequestViewModel: Identifiable {
     /// Why requesting failed, in Seerr's words, for an alert (`failureTitle`) until it's dismissed
     /// (`dismissFailure()`): nothing beside Request says it.
     public private(set) var failure: String?
+    /// The alert's title where it isn't the usual (`failureTitle`): for a collection, how many of its
+    /// movies Seerr didn't take.
+    private var failureHeading: String?
 
     @ObservationIgnored private let requests: MovieRequests
     @ObservationIgnored private let serverName: String
@@ -50,13 +57,21 @@ public final class MovieRequestViewModel: Identifiable {
     /// - Parameters:
     ///   - card: the movie's card, come to full screen.
     ///   - serverName: the server it would be added to, for what it says.
+    ///   - userDataUpdates: where the profile got to in what they've played here, for the cards of a
+    ///     collection's movies on the server.
     ///   - followInterval: how often it asks Seerr where asking for it has got to, while it's on its way.
-    init(card: MediaCardViewModel, requests: MovieRequests, serverName: String, followInterval: Duration = MovieRequestViewModel.followInterval) {
+    init(
+        card: MediaCardViewModel,
+        requests: MovieRequests,
+        serverName: String,
+        userDataUpdates: UserDataUpdates? = nil,
+        followInterval: Duration = MovieRequestViewModel.followInterval
+    ) {
         self.requests = requests
         self.serverName = serverName
         self.followInterval = followInterval
         self.card = card
-        page = MediaDetailViewModel(
+        page = card.item.kind == .boxSet ? requests.collectionPage(for: card, userDataUpdates: userDataUpdates) : MediaDetailViewModel(
             card: card,
             // Seerr's details say where asking for it has got to as well, which `requests.updates` takes on.
             loadDetails: { [requests] in
@@ -67,6 +82,11 @@ public final class MovieRequestViewModel: Identifiable {
                 }
                 let found = try await requests.movie(card.item)
                 card.item = found.item
+                // The collection it's in, as its page names it: where asking for its movies has got to,
+                // so its poster says where asking for the collection has.
+                if let collection = found.details.collection {
+                    Task { _ = try? await requests.collection(collection) }
+                }
                 return found.details
             },
             loadSimilar: { [requests] in await requests.suggestions(like: card.item, limit: MovieRequestViewModel.relatedCount) },
@@ -118,8 +138,9 @@ public final class MovieRequestViewModel: Identifiable {
     /// someone with anything to choose, opens the panel of choices first (`requestOptions`). Every card of
     /// it shows it's asked for once it is.
     public func request() {
-        // A show's seasons are on their way with its page: Request waits for them, saying "Requesting…".
-        if isShow, page.details == nil, page.failure == nil, !isRequesting, requestOptions == nil {
+        // A show's seasons, or a collection's movies, are on their way with its page: Request waits for
+        // them, saying "Requesting…".
+        if isShow || isCollection, page.details == nil, page.failure == nil, !isRequesting, requestOptions == nil {
             isRequesting = true
             requesting = Task { [weak self] in
                 await self?.page.load()
@@ -131,13 +152,14 @@ public final class MovieRequestViewModel: Identifiable {
             return
         }
         guard canRequest, requestOptions == nil else {
-            // Seerr couldn't say where asking for it has got to, or a show's seasons, so there's nothing it
-            // can ask: says why.
-            let isUnknown = status == nil || isShow && page.details == nil
+            // Seerr couldn't say where asking for it has got to, or a show's seasons or a collection's
+            // movies, so there's nothing it can ask: says why.
+            let isUnknown = status == nil || (isShow || isCollection) && page.details == nil
             if isUnknown, !isRequesting, requestOptions == nil, let reason = page.failure { failure = reason }
             return
         }
         failure = nil
+        failureHeading = nil
         // Asked as the page opened, so it's usually known.
         if case .some(let offer) = knownOffer {
             openChoicesOrAsk(offer)
@@ -155,8 +177,19 @@ public final class MovieRequestViewModel: Identifiable {
     }
 
     /// Opens the panel of choices for someone with any, else asks at once. A show's always opens, for
-    /// its seasons.
+    /// its seasons, and a collection's, for its movies.
     private func openChoicesOrAsk(_ offer: MovieRequestOffer?) {
+        if isCollection {
+            // Known once Request can ask.
+            guard let movies = movieChoices else { return }
+            requestOptions = MovieRequestOptionsViewModel(
+                offer: offer ?? Self.movieOfferWithoutChoices,
+                movies: movies,
+                onRequest: { [weak self] options, movies in self?.ask(for: movies, with: options) },
+                onClose: { [weak self] in self?.requestOptions = nil }
+            )
+            return
+        }
         if isShow {
             requestOptions = MovieRequestOptionsViewModel(
                 offer: offer ?? Self.showOfferWithoutChoices,
@@ -189,6 +222,23 @@ public final class MovieRequestViewModel: Identifiable {
         }
     }
 
+    /// Asks for a collection's `movies`, those picked in the panel, which closes, with `options`, telling
+    /// what Seerr didn't take in the alert.
+    private func ask(for movies: [MediaItem], with options: MovieRequestOptions) {
+        requestOptions = nil
+        isRequesting = true
+        requesting = Task { [weak self, requests] in
+            let outcome = await requests.request(movies, options: options)
+            guard let self else { return }
+            if outcome.hasFailures, !Task.isCancelled {
+                failureHeading = outcome.failureTitle
+                failure = outcome.failureMessage
+            }
+            isRequesting = false
+            requesting = nil
+        }
+    }
+
     private func send(_ options: MovieRequestOptions?) async {
         do {
             if isShow {
@@ -211,10 +261,11 @@ public final class MovieRequestViewModel: Identifiable {
 
     /// Whether it can be asked for: Seerr has said it isn't on its way, and isn't being asked already. A
     /// show can, once its page knows its seasons, while any of them can still be asked for, in a version
-    /// the profile may ask for.
+    /// the profile may ask for; a collection, once its page knows its movies, while any can.
     public var canRequest: Bool {
         guard !isRequesting else { return false }
         if isShow { return status != nil && seasonsLeft == true }
+        if isCollection { return status != nil && moviesLeft == true }
         return status == .notRequested || status == .declined
     }
 
@@ -226,8 +277,29 @@ public final class MovieRequestViewModel: Identifiable {
             kind: card.item.kind,
             serverName: serverName,
             isRequesting: isRequesting,
-            canRequestMore: isShow ? seasonsLeft : nil
+            canRequestMore: isShow ? seasonsLeft : isCollection ? moviesLeft : nil
         )
+    }
+
+    // MARK: Collections
+
+    /// Whether it's a collection of movies, whose movies are asked for.
+    private var isCollection: Bool {
+        card.item.kind == .boxSet
+    }
+
+    /// A collection's movies, with where asking for each has got to, for its panel: nil until its page
+    /// knows them.
+    private var movieChoices: MovieRequestOptionsViewModel.Movies? {
+        guard let movies = requests.updates.movies(ofCollection: card.item.id) else { return nil }
+        let statuses = Dictionary(movies.compactMap { movie in requests.updates.status(for: movie).map { (movie.id, $0) } }) { first, _ in first }
+        return MovieRequestOptionsViewModel.Movies(all: movies, statuses: statuses)
+    }
+
+    /// Whether any of a collection's movies can still be asked for: nil until its page knows them.
+    var moviesLeft: Bool? {
+        guard isCollection else { return nil }
+        return requests.requestableMovies(of: card.item).map { !$0.isEmpty }
     }
 
     // MARK: Shows
@@ -261,6 +333,10 @@ public final class MovieRequestViewModel: Identifiable {
     /// or for any of its seasons, as a show some of which is there stays so while more is asked for.
     private var isUnderway: Bool {
         if status?.isUnderway == true { return true }
+        if isCollection {
+            let movies = requests.updates.movies(ofCollection: card.item.id) ?? []
+            return movies.contains { requests.updates.status(for: $0)?.isUnderway == true }
+        }
         guard let seasons = seasonStatuses else { return false }
         return (Array(seasons.standard.values) + Array(seasons.fourK.values)).contains(where: \.isUnderway)
     }
@@ -278,15 +354,20 @@ public final class MovieRequestViewModel: Identifiable {
 
     /// What a show's panel offers where Seerr couldn't say what the profile may choose: its seasons alone.
     static let showOfferWithoutChoices = MovieRequestOffer(permissions: [], servers: [], isForShows: true)
+    /// What a collection's panel offers where Seerr couldn't say, or the profile may choose nothing: its
+    /// movies alone.
+    static let movieOfferWithoutChoices = MovieRequestOffer(permissions: [], servers: [])
 
-    /// The alert's title for why requesting failed (`failure`).
+    /// The alert's title for why requesting failed (`failure`): "Couldn't Request" it, or for a
+    /// collection, "Couldn't Request 2 of 5 Movies".
     public var failureTitle: String {
-        String(localized: "Couldn't Request \(card.item.name)")
+        failureHeading ?? String(localized: "Couldn't Request \(card.item.name)")
     }
 
     /// The alert saying why requesting failed has been dismissed.
     public func dismissFailure() {
         failure = nil
+        failureHeading = nil
     }
 
     /// What Request says: what it does, or where asking has got to, in the words its posters use.

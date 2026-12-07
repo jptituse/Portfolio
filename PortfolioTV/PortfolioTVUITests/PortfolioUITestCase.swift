@@ -104,13 +104,14 @@ class PortfolioUITestCase: XCTestCase {
         app.descendants(matching: .any).matching(identifier: "request.actions").firstMatch
     }
 
-    /// Request's panel of choices, for a movie or a show beyond the server.
+    /// Request's panel of choices, for a movie, a show or a collection beyond the server.
     var requestOptions: XCUIElement {
         app.descendants(matching: .any)["request.options"]
     }
 
     /// The row of Request's panel with `title` in its label, which a submenu's row follows with what's
-    /// chosen in it, and a season with how many episodes it has or where asking for it has got to.
+    /// chosen in it, a season with how many episodes it has or where asking for it has got to, and a
+    /// collection's movie with the year it came out or where asking for it has got to.
     func optionsRow(_ title: String) -> XCUIElement {
         requestOptions.buttons.matching(NSPredicate(format: "label CONTAINS %@", title)).firstMatch
     }
@@ -131,6 +132,12 @@ class PortfolioUITestCase: XCTestCase {
     /// seasons too.
     var seasonsRow: XCUIElement {
         requestOptions.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Seasons")).firstMatch
+    }
+
+    /// A collection's Request panel's Movies row, labeled with the movies picked: Request's own label
+    /// names movies too.
+    var moviesRow: XCUIElement {
+        requestOptions.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Movies")).firstMatch
     }
 
     /// The button with focus, if it's labeled `label`, such as Request's title or Information: there can

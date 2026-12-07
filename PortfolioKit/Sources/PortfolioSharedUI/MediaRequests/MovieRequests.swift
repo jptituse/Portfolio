@@ -192,6 +192,9 @@ public final class MovieRequests {
     ///
     /// - Throws: a `SeerrError`, or `CancellationError` if the task is cancelled.
     func movie(_ movie: MediaItem) async throws -> (item: MediaItem, details: MediaItemDetails) {
+        #if DEBUG
+        if usesSampleRequests, let sample = sampleCollectionMovie(movie) { return sample }
+        #endif
         guard let tmdbID = movie.tmdbID else { throw SeerrError.serverError(statusCode: nil) }
         let found = try await signedIn { [accounts] session in try await accounts.client.movie(tmdbID, session: session) }
         updates.record([found.item])
@@ -215,6 +218,13 @@ public final class MovieRequests {
             finding = Task {
                 let show = try await self.show(movie)
                 return (show.item, show.details)
+            }
+            movieDetails[movie.id] = finding
+        } else if movie.kind == .boxSet {
+            // A collection, with its movies' genres, which its card shows.
+            finding = Task {
+                let collection = try await self.collection(movie)
+                return (collection.item, MediaItemDetails())
             }
             movieDetails[movie.id] = finding
         } else {
@@ -279,6 +289,7 @@ public final class MovieRequests {
     /// - Throws: a `SeerrError`, or `CancellationError` if the task is cancelled.
     func refreshRequestStatus(of movie: MediaItem) async throws {
         if movie.kind == .series { return try await refreshShowRequestStatus(of: movie) }
+        if movie.kind == .boxSet { return try await refreshCollectionRequestStatus(of: movie) }
         guard let tmdbID = movie.tmdbID else { throw SeerrError.serverError(statusCode: nil) }
         let status = try await signedIn { [accounts] session in try await accounts.client.requestStatus(ofMovie: tmdbID, session: session) }
         updates.update(status, for: movie.id)

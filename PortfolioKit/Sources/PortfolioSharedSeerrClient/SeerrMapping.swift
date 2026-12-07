@@ -64,7 +64,8 @@ extension MediaItem {
 
 extension MediaItemDetails {
     /// What a movie's details say beyond its card: its cast, then the crew a page names, its studios,
-    /// release, countries, languages, budget and box office, with critics' score from `ratings`.
+    /// release, countries, languages, budget and box office, and the collection it's part of, with
+    /// critics' score from `ratings`.
     init(_ movie: SeerrAPI.MovieDetails, ratings: SeerrAPI.Ratings? = nil) {
         let cast = (movie.credits?.cast ?? []).prefix(castLimit).map { person in
             Credit(personID: "tmdb-person-\(person.id)", name: person.name, kind: .actor, role: nonEmpty(person.character), imageTag: person.profilePath)
@@ -84,7 +85,8 @@ extension MediaItemDetails {
             spokenLanguages: (movie.spokenLanguages ?? []).compactMap { nonEmpty($0.code) },
             budget: dollars(movie.budget),
             revenue: dollars(movie.revenue),
-            homeReleaseDate: homeRelease(of: movie)
+            homeReleaseDate: homeRelease(of: movie),
+            collection: movie.collection.map(MediaItem.init)
         )
     }
 }

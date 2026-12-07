@@ -117,11 +117,12 @@ public final class CurrentProfileViewModel {
         )
     }
 
-    /// The full-screen card of a movie beyond the profile's server that Seerr suggested (`movieRequests`),
-    /// with Request in place of Play, and its page below it, as an item's, all from Seerr: nothing on it
-    /// asks the server.
+    /// The full-screen card of a movie, a show or a collection beyond the profile's server that Seerr
+    /// suggested (`movieRequests`), with Request in place of Play, and its page below it, as an item's,
+    /// all from Seerr: nothing on it asks the server of it. A collection's page lists its movies, the
+    /// server's own where the profile can see them there, with where they got to in them.
     public func makeMovieRequest(for card: MediaCardViewModel) -> MovieRequestViewModel {
-        MovieRequestViewModel(card: card, requests: movieRequests, serverName: serverName)
+        MovieRequestViewModel(card: card, requests: movieRequests, serverName: serverName, userDataUpdates: userDataUpdates)
     }
 
     /// The name of the profile's server, which what's said of requesting a movie beyond it names.

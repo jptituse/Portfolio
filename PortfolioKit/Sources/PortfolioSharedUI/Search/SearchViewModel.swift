@@ -13,9 +13,9 @@ import PortfolioSharedSeerrClient
 /// searching another filter asks Top Results too, once per text.
 ///
 /// While the request service (Seerr) is available to the profile, it finds titles beyond the server for
-/// the text too (`requests`), movies and shows mixed as it finds them, which can be requested: a row of them right after Top Results' grid, before
-/// its episodes and people, a row of those in a genre, by name, after the genre's grid, and a filter of
-/// their own, whose grid they are. It's asked once per text, alongside the server but apart from it, so
+/// the text too (`requests`), movies, shows and collections of movies mixed as it finds them, which can be
+/// requested: a row of them right after Top Results' grid, before its episodes and people, a row of those
+/// in a genre, by name, after the genre's grid, and a filter of their own, whose grid they are. It's asked once per text, alongside the server but apart from it, so
 /// the server's answer never waits for it and choosing another filter doesn't cut it short; what it finds
 /// shows once it has answered, while the text is still what it was asked for, and it's given up on after
 /// `requestsTimeout`. Meanwhile its row, or its filter's grid, holds its place with placeholders, so what
@@ -24,7 +24,11 @@ import PortfolioSharedSeerrClient
 /// server's results do. Titles on the server it finds never join its row (the owner's call: "Don't show
 /// available ones if they already got matched by the top results"): those the server's own search missed,
 /// such as one TMDb knows by another title, join the server's grid after its own, as the server's items,
-/// in Top Results and a genre's filter, and the movies in Movies and the shows in TV Shows.
+/// in Top Results and a genre's filter, and the movies in Movies and the shows in TV Shows. A collection
+/// the profile has all of on the server never joins it either, and the server's own collection shows
+/// where its search found it; one it has some of is in the row, for the rest. Collections beyond the
+/// server stay in their row and filter, as movies and shows beyond it do, so Collections lists the
+/// server's own.
 ///
 /// Each change to the text waits a moment for the next key (`typingPause`), then asks the server for
 /// the chosen filter, a newer search cancelling one on its way. What was found stays until the next
