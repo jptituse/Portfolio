@@ -23,6 +23,7 @@ extension MediaItem {
         self.init(
             id: Self.seerrShowID(tmdbID: show.id),
             name: show.name,
+            originalTitle: original(show.originalName, of: show.name),
             kind: .series,
             overview: nonEmpty(show.overview),
             productionYear: year(of: show.firstAirDate),
@@ -46,6 +47,7 @@ extension MediaItem {
         self.init(
             id: Self.seerrShowID(tmdbID: show.id),
             name: show.name,
+            originalTitle: original(show.originalName, of: show.name),
             kind: .series,
             overview: nonEmpty(show.overview),
             productionYear: year(of: show.firstAirDate),

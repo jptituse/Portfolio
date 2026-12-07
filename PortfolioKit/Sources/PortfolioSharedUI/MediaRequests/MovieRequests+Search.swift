@@ -10,7 +10,10 @@ import PortfolioSharedSeerrClient
 /// item, for Search to show where its own search missed it, and one Seerr has all of on its own media
 /// server, where the profile can't see it, is left out, along with what Seerr has blocklisted or marks
 /// adult. A collection the profile has every movie of on the server is left out too; the server's own
-/// collection of them shows where its search finds it.
+/// collection of them shows where its search finds it. Adult content among what's beyond the server is
+/// left out as Search shows it (`MovieRequestSearch.shown`), not as it's found: Search keeps what it
+/// found, so turning Hide Adult Content on or off shows at once (the departure from Moonfin, which
+/// doesn't filter its search: here it would be an easy way round the setting).
 extension MovieRequests {
     /// What Seerr finds for `term`, the best matches first, movies, shows and collections mixed as Seerr
     /// finds them: those beyond the server, marked as not on it, each with its genres by TMDb's names for
@@ -19,7 +22,9 @@ extension MovieRequests {
     /// server has them. Seerr's genres are asked for alongside the first search that needs them, and kept.
     /// Each collection is described as Seerr describes it, together (`collectionsBeyondServer(_:)`): with
     /// its movies' genres, and where asking for its movies has got to, which `updates` keeps, leaving out
-    /// one the profile has every movie of on the server.
+    /// one the profile has every movie of on the server. While the profile hides adult content, TMDb is
+    /// asked about each title's keywords, and each collection's movies', for when they're shown
+    /// (`MovieRequestSearch.shown`), which leaves out what they mark as it does what its words give away.
     /// Nothing while Seerr isn't available. Which movies and shows are on the server is what it last said,
     /// while that's asked again; with nothing known, and the server unable to say, it finds nothing, as it
     /// can't tell what's beyond the server.
@@ -50,11 +55,15 @@ extension MovieRequests {
                 beyondServer.append(title)
             }
         }
-        // The collections are described while the titles on the server are asked for together, in one
-        // request, as Home's Top 10's are.
-        async let collections = collectionsBeyondServer(beyondServer.filter { $0.kind == .boxSet })
+        // The collections are described, and TMDb asked about the rest's keywords, while the titles on the
+        // server are asked for together, in one request, as Home's Top 10's are.
+        let collectionsFound = beyondServer.filter { $0.kind == .boxSet }
+        let titlesFound = beyondServer.filter { $0.kind != .boxSet }
+        async let collections = collectionsBeyondServer(collectionsFound)
+        async let keywordsChecked: Void = checkKeywords(of: titlesFound)
         let alsoOnServer = (try? await client.items(onServerIDs, session: session)) ?? []
         let described = Dictionary(await collections.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        await keywordsChecked
         try Task.checkCancellation()
         beyondServer = beyondServer.compactMap { $0.kind == .boxSet ? described[$0.id] : $0 }
         return MovieRequestSearch.Found(beyondServer: recorded(beyondServer), onServer: alsoOnServer)

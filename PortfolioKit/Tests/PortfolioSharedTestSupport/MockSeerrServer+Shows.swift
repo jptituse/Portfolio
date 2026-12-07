@@ -240,7 +240,7 @@ extension MockSeerrServer {
             "id": show.id,
             "mediaType": "tv",
             "name": show.name,
-            "originalName": show.name,
+            "originalName": show.originalName ?? show.name,
             "genreIds": show.genres.compactMap { Self.showGenreID($0) },
             "popularity": show.popularity,
             "voteAverage": show.voteAverage,

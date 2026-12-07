@@ -18,6 +18,9 @@ public final class MockSeerrServer: Sendable {
         /// Its TMDb ID.
         public var id: Int
         public var title: String
+        /// Its title as it first came out, in its own language, where that isn't `title`: Seerr lists
+        /// `title` in the language it's asked in.
+        public var originalTitle: String?
         /// What else TMDb knows it as, such as in another country, which its search matches as well:
         /// "Seven", for Se7en.
         public var alternativeTitles: [String] = []
@@ -495,7 +498,7 @@ public final class MockSeerrServer: Sendable {
             "id": movie.id,
             "mediaType": "movie",
             "title": movie.title,
-            "originalTitle": movie.title,
+            "originalTitle": movie.originalTitle ?? movie.title,
             "adult": movie.adult,
             "genreIds": movie.genres.compactMap { Self.movieGenreID($0) },
             "popularity": movie.popularity,

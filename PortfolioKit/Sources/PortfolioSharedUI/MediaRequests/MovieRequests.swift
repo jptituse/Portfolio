@@ -21,7 +21,7 @@ public final class MovieRequests {
     let accounts: SeerrAccounts
     let client: JellyfinServerClient
     let sessionManager: SessionManager
-    private let preferences: ProfilePreferences?
+    let preferences: ProfilePreferences?
     /// The TMDb IDs of the movies the profile can see on their server, by each movie's identifier there,
     /// asked at most every `serverMoviesLifetime` and shared by whoever asks meanwhile.
     private var serverMovies: (asked: ContinuousClock.Instant, finding: Task<[MediaItem.ID: Int], any Error>)?
@@ -64,6 +64,20 @@ public final class MovieRequests {
     var searchGenres: [Genre]?
     /// TMDb's TV genres, which name the shows', the same way.
     var searchShowGenres: [Genre]?
+    /// Whether each title's name, overview and original title, as `AdultContent` matches them
+    /// (`AdultContent.text(name:originalTitle:overview:)`), has one of its keywords, by that text: so each
+    /// title is read once, however often a list of it is drawn (`MovieRequests+AdultContent.swift`).
+    var adultContent: [String: Bool] = [:]
+    /// The collections beyond the server whose every movie Seerr lists, none on the server, is adult
+    /// content, as last described: left out along with their movies.
+    var adultCollections: Set<MediaItem.ID> = []
+    /// What TMDb's keywords for each title beyond the server say of it, by its identifier, as asked while
+    /// the profile hides adult content (`checkKeywords(of:)`), for the profile's session.
+    var keywordChecks: [MediaItem.ID: KeywordCheck] = [:]
+    /// The titles whose keywords are being asked for, shared by whoever asks meanwhile.
+    var keywordLookups: [MediaItem.ID: Task<KeywordCheck?, any Error>] = [:]
+    /// Lets only `keywordLookupWidth` of them go to TMDb at once, the rest waiting their turn.
+    let keywordScheduler = DownloadScheduler(limit: MovieRequests.keywordLookupWidth)
 
     init(accounts: SeerrAccounts, client: JellyfinServerClient, sessionManager: SessionManager, preferences: ProfilePreferences?) {
         self.accounts = accounts
@@ -93,7 +107,8 @@ public final class MovieRequests {
     /// has got to (`MediaItem.requestStatus`, which `updates` takes on). They're matched by TMDb ID
     /// against the movies the profile can see on the server (`MediaItem.tmdbID`), and Seerr leaves out
     /// those it has seen on its own media server. Only those out to watch at home are suggested
-    /// (`released(_:limit:now:)`). None while Seerr isn't available, for a movie without a TMDb ID, or if
+    /// (`released(_:limit:now:)`), leaving out adult content while the profile hides it
+    /// (`withoutAdultContent(_:)`). None while Seerr isn't available, for a movie without a TMDb ID, or if
     /// Seerr or the server can't say. A movie's own page lists them as Related.
     public func suggestions(like movie: MediaItem, limit: Int = 20) async -> [MediaItem] {
         if movie.kind == .series { return await suggestions(likeShow: movie, limit: limit) }
@@ -127,9 +142,10 @@ public final class MovieRequests {
     /// Their TMDb ID is the server's for them (`JellyfinServerClient.personTMDbID(named:session:)`),
     /// asked once per name and kept, and their movies are TMDb's credits for them, through Seerr
     /// (`SeerrClient.movies(creditedTo:as:session:)`), leaving out those on the server, by TMDb ID, those
-    /// Seerr has on its own media server, has blocklisted or marks adult, and those not out to watch at
-    /// home (`released(_:limit:now:)`). None while Seerr isn't available, for someone the server knows no
-    /// TMDb ID for, or if Seerr or the server can't say.
+    /// Seerr has on its own media server, has blocklisted or marks adult, adult content while the profile
+    /// hides it (`withoutAdultContent(_:)`), and those not out to watch at home (`released(_:limit:now:)`).
+    /// None while Seerr isn't available, for someone the server knows no TMDb ID for, or if Seerr or the
+    /// server can't say.
     public func suggestions(by name: String, as kind: Credit.Kind, limit: Int = 20) async -> [MediaItem] {
         guard isAvailable else { return [] }
         async let onServer = try? serverMovieIDs()

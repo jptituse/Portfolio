@@ -117,6 +117,33 @@ struct MovieRequestsCollectionsTests {
         #expect(beyond.first?.genres == ["Action", "Crime", "Drama"])
     }
 
+    @Test func leavesOutItsAdultMoviesBeyondTheServerButNeverTheServersOwn() async throws {
+        let server = makeSeerr()
+        // Seerr's The Dark Knight Rises is adult content by its overview, and the server names The Dark
+        // Knight as adult content would be named.
+        let rises = try #require(server.movies.firstIndex { $0.id == 49026 })
+        server.movies[rises].overview = "Bane's seduction of Gotham."
+        let darkKnight = try #require(jellyfin.items.firstIndex { $0.name == "The Dark Knight" })
+        jellyfin.items[darkKnight].name = "The Dark Knight Affair"
+        let profile = try await profile(on: server)
+        let card = MediaCardViewModel(item: darkKnights, requestUpdates: profile.movieRequests.updates)
+
+        let (_, movies) = try await profile.movieRequests.collection(darkKnights)
+
+        #expect(movies.map(\.name) == ["Batman Begins", "The Dark Knight Affair"])
+        #expect(profile.movieRequests.requestableMovies(of: darkKnights)?.map(\.name) == ["Batman Begins"])
+        #expect(card.requestStatus == .partiallyAvailable)
+
+        // Turned off, as the collection is next asked for.
+        profile.preferences?.hidesAdultContent = false
+        let (_, all) = try await profile.movieRequests.collection(darkKnights)
+        #expect(all.map(\.name) == ["Batman Begins", "The Dark Knight Affair", "The Dark Knight Rises"])
+        #expect(profile.movieRequests.requestableMovies(of: darkKnights)?.map(\.name) == ["Batman Begins", "The Dark Knight Rises"])
+        // Turned on again, what's recorded is left out at once.
+        profile.preferences?.hidesAdultContent = true
+        #expect(profile.movieRequests.requestableMovies(of: darkKnights)?.map(\.name) == ["Batman Begins"])
+    }
+
     @Test func ownsACollectionByItsMoviesTMDbIDsAgainstTheServers() {
         let movie = { (id: Int) in MediaItem(id: "seerr-movie-\(id)", name: "", kind: .movie, tmdbID: id, isOnServer: false) }
 

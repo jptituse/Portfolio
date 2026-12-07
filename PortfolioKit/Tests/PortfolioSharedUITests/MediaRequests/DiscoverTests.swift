@@ -349,6 +349,94 @@ struct DiscoverTests {
         #expect(poster.requestLabel == "Requested")
     }
 
+    // MARK: Adult content
+
+    /// `movies`, those with IDs among `ids` adult content by their overviews.
+    static func overviews(adult ids: some Sequence<Int>, of movies: [MockSeerrServer.Movie]) -> [MockSeerrServer.Movie] {
+        let ids = Set(ids)
+        return movies.map { movie in
+            var movie = movie
+            if ids.contains(movie.id) { movie.overview = "A stripper falls for a regular." }
+            return movie
+        }
+    }
+
+    @Test func leavesOutAdultContentByNameOrOverviewCountingItAsLeftOutSoAListStillFills() async throws {
+        // Seerr's whole first page is adult content, and on its second, one is by its name and one by its
+        // overview; one has a keyword only inside a word.
+        var movies = Self.overviews(adult: Array(41...60) + [35], of: Self.popular(60))
+        let index = try #require(movies.firstIndex { $0.id == 30 })
+        movies[index].title = "Sex Education"
+        let essex = try #require(movies.firstIndex { $0.id == 29 })
+        movies[essex].overview = "Gangsters in Essex."
+        let jellyfin = MockJellyfinServer()
+        let server = MockSeerrServer(jellyfin: jellyfin, movies: movies)
+        let profile = try await profile(jellyfin: jellyfin, seerr: server)
+        let discover = discover(for: profile)
+
+        await show(.discover(.popular), in: discover)
+
+        #expect(discover.items.map(\.name) == (21...40).reversed().filter { $0 != 35 && $0 != 30 }.map { String(format: "Movie %02d", $0) })
+        #expect(discover.items.contains { $0.name == "Movie 29" })
+        // The next load starts past the second page.
+        discover.itemAppeared(try #require(discover.items.last))
+        await waitUntil { discover.items.count > 18 }
+        #expect(discover.items.map(\.name) == (1...40).reversed().filter { $0 != 35 && $0 != 30 }.map { String(format: "Movie %02d", $0) })
+    }
+
+    @Test func leavesItOutOfRecommendedForYouAndAGenre() async throws {
+        let jellyfin = MockJellyfinServer(items: [Self.onServer("Arrival", tmdbID: 1, playedDaysAgo: 1)])
+        var arrival = Self.movie(1, "Arrival", genres: ["Drama"])
+        arrival.recommendations = [3, 4]
+        let movies = Self.overviews(adult: [3], of: [
+            arrival, Self.movie(3, "Contact", popularity: 2, genres: ["Drama"]), Self.movie(4, "Interstellar", popularity: 5, genres: ["Drama"]),
+        ])
+        let server = MockSeerrServer(jellyfin: jellyfin, movies: movies)
+        let profile = try await profile(jellyfin: jellyfin, seerr: server)
+        let discover = discover(for: profile)
+
+        await discover.load()
+        #expect(discover.items.map(\.name) == ["Interstellar"])
+        let drama = try #require(discover.genres.first { $0.name == "Drama" })
+        await show(.genre(drama), in: discover)
+        #expect(discover.items.map(\.name) == ["Interstellar"])
+    }
+
+    @Test func showsItAgainOnceTheProfileTurnsItOffAndHidesItAtOnceOnceTheyTurnItOn() async throws {
+        let jellyfin = MockJellyfinServer()
+        let server = MockSeerrServer(jellyfin: jellyfin, movies: Self.overviews(adult: [2], of: Self.popular(3)))
+        let profile = try await profile(jellyfin: jellyfin, seerr: server)
+        let discover = discover(for: profile)
+        await show(.discover(.popular), in: discover)
+        #expect(discover.items.map(\.name) == ["Movie 03", "Movie 01"])
+
+        // Shown next, every list starts over.
+        profile.preferences?.hidesAdultContent = false
+        await discover.load()
+        #expect(discover.items.map(\.name) == ["Movie 03", "Movie 02", "Movie 01"])
+
+        // Left out of what's loaded, without asking Seerr again.
+        let asked = server.requests.count
+        profile.preferences?.hidesAdultContent = true
+        #expect(discover.items.map(\.name) == ["Movie 03", "Movie 01"])
+        #expect(server.requests.count == asked)
+    }
+
+    @Test func saysTheresNothingThereOnceItsAllLeftOut() async throws {
+        let jellyfin = MockJellyfinServer()
+        let server = MockSeerrServer(jellyfin: jellyfin, movies: Self.overviews(adult: [1, 2], of: Self.popular(2)))
+        let profile = try await profile(jellyfin: jellyfin, seerr: server)
+        profile.preferences?.hidesAdultContent = false
+        let discover = discover(for: profile)
+        await show(.discover(.popular), in: discover)
+        #expect(discover.message == nil)
+
+        profile.preferences?.hidesAdultContent = true
+
+        #expect(discover.items.isEmpty)
+        #expect(discover.message == "Nothing here yet.")
+    }
+
     // MARK: Failing
 
     @Test func saysWhenSeerrCantBeReached() async throws {

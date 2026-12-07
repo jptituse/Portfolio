@@ -349,6 +349,23 @@ struct MovieRequestViewModelTests {
         #expect(related.requestTitle == "Request for Living Room")
     }
 
+    @Test func leavesAdultContentOutOfRelatedUnlessTheProfileTurnsItOff() async throws {
+        let server = makeSeerr()
+        let contact = try #require(server.movies.firstIndex { $0.id == 3 })
+        server.movies[contact].overview = "An astronomer's erotic obsession."
+        let profile = try await profile(on: server)
+
+        let page = profile.makeMovieRequest(forMovie: dune)
+        await page.page.load()
+        #expect(page.page.similar.map(\.item.name) == ["Interstellar"])
+
+        // As its page next opens.
+        profile.preferences?.hidesAdultContent = false
+        let again = profile.makeMovieRequest(forMovie: dune)
+        await again.page.load()
+        #expect(again.page.similar.map(\.item.name) == ["Contact", "Interstellar"])
+    }
+
     // MARK: Its platter
 
     @Test func itsPlatterShowsSeerrsDetailsAskedOnceAndNothingOfTheServer() async throws {

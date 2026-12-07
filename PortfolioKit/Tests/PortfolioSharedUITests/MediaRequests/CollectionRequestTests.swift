@@ -344,4 +344,34 @@ struct CollectionRequestTests {
         #expect(collection.requestLabel == "Request Movies")
         #expect(collection.requestIndicator == .requestable)
     }
+
+    // MARK: Adult content
+
+    @Test func leavesItsAdultMoviesOutOfItsPageAndPanel() async throws {
+        let server = makeSeerr()
+        let rises = try #require(server.movies.firstIndex { $0.id == 49026 })
+        server.movies[rises].overview = "Bane's seduction of Gotham."
+        let profile = try await profile(on: server)
+        let request = await card(on: profile)
+
+        #expect(request.page.collectionItems.map(\.item.name) == ["Batman Begins", "The Dark Knight"])
+        let options = try await openPanel(on: request)
+        #expect(options.requestButton.title == "Request 1 Movie")
+        let rows = try #require(try item(MovieRequestOptionsViewModel.Row.movies, in: options.menu).submenu).sections.flatMap(\.items)
+        #expect(rows.map(\.title) == ["All Movies", "Batman Begins", "The Dark Knight"])
+    }
+
+    @Test func aMoviesPageLeavesOutACollectionThatsAdultContentByItsName() async throws {
+        let server = makeSeerr()
+        server.collections[0].name = "The Dark Knight Erotica"
+        let profile = try await profile(on: server)
+        let begins = MediaItem(id: "seerr-movie-272", name: "Batman Begins", kind: .movie, tmdbID: 272, isOnServer: false, requestStatus: .notRequested)
+        let request = profile.makeMovieRequest(for: MediaCardViewModel(item: begins, requestUpdates: profile.movieRequests.updates))
+
+        await request.page.load()
+
+        #expect(request.page.collection == nil)
+        #expect(request.page.details?.collection == nil)
+        #expect(!server.requests.contains { $0.url?.path == "/api/v1/collection/263" })
+    }
 }

@@ -42,6 +42,8 @@ enum SeerrAPI {
     struct MovieResult: Decodable {
         let id: Int
         let title: String
+        /// As it was first released, in its own language.
+        let originalTitle: String?
         let overview: String?
         let posterPath: String?
         let backdropPath: String?
@@ -59,6 +61,8 @@ enum SeerrAPI {
     struct MovieDetails: Decodable {
         let id: Int
         let title: String
+        /// As it was first released, in its own language.
+        let originalTitle: String?
         let overview: String?
         let posterPath: String?
         let backdropPath: String?
@@ -286,6 +290,8 @@ enum SeerrAPI {
         /// "movie" or "tv", as TMDb says.
         let mediaType: String?
         let title: String?
+        /// A movie's title in its own language.
+        let originalTitle: String?
         let overview: String?
         let posterPath: String?
         let backdropPath: String?
@@ -306,6 +312,7 @@ enum SeerrAPI {
             return MovieResult(
                 id: id,
                 title: title,
+                originalTitle: originalTitle,
                 overview: overview,
                 posterPath: posterPath,
                 backdropPath: backdropPath,

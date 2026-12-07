@@ -2,9 +2,10 @@ import Foundation
 import PortfolioShared
 
 /// Talks to The Movie Database's v3 API (`api.themoviedb.org/3`) for what Seerr's answers leave out:
-/// title logos. Seerr hands out TMDb's paths to posters, backdrops and pictures of people, but asks TMDb
-/// for no logos, so cards of movies beyond the server showed their titles where a server's movie shows
-/// its logo.
+/// title logos, and the keywords TMDb tags each title with. Seerr hands out TMDb's paths to posters,
+/// backdrops and pictures of people, but asks TMDb for no logos, so cards of movies beyond the server
+/// showed their titles where a server's movie shows its logo; and its lists and searches carry no
+/// keywords, which tell adult content that its words don't give away.
 ///
 /// Every request is signed in with the key the app ships with (`TMDbKey`), the owner's, never Seerr's,
 /// which TMDb gave Seerr. Nothing it asks is cached, since a v3 key travels in the URL.
@@ -88,6 +89,52 @@ public struct TMDbClient: Sendable {
         return nil
     }
 
+    // MARK: Keywords
+
+    /// The keywords TMDb tags `title` with, by name, such as "time travel" or "erotic movie", in its
+    /// order: `GET /3/movie/{id}/keywords` (a movie's are its `keywords`) or `/3/tv/{id}/keywords` (a
+    /// show's are its `results`). None if TMDb doesn't have it. Asked too often, as TMDb says with a 429,
+    /// it waits as long as TMDb asks (`Retry-After`, at most `busyWaitLimit`), and asks again, up to
+    /// `busyAttempts` times in all.
+    ///
+    /// - Throws: `TMDbError.invalidKey` if TMDb turns the key down, else `.unreachable` or
+    ///   `.serverError`; `CancellationError` if the task is cancelled.
+    public func keywords(of title: TMDbTitle, key: TMDbKey) async throws -> [String] {
+        for attempt in 1...Self.busyAttempts {
+            let (data, response) = try await send(title.keywordsPath, key: key)
+            switch response.statusCode {
+            case 200:
+                guard let found = try? JSONDecoder().decode(TMDbAPI.Keywords.self, from: data) else {
+                    throw TMDbError.serverError(statusCode: response.statusCode)
+                }
+                return (found.keywords ?? found.results ?? []).compactMap(\.name)
+            case 404:
+                return []
+            case 401:
+                throw TMDbError.invalidKey
+            case 429 where attempt < Self.busyAttempts:
+                try await Task.sleep(for: Self.busyWait(response))
+            default:
+                throw TMDbError.serverError(statusCode: response.statusCode)
+            }
+        }
+        throw TMDbError.serverError(statusCode: 429)
+    }
+
+    /// How many times a request TMDb says is one too many is asked, in all.
+    static let busyAttempts = 3
+    /// The longest it waits for TMDb to take requests again.
+    static let busyWaitLimit = Duration.seconds(5)
+
+    /// How long TMDb asks to wait before asking again (`Retry-After`, in seconds), at most
+    /// `busyWaitLimit`; a second if it doesn't say.
+    static func busyWait(_ response: HTTPURLResponse) -> Duration {
+        guard let seconds = response.value(forHTTPHeaderField: "Retry-After").flatMap(Double.init), seconds >= 0 else {
+            return .seconds(1)
+        }
+        return min(.seconds(seconds), busyWaitLimit)
+    }
+
     // MARK: Requests
 
     /// GETs `path` under `/3`, signed in with `key`.
@@ -129,6 +176,13 @@ public enum TMDbTitle: Hashable, Sendable {
         case .show(let id): "tv/\(id)/images"
         }
     }
+
+    var keywordsPath: String {
+        switch self {
+        case .movie(let id): "movie/\(id)/keywords"
+        case .show(let id): "tv/\(id)/keywords"
+        }
+    }
 }
 
 /// Why a request to TMDb failed, in terms the UI can explain. Cancellation is never reported as one: a
@@ -138,13 +192,26 @@ public enum TMDbError: Error, Hashable, Sendable {
     case invalidKey
     /// TMDb couldn't be reached (no network, TLS failure).
     case unreachable
-    /// TMDb failed the request, such as asked too often. `statusCode` is nil when the response itself was
-    /// unusable.
+    /// TMDb failed the request, such as asked too often even after waiting. `statusCode` is nil when the
+    /// response itself was unusable.
     case serverError(statusCode: Int?)
 }
 
 /// What the client reads of TMDb's answers, as its API reference describes them.
 enum TMDbAPI {
+    /// `GET /3/movie/{id}/keywords`, whose keywords are `keywords`, and `/3/tv/{id}/keywords`, whose are
+    /// `results`.
+    struct Keywords: Decodable {
+        let keywords: [Keyword]?
+        let results: [Keyword]?
+    }
+
+    struct Keyword: Decodable {
+        let id: Int?
+        /// Such as "erotic movie": lowercase, as TMDb names them.
+        let name: String?
+    }
+
     /// `GET /3/movie/{id}/images` and `/3/tv/{id}/images`: its backdrops, logos and posters.
     struct Images: Decodable {
         let logos: [Image]?

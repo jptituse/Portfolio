@@ -613,6 +613,115 @@ struct SearchViewModelRequestsTests {
         jellyfin.release("/Items", query: Self.serverMoviesQuery)
     }
 
+    // MARK: Adult content
+
+    /// The Thomas Crown Affair (TMDb 20) is on the server, and its search finds it; so is Unfaithful (23),
+    /// whose overview has an affair in it, which its search misses, as only TMDb knows it as A Dangerous
+    /// Affair. Beyond it, An Affair to Remember (21) is adult content by its name, and Love Affairs (24)
+    /// isn't, its keyword only part of a word. All dramas.
+    func makeAffairs() -> (jellyfin: MockJellyfinServer, seerr: MockSeerrServer) {
+        let jellyfin = MockJellyfinServer(items: [
+            Self.onServer("The Thomas Crown Affair", tmdbID: 20, genres: ["Drama"]),
+            Self.onServer("Unfaithful", tmdbID: 23, genres: ["Drama"]),
+        ])
+        var unfaithful = Self.tmdb(23, "Unfaithful", popularity: 7, genres: ["Drama"])
+        unfaithful.alternativeTitles = ["A Dangerous Affair"]
+        unfaithful.overview = "A suburban wife's affair turns dangerous."
+        let server = MockSeerrServer(jellyfin: jellyfin, movies: [
+            Self.tmdb(20, "The Thomas Crown Affair", popularity: 9, genres: ["Drama"]),
+            unfaithful,
+            Self.tmdb(21, "An Affair to Remember", popularity: 8, genres: ["Drama"]),
+            Self.tmdb(24, "Love Affairs", popularity: 6, genres: ["Drama"]),
+        ])
+        return (jellyfin, server)
+    }
+
+    @Test func leavesOutAdultContentBeyondTheServerButNeverWhatsOnIt() async throws {
+        let (jellyfin, server) = makeAffairs()
+        let (_, search) = try await search(jellyfin: jellyfin, seerr: server)
+        search.loadGenres()
+        await waitUntil { search.genres.count == 1 }
+
+        await type("affair", into: search, seerr: server)
+
+        // Unfaithful joins the server's grid as the server's, whatever its overview says.
+        #expect(search.items.map(\.name) == ["The Thomas Crown Affair", "Unfaithful"])
+        #expect(search.items.allSatisfy { $0.isOnServer })
+        #expect(search.titlesBeyondServer.map(\.name) == ["Love Affairs"])
+        #expect(search.suggestions == ["The Thomas Crown Affair", "Unfaithful", "Love Affairs"])
+
+        search.filterSelected(.genre(drama))
+        await waitUntil { search.resultsFilter == .genre(drama) }
+        #expect(search.titlesBeyondServer.map(\.name) == ["Love Affairs"])
+
+        search.filterSelected(.beyondServer)
+        await waitUntil { search.resultsFilter == .beyondServer }
+        #expect(search.items.map(\.name) == ["Love Affairs"])
+    }
+
+    @Test func leavesOutTheirFilterAndSaysNothingMatchesWhenItsAllAdultContent() async throws {
+        let (jellyfin, server) = makeAffairs()
+        let (_, search) = try await search(jellyfin: jellyfin, seerr: server)
+
+        await type("remember", into: search, seerr: server)
+
+        #expect(search.titlesBeyondServer.isEmpty)
+        #expect(!search.holdsRowForTitlesBeyondServer)
+        #expect(search.filters == [.topResults])
+        #expect(search.message == "Nothing matches “remember”.")
+    }
+
+    @Test func showsItAtOnceOnceTheProfileTurnsItOffAndHidesItAgainAtOnce() async throws {
+        let (jellyfin, server) = makeAffairs()
+        let (profile, search) = try await search(jellyfin: jellyfin, seerr: server)
+        await type("affair", into: search, seerr: server)
+        let asked = server.requests.count
+
+        profile.preferences?.hidesAdultContent = false
+        #expect(search.titlesBeyondServer.map(\.name) == ["An Affair to Remember", "Love Affairs"])
+
+        profile.preferences?.hidesAdultContent = true
+        #expect(search.titlesBeyondServer.map(\.name) == ["Love Affairs"])
+        // Without asking Seerr again.
+        #expect(server.requests.count == asked)
+    }
+
+    @Test func leavesOutJapaneseErotica() async throws {
+        // As TMDb lists them among what it finds for "asobi": Roman Porno, a pink film and a third that
+        // only its overview gives away, which TMDb doesn't mark adult; and beside them an anime and a
+        // horror film that aren't. The two whose English names don't have "asobi" are found here by
+        // their Japanese titles' romanizations.
+        let jellyfin = makeJellyfin()
+        var guide = Self.tmdb(30, "Hong Kong porno guide: Onna asobi no passport", popularity: 8, genres: [])
+        guide.originalTitle = "香港ポルノガイド　女遊びのパスポート"
+        guide.overview = "Nikkatsu Roman Porno"
+        var pinkFilm = Self.tmdb(31, "Joshi Gakusei: Shojo Asobi", popularity: 7, genres: [])
+        pinkFilm.originalTitle = "女子学生　処女遊び"
+        pinkFilm.overview = "Early pink film directed by Sôjirô Motoki."
+        var campus = Self.tmdb(32, "Pleasure Campus: Secret Games", popularity: 6, genres: [])
+        campus.alternativeTitles = ["Kairaku Gakuen: Kinjirareta Asobi"]
+        campus.originalTitle = "快楽学園　禁じられた遊び"
+        campus.overview = "A high school girl has a very very bad day. She is disciplined for disrupting class and sent to clean lab equipment. Feeling horny she uses a phallic looking test tube to pleasure herself."
+        var forbiddenPlay = Self.tmdb(33, "The Forbidden Play", popularity: 9, genres: ["Horror"])
+        forbiddenPlay.alternativeTitles = ["Kinjirareta Asobi"]
+        forbiddenPlay.originalTitle = "禁じられた遊び"
+        forbiddenPlay.overview = "A boy, after tragically losing his mother in an accident, performs a resurrection spell in the hope of reviving her."
+        let server = MockSeerrServer(jellyfin: jellyfin, movies: [guide, pinkFilm, campus, forbiddenPlay])
+        var asobiAsobase = MockSeerrServer.Show(id: 40, name: "Asobi Asobase - workshop of fun -")
+        asobiAsobase.originalName = "あそびあそばせ"
+        asobiAsobase.overview = "During recess, Olivia, a foreign transfer student who doesn't know English, plays a game of \"look-the-other-way\" with Hanako Honda, a loud-mouthed airhead."
+        asobiAsobase.popularity = 10
+        server.shows = [asobiAsobase]
+        let (profile, search) = try await search(jellyfin: jellyfin, seerr: server)
+
+        await type("asobi", into: search, seerr: server)
+
+        #expect(search.titlesBeyondServer.map(\.name) == ["Asobi Asobase - workshop of fun -", "The Forbidden Play"])
+
+        profile.preferences?.hidesAdultContent = false
+        #expect(search.titlesBeyondServer.count == 5)
+    }
+
     // MARK: Without Seerr
 
     @Test func asksNothingOfSeerrWhileItsOffForTheProfile() async throws {

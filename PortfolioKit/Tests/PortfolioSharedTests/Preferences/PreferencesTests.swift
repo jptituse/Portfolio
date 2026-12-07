@@ -87,6 +87,9 @@ struct ProfilePreferencesTests {
         #expect(MediaSegmentKind.skipButtonKinds.allSatisfy { preferences.skipping($0) == .button })
         #expect(preferences.credits == .upNext)
         #expect(!preferences.hidesSpoilers)
+        #expect(preferences.usesSeerr)
+        // As Moonfin's NSFW Filter is.
+        #expect(preferences.hidesAdultContent)
     }
 
     func episode(_ id: String, of show: String) -> MediaItem {
@@ -161,6 +164,7 @@ struct ProfilePreferencesTests {
         preferences.setSkipping(.off, for: .commercial)
         preferences.credits = .automatic
         preferences.hidesSpoilers = true
+        preferences.hidesAdultContent = false
 
         let relaunched = ProfilePreferences(profile: alex, defaults: defaults)
 
@@ -176,6 +180,8 @@ struct ProfilePreferencesTests {
         #expect(relaunched.skipping(.recap) == .button)
         #expect(relaunched.credits == .automatic)
         #expect(relaunched.hidesSpoilers)
+        #expect(!relaunched.hidesAdultContent)
+        #expect(ProfilePreferences(profile: sam, defaults: defaults).hidesAdultContent)
     }
 
     @Test func keepsEachProfilesOwn() {

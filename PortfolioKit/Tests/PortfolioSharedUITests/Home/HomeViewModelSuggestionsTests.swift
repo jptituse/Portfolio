@@ -429,6 +429,52 @@ struct HomeViewModelSuggestionsTests {
         #expect(row("Starring Amy Adams", in: home)?.items.count == 6)
     }
 
+    // MARK: Adult content
+
+    /// Makes Seerr's Contact (like Arrival), Incendies (Denis Villeneuve's) and Doubt (Amy Adams's) adult
+    /// content, by their overviews or names, and names one of the server's movies like Arrival as one would
+    /// be: "The Thomas Crown Affair".
+    func makeAdultContent(jellyfin: MockJellyfinServer, seerr server: MockSeerrServer) throws {
+        let likeArrival = try #require(jellyfin.items.firstIndex { $0.name == "Like Arrival 1" })
+        jellyfin.items[likeArrival].name = "The Thomas Crown Affair"
+        for (id, overview) in [(3, "An astronomer's affair with the stars."), (11, "Twins uncover their mother's past as a prostitute.")] {
+            let index = try #require(server.movies.firstIndex { $0.id == id })
+            server.movies[index].overview = overview
+        }
+        let doubt = try #require(server.movies.firstIndex { $0.id == 14 })
+        server.movies[doubt].title = "Sex and Doubt"
+    }
+
+    @Test func leavesOutSeerrsAdultContentButNeverTheServersOwnMovies() async throws {
+        let jellyfin = makeJellyfin()
+        let server = makeSeerr(jellyfin: jellyfin)
+        try makeAdultContent(jellyfin: jellyfin, seerr: server)
+        let (_, home) = try await home(jellyfin: jellyfin, seerr: server)
+
+        await home.load()
+
+        let watched = try #require(row("Because You Watched Arrival", in: home))
+        #expect(watched.items.map(\.name) == ["Dune", "The Thomas Crown Affair"] + names("Like Arrival", 5).dropFirst() + ["Interstellar", "Sicario"])
+        #expect(row("Directed by Denis Villeneuve", in: home)?.items.map(\.name) == directed + ["Enemy"])
+        // Four of the server's and Enchanted fall short of the six a row needs.
+        #expect(row("Starring Amy Adams", in: home) == nil)
+    }
+
+    @Test func showsSeerrsAdultContentOnceTheProfileTurnsItOff() async throws {
+        let jellyfin = makeJellyfin()
+        let server = makeSeerr(jellyfin: jellyfin)
+        try makeAdultContent(jellyfin: jellyfin, seerr: server)
+        let (profile, home) = try await home(jellyfin: jellyfin, seerr: server)
+        await home.load()
+
+        profile.preferences?.hidesAdultContent = false
+        await home.load()
+
+        #expect(row("Because You Watched Arrival", in: home)?.items.map(\.name).suffix(3) == ["Contact", "Interstellar", "Sicario"])
+        #expect(row("Directed by Denis Villeneuve", in: home)?.items.map(\.name) == directed + ["Incendies", "Enemy"])
+        #expect(row("Starring Amy Adams", in: home)?.items.map(\.name) == starring + ["Enchanted", "Sex and Doubt"])
+    }
+
     @Test func drawsEachCardsArtworkFromWhereItIs() async throws {
         let jellyfin = makeJellyfin()
         let server = makeSeerr(jellyfin: jellyfin)

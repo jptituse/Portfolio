@@ -22,6 +22,7 @@ extension MediaItem {
         self.init(
             id: Self.seerrID(tmdbID: movie.id),
             name: movie.title,
+            originalTitle: original(movie.originalTitle, of: movie.title),
             kind: .movie,
             overview: nonEmpty(movie.overview),
             productionYear: year(of: movie.releaseDate),
@@ -45,6 +46,7 @@ extension MediaItem {
         self.init(
             id: Self.seerrID(tmdbID: movie.id),
             name: movie.title,
+            originalTitle: original(movie.originalTitle, of: movie.title),
             kind: .movie,
             overview: nonEmpty(movie.overview),
             productionYear: year(of: movie.releaseDate),
@@ -251,4 +253,10 @@ func day(of date: String?) -> Date? {
 func nonEmpty(_ text: String?) -> String? {
     guard let text, !text.isEmpty else { return nil }
     return text
+}
+
+/// A title as it was first released (`original`), where TMDb gives one that differs from the title it
+/// lists it by (`title`), as `MediaItem.originalTitle` holds it.
+func original(_ original: String?, of title: String) -> String? {
+    nonEmpty(original).flatMap { $0 == title ? nil : $0 }
 }
