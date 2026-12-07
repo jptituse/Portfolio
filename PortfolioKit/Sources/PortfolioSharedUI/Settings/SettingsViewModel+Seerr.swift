@@ -4,7 +4,8 @@ import PortfolioSharedJellyfinClient
 import PortfolioSharedSeerrClient
 
 /// Settings › Services › Seerr, for the open profile: connecting their server's Seerr by its address,
-/// signing in to it as themselves and out again, and disconnecting it.
+/// signing in to it as themselves and out again, turning it and Hide Adult Content on and off for them,
+/// and disconnecting it.
 ///
 /// Everyone on a server shares the Seerr connected for it, each signed in as themselves. Signing in
 /// takes no password: the app signs in with the profile's Jellyfin account through Jellyfin's Quick

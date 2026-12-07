@@ -29,6 +29,10 @@ struct MovieRequestSearch: Sendable {
     /// over what they were found with: requesting one from its card turns its poster to "Requested" in
     /// place. Without it, they show what they were found with.
     var updates: MediaRequestUpdates? = nil
+    /// Of the titles beyond the server it found, those to show the profile now, such as without adult
+    /// content while they hide it: read as they're shown, since what's found is kept, so changing that
+    /// shows at once. Without it, all of them show.
+    var shown: @MainActor @Sendable (_ titles: [MediaItem]) -> [MediaItem] = { $0 }
 }
 
 extension MovieRequests {
@@ -39,7 +43,8 @@ extension MovieRequests {
             prepare: { [self] in prepareSearch() },
             find: { [self] in try await titles(matching: $0) },
             images: images,
-            updates: updates
+            updates: updates,
+            shown: { [self] in withoutAdultContent($0) }
         )
     }
 }

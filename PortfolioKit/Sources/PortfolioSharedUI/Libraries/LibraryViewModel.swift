@@ -73,6 +73,11 @@ public final class LibraryViewModel {
     }
     @ObservationIgnored private var heldFirstPages: [LibrarySidebarItem: LoadedItems] = [:]
     @ObservationIgnored private var backgroundReturn = BackgroundReturn()
+    /// What decided which items the source listed as they loaded (`LibrarySource.listingRule`).
+    @ObservationIgnored private var listingRule: AnyHashable?
+    /// The sidebar items whose next first page replaces what they have, rather than bringing it up to
+    /// date, since the source lists by another rule now.
+    @ObservationIgnored private var startingOver: Set<LibrarySidebarItem> = []
 
     private struct LoadedItems: Equatable {
         var items: [MediaItem]
@@ -137,6 +142,7 @@ public final class LibraryViewModel {
         self.pageSize = pageSize
         self.refreshAfter = refreshAfter
         images = source.images
+        listingRule = source.listingRule
         let first = source.mainSidebarItems.first ?? .all
         shownSidebarItem = first
         chosenSidebarItem = first
@@ -156,9 +162,9 @@ public final class LibraryViewModel {
         sidebarItem.title(in: source.kind)
     }
 
-    /// The items of the sidebar item showing, as far as they've loaded.
+    /// The items of the sidebar item showing, as far as they've loaded, those the source shows now.
     public var items: [MediaItem] {
-        loaded[shownSidebarItem]?.items ?? []
+        source.shown(loaded[shownSidebarItem]?.items ?? [])
     }
 
     /// Whether the grid is waiting for its first items, with nothing to show yet.
@@ -169,7 +175,7 @@ public final class LibraryViewModel {
     /// Why the grid is empty, if it is.
     public var message: String? {
         if let failure { return failure }
-        guard let sidebarItem = loaded[shownSidebarItem], sidebarItem.items.isEmpty else { return nil }
+        guard loaded[shownSidebarItem] != nil, items.isEmpty else { return nil }
         return String(localized: "Nothing here yet.")
     }
 
@@ -181,8 +187,14 @@ public final class LibraryViewModel {
     /// Loads the genres and the chosen sidebar item's first page, then the first page of every other
     /// sidebar item not loaded yet, and returns once they've loaded or failed: each time the library is
     /// shown, so it keeps up with the server. What's showing stays meanwhile, and the chosen sidebar
-    /// item shows as soon as it has loaded.
+    /// item shows as soon as it has loaded. Once the source lists by another rule
+    /// (`LibrarySource.listingRule`), every sidebar item starts over from its first page as it next loads.
     public func load() async {
+        if source.listingRule != listingRule {
+            listingRule = source.listingRule
+            startingOver = Set(loaded.keys)
+            loadedAt = [:]
+        }
         async let genres: Void = loadGenres()
         let chosen = loadFirstPage(of: chosenSidebarItem)
         await genres
@@ -319,9 +331,11 @@ public final class LibraryViewModel {
     /// Takes a sidebar item's first page, loaded again. The same items as before, perhaps changed, such as
     /// where the user got to, are brought up to date in place: whatever else has loaded stays, and so
     /// does the grid's place. Anything new, or fewer items than have loaded, starts the sidebar item over
-    /// from that page. Cards made already show the items as they are now.
+    /// from that page, as does the source listing by another rule. Cards made already show the items as
+    /// they are now.
     private func take(_ firstPage: LoadedItems, for sidebarItem: LibrarySidebarItem) {
-        if var updated = loaded[sidebarItem], !firstPage.items.isEmpty, firstPage.totalCount >= updated.nextIndex,
+        if startingOver.remove(sidebarItem) == nil,
+            var updated = loaded[sidebarItem], !firstPage.items.isEmpty, firstPage.totalCount >= updated.nextIndex,
             updated.items.prefix(firstPage.items.count).map(\.id) == firstPage.items.map(\.id) {
             // Without later pages, the next starts where this one says.
             if updated.items.count == firstPage.items.count { updated.nextIndex = firstPage.nextIndex }

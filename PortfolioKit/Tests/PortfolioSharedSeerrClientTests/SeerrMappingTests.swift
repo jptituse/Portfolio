@@ -195,4 +195,27 @@ struct SeerrMappingTests {
         #expect(resolver.url(for: Person(id: "tmdb-person-1", name: "Zendaya", imageTag: "/zendaya.jpg"), pixelSize: CGSize(width: 520, height: 520))?
             .absoluteString == "https://image.tmdb.org/t/p/original/zendaya.jpg")
     }
+
+    // MARK: Original titles
+
+    @Test func readsAnOriginalTitleOnlyWhereItDiffersFromTheTitleListed() throws {
+        func movie(_ title: String, original: String?) throws -> MediaItem {
+            var json: [String: Any] = ["id": 968_628, "title": title]
+            json["originalTitle"] = original
+            return MediaItem(try JSONDecoder().decode(SeerrAPI.MovieResult.self, from: JSONSerialization.data(withJSONObject: json)))
+        }
+        func show(_ name: String, original: String?) throws -> MediaItem {
+            var json: [String: Any] = ["id": 75_208, "name": name]
+            json["originalName"] = original
+            return MediaItem(try JSONDecoder().decode(SeerrAPI.ShowResult.self, from: JSONSerialization.data(withJSONObject: json)))
+        }
+
+        #expect(try movie("Hong Kong porno guide: Onna asobi no passport", original: "香港ポルノガイド　女遊びのパスポート").originalTitle
+            == "香港ポルノガイド　女遊びのパスポート")
+        #expect(try movie("Arrival", original: "Arrival").originalTitle == nil)
+        #expect(try movie("Arrival", original: "").originalTitle == nil)
+        #expect(try movie("Arrival", original: nil).originalTitle == nil)
+        #expect(try show("Asobi Asobase - workshop of fun -", original: "あそびあそばせ").originalTitle == "あそびあそばせ")
+        #expect(try show("Severance", original: "Severance").originalTitle == nil)
+    }
 }

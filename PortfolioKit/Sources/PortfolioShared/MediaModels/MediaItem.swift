@@ -16,6 +16,10 @@ public struct MediaItem: Hashable, Sendable, Identifiable {
 
     public let id: String
     public let name: String
+    /// Its title as it was first released, in the language it was made in, where its source gives one
+    /// that differs from `name`: TMDb's Japanese title for a film it names in English, such as
+    /// あそびあそばせ for "Asobi Asobase - workshop of fun -".
+    public let originalTitle: String?
     public let kind: Kind
     public let overview: String?
     public let productionYear: Int?
@@ -61,6 +65,7 @@ public struct MediaItem: Hashable, Sendable, Identifiable {
     public init(
         id: String,
         name: String,
+        originalTitle: String? = nil,
         kind: Kind,
         overview: String? = nil,
         productionYear: Int? = nil,
@@ -83,6 +88,7 @@ public struct MediaItem: Hashable, Sendable, Identifiable {
     ) {
         self.id = id
         self.name = name
+        self.originalTitle = originalTitle
         self.kind = kind
         self.overview = overview
         self.productionYear = productionYear
@@ -127,6 +133,7 @@ extension MediaItem {
         return MediaItem(
             id: id,
             name: name,
+            originalTitle: originalTitle,
             kind: self.kind,
             overview: overview,
             productionYear: productionYear,

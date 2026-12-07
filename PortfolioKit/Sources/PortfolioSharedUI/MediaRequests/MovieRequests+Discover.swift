@@ -5,9 +5,10 @@ import PortfolioSharedSeerrClient
 
 /// Discover's lists of movies beyond the server (`DiscoverSource`), each leaving out what's on it, matched
 /// by TMDb ID against the movies the profile can see there as Home's rows' suggestions are, along with
-/// what Seerr has on its own server, has blocklisted, or marks adult, and what isn't out to watch at home
-/// (`released(_:limit:now:)`). `updates` takes on where asking for each movie listed has got to, as Home's
-/// suggestions do. Home's Top 10s, of the movies and the shows trending today, are here too.
+/// what Seerr has on its own server, has blocklisted, or marks adult, adult content while the profile
+/// hides it (`withoutAdultContent(_:)`), and what isn't out to watch at home (`released(_:limit:now:)`).
+/// `updates` takes on where asking for each movie listed has got to, as Home's suggestions do. Home's Top
+/// 10s, of the movies and the shows trending today, are here too.
 extension MovieRequests {
     /// Seerr's movie genres, by name.
     ///
@@ -19,7 +20,8 @@ extension MovieRequests {
     /// Movies Seerr suggests for someone who watched the movies the profile watched most recently, the
     /// last `recommendationSourceCount` of them, as Home's rows ask for one (`suggestions(likeMovie:)`):
     /// the first suggestion for each, the most recently watched first, then the second for each, and so on,
-    /// each once, those out to watch at home. None if they haven't watched a movie the server has a TMDb ID for.
+    /// each once, those out to watch at home, leaving out adult content while the profile hides it. None if
+    /// they haven't watched a movie the server has a TMDb ID for.
     ///
     /// - Throws: a `JellyfinError` if the server can't say what they watched or what it has, else a
     ///   `SeerrError` if Seerr couldn't suggest anything for any of them; `CancellationError` if the task is
@@ -50,7 +52,7 @@ extension MovieRequests {
         }
         let lists = suggested.compactMap { try? $0.get() }
         if lists.isEmpty, case .failure(let error) = suggested.first { throw error }
-        let offered = lists.map { Self.leavingOut(Set(onServer.values), from: $0, limit: .max) }
+        let offered = lists.map { Self.leavingOut(Set(onServer.values), from: $0, limit: .max).filter { !hidesWithoutAsking($0) } }
         var listed: Set<Int> = []
         var movies: [MediaItem] = []
         for rank in 0..<(offered.map(\.count).max() ?? 0) {
@@ -74,9 +76,10 @@ extension MovieRequests {
     /// together, in one request; else, while Seerr would offer it and it's out to watch at home
     /// (`released(_:limit:now:)`), as its suggestion, to request. Anything else, such as one only in
     /// theaters, one Seerr has blocklisted, marks adult, or has on its own media server where the profile
-    /// can't see it, is passed over for the next. It asks for pages of the list one after another, up to
-    /// `pagesAhead` past the first, until it has `limit`, and about the movies out lately on each
-    /// together, as `top(_:limit:)` does.
+    /// can't see it, or adult content while the profile hides it (`withoutAdultContent(_:)`), is passed
+    /// over for the next. It asks for pages of the list one after another, up to `pagesAhead` past the
+    /// first, until it has `limit`, and about the movies out lately on each together, as `top(_:limit:)`
+    /// does.
     ///
     /// - Throws: a `SeerrError`, a `JellyfinError` if the server can't say what it has, or
     ///   `CancellationError` if the task is cancelled.
@@ -88,8 +91,9 @@ extension MovieRequests {
     /// as `topMovies(limit:)` has the movies: each one the profile can see on the server as the server's
     /// show, found by TMDb ID among the shows there (which TMDb numbers apart from movies), and asked for
     /// together; else, while Seerr would offer it (it hasn't all of it on its own media server, and
-    /// hasn't blocklisted it) and it has started airing (`aired(_:now:)`), as its suggestion, to request.
-    /// Anything else is passed over for the next, up to `pagesAhead` pages past the first.
+    /// hasn't blocklisted it), it has started airing (`aired(_:now:)`) and it isn't adult content the
+    /// profile hides (`withoutAdultContent(_:)`), as its suggestion, to request. Anything else is passed
+    /// over for the next, up to `pagesAhead` pages past the first.
     ///
     /// - Throws: a `SeerrError`, a `JellyfinError` if the server can't say what it has, or
     ///   `CancellationError` if the task is cancelled.
@@ -169,20 +173,26 @@ extension MovieRequests {
     }
 
     /// Of `suggestions`, Seerr's titles of `list` beyond the server that it would offer, those to offer
-    /// the profile: movies out to watch at home, shows that have started airing. It asks about every
-    /// movie out lately together.
+    /// the profile: movies out to watch at home, shows that have started airing, leaving out adult content
+    /// while the profile hides it, what's known of it before anything is asked about the rest
+    /// (`hidesWithoutAsking(_:)`). It asks about every movie out lately, and TMDb about each one's
+    /// keywords, together.
     private func kept(_ suggestions: [MediaItem], for list: TopList) async -> [MediaItem] {
-        switch list {
-        case .movies: await released(suggestions)
-        case .shows: aired(suggestions)
+        let shown = suggestions.filter { !hidesWithoutAsking($0) }
+        return switch list {
+        case .movies: await released(shown)
+        case .shows: await withoutAdultContentAsking(about: aired(shown))
         }
     }
 
     /// Whether `kept(_:for:)` keeps `title`, one of Seerr's titles of `list` beyond the server that it
-    /// would offer, without asking anything about it: a movie out long enough ago to be out at home
-    /// (`releaseCheck(premiering:now:)`), or a show that has started airing.
+    /// would offer, without asking anything about it but TMDb's keywords for it, which leave out few: one
+    /// that isn't adult content the profile hides as far as is known (`hides(_:)`, so not one whose
+    /// keywords TMDb couldn't say, though they're asked again), and a movie out long enough ago to be out
+    /// at home (`releaseCheck(premiering:now:)`), or a show that has started airing.
     private func isKeptWithoutAsking(_ title: MediaItem, for list: TopList, now: Date = .now) -> Bool {
-        switch list {
+        guard !hides(title) else { return false }
+        return switch list {
         case .movies: Self.releaseCheck(premiering: title.premiereDate, now: now) == .out
         case .shows: !aired([title], now: now).isEmpty
         }
@@ -230,14 +240,15 @@ extension MovieRequests {
 
     /// Part of one of Seerr's lists of movies, which it gives a page at a time (`listing`), from
     /// `startIndex` in the whole list as Seerr lists it, `SeerrClient.moviesPerPage` to a page, leaving out
-    /// what's on the server and what isn't out to watch at home (`released(_:limit:now:)`, which asks
-    /// about each movie on the page out lately).
+    /// what's on the server, adult content while the profile hides it (`withoutAdultContent(_:)`), and
+    /// what isn't out to watch at home (`released(_:limit:now:)`, which asks about each movie on the page
+    /// out lately).
     ///
     /// It asks for the pages `limit` covers, one after another, then, while none of them has anything left,
-    /// up to `pagesAhead` more: so a list that's mostly there, or mostly still in theaters, still shows
-    /// something, without asking for all of it. The next part starts past the last page asked for
-    /// (`MediaItemPage.nextIndex`), and the list has as many as its pages hold, up to the last that Seerr
-    /// gives.
+    /// up to `pagesAhead` more: so a list that's mostly there, mostly still in theaters, or mostly left out
+    /// as adult content, still shows something, without asking for all of it. The next part starts past
+    /// the last page asked for (`MediaItemPage.nextIndex`), and the list has as many as its pages hold, up
+    /// to the last that Seerr gives.
     ///
     /// - Throws: a `SeerrError`, a `JellyfinError` if the server can't say what it has, or
     ///   `CancellationError` if the task is cancelled.

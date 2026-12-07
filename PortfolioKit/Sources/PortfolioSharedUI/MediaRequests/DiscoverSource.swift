@@ -5,7 +5,9 @@ import PortfolioSharedJellyfinClient
 /// out as a library. Its sidebar items are Recommended for You, Trending and Popular, then, under
 /// "Genres", Seerr's movie genres, each its most popular movies. None of them lists what's on the server,
 /// or what isn't out to watch at home, on digital or disc, so there's no list of what's coming out (the
-/// owner's call).
+/// owner's call), nor adult content while the profile hides it: left out as each page loads, so a list
+/// still fills, and as what's loaded shows, so turning it on hides it at once, while turning it off starts
+/// each list over as Discover next shows.
 struct DiscoverSource: LibrarySource {
     let requests: MovieRequests
     /// The profile's server, for what's said if it can't say what it has.
@@ -37,6 +39,14 @@ struct DiscoverSource: LibrarySource {
             // A library's, not Discover's.
             return MediaItemPage(items: [], startIndex: startIndex, totalCount: 0)
         }
+    }
+
+    func shown(_ items: [MediaItem]) -> [MediaItem] {
+        requests.withoutAdultContent(items)
+    }
+
+    var listingRule: AnyHashable? {
+        requests.hidesAdultContent
     }
 
     func failureMessage(for error: any Error) -> String {

@@ -86,7 +86,7 @@ struct SettingsSeerrTests {
         #expect(row("address", in: settings)?.value == "\(seerr.url.host() ?? ""):5055")
         #expect(row("account", in: settings)?.value == "alex")
         #expect(row("usesSeerr", in: settings)?.value == "On")
-        #expect(settings.menu(.seerr).rows.map(\.id) == ["address", "usesSeerr", "account", "disconnect"])
+        #expect(settings.menu(.seerr).rows.map(\.id) == ["address", "usesSeerr", "hidesAdultContent", "account", "disconnect"])
         #expect(settings.menu(.services).row("Seerr")?.value == "On")
         // Signed in with Quick Connect: the code was entered on Jellyfin, and no password was asked for.
         #expect(jellyfin.requests.contains { $0.url?.path == "/QuickConnect/Authorize" })
@@ -123,6 +123,28 @@ struct SettingsSeerrTests {
         #expect(settings.menu(.services).row("Seerr")?.value == "Off")
     }
 
+    @Test func hidesAdultContentUnlessTheProfileTurnsItOff() async throws {
+        let seerr = MockSeerrServer(jellyfin: jellyfin)
+        let settings = try await settings()
+        try openSeerr(in: settings)
+        try select("address", in: settings)
+        try type(seerr.url.absoluteString, in: settings)
+        await waitUntil { row("hidesAdultContent", in: settings) != nil }
+        let row = try #require(row("hidesAdultContent", in: settings))
+        #expect(row.title == "Hide Adult Content")
+        #expect(row.value == "On")
+        #expect(row.description == "Hides titles that aren’t on Living Room whose name or overview mentions sex, nudity, porn, prostitutes, strippers, an affair or the like, wherever Seerr suggests or finds them. Nothing on Living Room is hidden.")
+
+        try select("hidesAdultContent", in: settings)
+
+        #expect(self.row("hidesAdultContent", in: settings)?.value == "Off")
+        #expect(settings.profilePreferences?.hidesAdultContent == false)
+        // Seerr itself stays on.
+        #expect(self.row("usesSeerr", in: settings)?.value == "On")
+        try select("hidesAdultContent", in: settings)
+        #expect(settings.profilePreferences?.hidesAdultContent == true)
+    }
+
     @Test func signsOutAndInAgainOnTheSameRow() async throws {
         let seerr = MockSeerrServer(jellyfin: jellyfin)
         let settings = try await settings()
@@ -136,6 +158,7 @@ struct SettingsSeerrTests {
 
         #expect(seerr.activeSessions.isEmpty)
         #expect(row("usesSeerr", in: settings) == nil)
+        #expect(row("hidesAdultContent", in: settings) == nil)
         #expect(settings.menu(.services).row("Seerr")?.value == "Not Signed In")
 
         try select("account", in: settings)

@@ -5,8 +5,9 @@ import Testing
 
 @testable import PortfolioSharedSeerrClient
 
-/// TMDb's API, for the logos Seerr's answers leave out: the key the app ships with, from its
-/// `Secrets.plist`, and the logo chosen for a movie or a show.
+/// TMDb's API, for the logos Seerr's answers leave out and the keywords that say what a title is: the
+/// key the app ships with, from its `Secrets.plist`, the logo chosen for a movie or a show, and their
+/// keywords.
 struct TMDbClientTests {
     // MARK: Keys
 
@@ -172,6 +173,73 @@ struct TMDbClientTests {
 
         await #expect(throws: TMDbError.invalidKey) {
             try await TMDbClient.mocked(tmdb).logo(of: .movie(arrival), language: "en", key: wrongKey)
+        }
+    }
+
+    // MARK: Keywords
+
+    @Test func readsAMoviesKeywordsAndAShows() async throws {
+        let tmdb = MockTMDbServer(movieKeywords: [7: ["time travel", "erotic movie"]], showKeywords: [7: ["softcore"]])
+        let key = try #require(TMDbKey(MockTMDbServer.sampleAPIKey))
+        let client = TMDbClient.mocked(tmdb)
+
+        // A movie's are its `keywords`, a show's its `results`.
+        #expect(try await client.keywords(of: .movie(7), key: key) == ["time travel", "erotic movie"])
+        #expect(try await client.keywords(of: .show(7), key: key) == ["softcore"])
+        #expect(tmdb.keywordRequests.compactMap(\.url?.path) == ["/3/movie/7/keywords", "/3/tv/7/keywords"])
+        #expect(tmdb.keywordRequests.allSatisfy { $0.url?.query()?.contains("api_key=\(MockTMDbServer.sampleAPIKey)") == true })
+    }
+
+    @Test func hasNoKeywordsForATitleTMDbDoesntHave() async throws {
+        let tmdb = MockTMDbServer()
+        let key = try #require(TMDbKey(MockTMDbServer.sampleAPIKey))
+        tmdb.answer("/3/movie/8/keywords", with: 404)
+
+        #expect(try await TMDbClient.mocked(tmdb).keywords(of: .movie(8), key: key).isEmpty)
+    }
+
+    @Test func waitsAsLongAsTMDbAsksWhenItsAskedTooOftenThenAsksAgain() async throws {
+        let tmdb = MockTMDbServer(movieKeywords: [7: ["softcore"]])
+        let key = try #require(TMDbKey(MockTMDbServer.sampleAPIKey))
+        tmdb.answer("/3/movie/7/keywords", with: 429, times: 2, retryAfter: 0)
+
+        #expect(try await TMDbClient.mocked(tmdb).keywords(of: .movie(7), key: key) == ["softcore"])
+        #expect(tmdb.keywordRequests.count == 3)
+    }
+
+    @Test func givesUpOnceTMDbHasSaidItsAskedTooOftenThreeTimes() async throws {
+        let tmdb = MockTMDbServer(movieKeywords: [7: ["softcore"]])
+        let key = try #require(TMDbKey(MockTMDbServer.sampleAPIKey))
+        tmdb.answer("/3/movie/7/keywords", with: 429, times: 3, retryAfter: 0)
+
+        await #expect(throws: TMDbError.serverError(statusCode: 429)) {
+            try await TMDbClient.mocked(tmdb).keywords(of: .movie(7), key: key)
+        }
+        #expect(tmdb.keywordRequests.count == TMDbClient.busyAttempts)
+    }
+
+    @Test func waitsNoLongerThanItsLimitWhateverTMDbAsks() {
+        func response(retryAfter: String?) -> HTTPURLResponse {
+            HTTPURLResponse(url: URL(string: "https://api.themoviedb.org")!, statusCode: 429, httpVersion: nil, headerFields: retryAfter.map { ["Retry-After": $0] })!
+        }
+
+        #expect(TMDbClient.busyWait(response(retryAfter: "2")) == .seconds(2))
+        #expect(TMDbClient.busyWait(response(retryAfter: "3600")) == TMDbClient.busyWaitLimit)
+        #expect(TMDbClient.busyWait(response(retryAfter: nil)) == .seconds(1))
+        #expect(TMDbClient.busyWait(response(retryAfter: "soon")) == .seconds(1))
+    }
+
+    @Test func failsAKeywordsRequestTMDbFailsOrATurnedDownKey() async throws {
+        let tmdb = MockTMDbServer(movieKeywords: [7: ["softcore"]])
+        tmdb.answer("/3/movie/7/keywords", with: 500)
+        let key = try #require(TMDbKey(MockTMDbServer.sampleAPIKey))
+        let wrongKey = try #require(TMDbKey("ffffffffffffffffffffffffffffffff"))
+
+        await #expect(throws: TMDbError.serverError(statusCode: 500)) {
+            try await TMDbClient.mocked(tmdb).keywords(of: .movie(7), key: key)
+        }
+        await #expect(throws: TMDbError.invalidKey) {
+            try await TMDbClient.mocked(tmdb).keywords(of: .movie(7), key: wrongKey)
         }
     }
 

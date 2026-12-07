@@ -185,6 +185,16 @@ struct ShowRequestTests {
         #expect(asked.contains { $0.contains("includeItemTypes=Series") })
     }
 
+    @Test func leavesAdultContentOutOfRelated() async throws {
+        let server = makeSeerr()
+        let dark = try #require(server.shows.firstIndex { $0.id == 1 })
+        server.shows[dark].overview = "A town's secrets: an affair, a missing boy, and time travel."
+
+        let page = try await page(on: server)
+
+        #expect(page.page.similar.map(\.item.name) == ["Mr. Robot"])
+    }
+
     // MARK: Its panel
 
     @Test func opensItsSeasonsForSomeoneWhoMayOnlyAsk() async throws {

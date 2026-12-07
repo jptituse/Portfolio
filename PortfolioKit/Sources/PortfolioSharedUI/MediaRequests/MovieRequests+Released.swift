@@ -3,7 +3,8 @@ import PortfolioShared
 
 // Seerr suggests only movies out to watch at home (the owner's call): on digital or disc, not only in
 // theaters, which is when Radarr can usually find one to download. Search doesn't ask this, since
-// someone looking for a film by name may want to ask for it ahead.
+// someone looking for a film by name may want to ask for it ahead. Whether TMDb's keywords mark one adult
+// content is asked along with it (`MovieRequests+AdultContent.swift`).
 
 extension MovieRequests {
     /// What a movie's first release date says of whether it's out at home.
@@ -42,12 +43,15 @@ extension MovieRequests {
     /// details list a digital or disc release by now (`homeReleaseDate(of:)`, kept for each movie). Those
     /// are asked together, only for as many as could still make up `limit`, then for the next if some
     /// aren't out. One whose details can't be found out is left out this time, and asked again next time.
+    /// While the profile hides adult content, TMDb's keywords for each are asked along with them
+    /// (`checkKeywords(of:)`), and one they mark adult content is left out too, as is one whose words are.
     func released(_ movies: [MediaItem], limit: Int = .max, now: Date = .now) async -> [MediaItem] {
-        var candidates = movies.filter { Self.releaseCheck(premiering: $0.premiereDate, now: now) != .notOut }[...]
+        var candidates = movies.filter { !hidesWithoutAsking($0) && Self.releaseCheck(premiering: $0.premiereDate, now: now) != .notOut }[...]
         var kept: [MediaItem] = []
         while kept.count < limit, !candidates.isEmpty, !Task.isCancelled {
             let batch = candidates.prefix(limit - kept.count)
             candidates = candidates.dropFirst(batch.count)
+            async let keywordsChecked: Void = checkKeywords(of: Array(batch))
             let recent = batch.filter { Self.releaseCheck(premiering: $0.premiereDate, now: now) == .recent }
             let outAtHome = await withTaskGroup(of: (MediaItem.ID, Bool).self) { group in
                 for movie in recent {
@@ -59,7 +63,10 @@ extension MovieRequests {
                 }
                 return out
             }
-            kept += batch.filter { Self.releaseCheck(premiering: $0.premiereDate, now: now) == .out || outAtHome.contains($0.id) }
+            await keywordsChecked
+            kept += batch.filter { movie in
+                !hides(movie) && (Self.releaseCheck(premiering: movie.premiereDate, now: now) == .out || outAtHome.contains(movie.id))
+            }
         }
         return kept
     }

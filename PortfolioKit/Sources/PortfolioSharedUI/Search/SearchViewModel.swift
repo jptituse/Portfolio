@@ -28,7 +28,8 @@ import PortfolioSharedSeerrClient
 /// the profile has all of on the server never joins it either, and the server's own collection shows
 /// where its search found it; one it has some of is in the row, for the rest. Collections beyond the
 /// server stay in their row and filter, as movies and shows beyond it do, so Collections lists the
-/// server's own.
+/// server's own. While the profile hides adult content, what the service found that is, is left out as
+/// it's shown (`MovieRequestSearch.shown`), so turning that on or off shows at once.
 ///
 /// Each change to the text waits a moment for the next key (`typingPause`), then asks the server for
 /// the chosen filter, a newer search cancelling one on its way. What was found stays until the next
@@ -232,11 +233,12 @@ public final class SearchViewModel {
 
     /// What the request service found beyond the server, leaving out any the server found as well: one
     /// added to the server since the service last asked what's there. Matched by TMDb ID, a movie's
-    /// against movies' and a show's against shows', since TMDb numbers them apart.
+    /// against movies' and a show's against shows', since TMDb numbers them apart. What the service leaves
+    /// out as it's shown, such as adult content while the profile hides it, is left out as it is now.
     private var shownBeyondServer: [MediaItem] {
-        guard showsRequestServiceFindings else { return [] }
+        guard showsRequestServiceFindings, let requests else { return [] }
         let onServer = Set(foundOnServerBySearch.compactMap(TMDbTitle.init))
-        return foundBeyondServer.filter { TMDbTitle($0).map { !onServer.contains($0) } ?? true }
+        return requests.shown(foundBeyondServer.filter { TMDbTitle($0).map { !onServer.contains($0) } ?? true })
     }
 
     /// The titles on the server the request service found that the server's own search didn't, such as

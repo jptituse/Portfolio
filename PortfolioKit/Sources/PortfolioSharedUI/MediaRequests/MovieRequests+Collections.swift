@@ -14,14 +14,24 @@ extension MovieRequests {
     /// The collection as Seerr describes it, for its card and page, and its movies in release order: each
     /// the server's own item where the profile can see it there, matched by TMDb ID against the movies
     /// there as suggestions are, and asked for together, in one request; else Seerr's, with where asking
-    /// for it has got to. `updates` takes those on, and keeps the collection's movies, so where asking for
-    /// the collection has got to follows its movies as they're asked for anywhere
+    /// for it has got to, leaving out adult content while the profile hides it (`withoutAdultContent(_:)`),
+    /// as their own lists do. `updates` takes those on, and keeps the collection's movies as they're shown,
+    /// so where asking for the collection has got to follows its movies as they're asked for anywhere
     /// (`MediaRequestUpdates.record(collection:movies:)`).
     ///
     /// If the server can't say what it has, every movie is Seerr's.
     ///
     /// - Throws: a `SeerrError`, or `CancellationError` if the task is cancelled.
     func collection(_ collection: MediaItem) async throws -> (item: MediaItem, movies: [MediaItem]) {
+        let described = try await describe(collection)
+        return (described.item, withoutAdultContent(described.movies))
+    }
+
+    /// As `collection(_:)`, with every one of its movies, adult content too: noting whether every one
+    /// beyond the server is adult content (`noteAdultContent(ofCollection:movies:)`), by its words or
+    /// TMDb's keywords for it, asked first (`checkKeywords(of:)`), for `hides(_:)` to leave the collection
+    /// out while the profile hides it, rather than as one they have all of.
+    private func describe(_ collection: MediaItem) async throws -> (item: MediaItem, movies: [MediaItem]) {
         #if DEBUG
         if usesSampleRequests { return sampleCollection(collection) }
         #endif
@@ -34,7 +44,9 @@ extension MovieRequests {
             try await accounts.client.collection(tmdbID, genres: genres, session: session)
         }
         let movies = await withServerItems(found.movies, onServer: await serverIDs ?? [:])
-        updates.record(collection: found.item.id, movies: movies)
+        await checkKeywords(of: movies)
+        noteAdultContent(ofCollection: found.item.id, movies: movies)
+        updates.record(collection: found.item.id, movies: withoutAdultContent(movies))
         return (found.item, movies)
     }
 
@@ -50,14 +62,16 @@ extension MovieRequests {
     /// Of the collections Seerr found, in their order, those the profile doesn't have every movie of on
     /// the server (`isOwned(_:onServer:)`), each as Seerr describes it, with its genres, asked together,
     /// and with its movies, which `updates` keeps, so its posters say where asking for them has got to.
-    /// One Seerr can't describe is kept as it was found. None while Seerr isn't available.
+    /// One Seerr can't describe is kept as it was found. None while Seerr isn't available. Whether it has
+    /// them all goes by every movie of it, adult content too: one left out as that while the profile hides
+    /// it is left out where it's shown (`hides(_:)`), so turning the setting off shows it again.
     func collectionsBeyondServer(_ found: [MediaItem]) async -> [MediaItem] {
         guard isAvailable else { return [] }
         async let serverIDs = try? serverMovieIDs()
         let described = await withTaskGroup(of: (MediaItem.ID, (item: MediaItem, movies: [MediaItem])?).self) { group in
             for collection in found {
                 group.addTask {
-                    let described = try? await self.collection(collection)
+                    let described = try? await self.describe(collection)
                     return (collection.id, described)
                 }
             }
@@ -215,9 +229,10 @@ extension MovieRequests {
     }
 
     /// Of a collection's movies, as `updates` last recorded them (`collection(_:)`), those that can be
-    /// asked for now: not on the server, and never asked for, or declined. Nil until its movies are known.
+    /// asked for now: not on the server, never asked for, or declined, and not left out as adult content
+    /// (`withoutAdultContent(_:)`), as the setting is now. Nil until its movies are known.
     func requestableMovies(of collection: MediaItem) -> [MediaItem]? {
-        updates.movies(ofCollection: collection.id)?.filter { movie in
+        updates.movies(ofCollection: collection.id).map { withoutAdultContent($0) }?.filter { movie in
             guard !movie.isOnServer else { return false }
             let status = updates.status(for: movie) ?? .notRequested
             return status == .notRequested || status == .declined

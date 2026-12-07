@@ -79,6 +79,8 @@ extension SeerrAPI {
         /// "collection".
         let mediaType: String?
         let title: String
+        /// In its own language.
+        let originalTitle: String?
         let overview: String?
         let posterPath: String?
         let backdropPath: String?
@@ -130,6 +132,7 @@ extension MediaItem {
         self.init(
             id: Self.seerrCollectionID(tmdbID: collection.id),
             name: collection.title,
+            originalTitle: original(collection.originalTitle, of: collection.title),
             kind: .boxSet,
             overview: nonEmpty(collection.overview),
             images: tmdbImages(poster: collection.posterPath, backdrop: collection.backdropPath),

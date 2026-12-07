@@ -2,7 +2,8 @@ import Foundation
 import Observation
 
 /// One profile's own settings, kept in `UserDefaults` under the profile: what Home's banner shows, the
-/// streaming quality and languages to play in, skipping, and spoilers, and how each item played last.
+/// streaming quality and languages to play in, skipping, spoilers and Seerr, and how each item played
+/// last.
 /// What each affects reads it when it needs it.
 ///
 /// **How an item played last** is kept for its group, an episode's show, so changing it for one of the
@@ -58,6 +59,13 @@ public final class ProfilePreferences {
     public var usesSeerr: Bool {
         didSet { save(usesSeerr, Key.usesSeerr) }
     }
+    /// Whether the titles beyond the server that Seerr suggests and finds leave out adult content: those
+    /// whose name, overview or original title has one of Moonfin's keywords for it, or one of
+    /// Portfolio's own. What TMDb marks adult is left out either way. On unless the profile turns it off,
+    /// as Moonfin's NSFW Filter is.
+    public var hidesAdultContent: Bool {
+        didSet { save(hidesAdultContent, Key.hidesAdultContent) }
+    }
     /// The profile's own ratings of items, half a star to 5 stars in halves, by item. Kept on this
     /// device only.
     public private(set) var ratings: [String: Double] {
@@ -85,6 +93,7 @@ public final class ProfilePreferences {
         credits = load(Key.credits, or: .upNext)
         hidesSpoilers = load(Key.hidesSpoilers, or: false)
         usesSeerr = load(Key.usesSeerr, or: true)
+        hidesAdultContent = load(Key.hidesAdultContent, or: true)
         ratings = load(Key.ratings, or: [:])
     }
 
@@ -155,6 +164,7 @@ public final class ProfilePreferences {
         static let credits = "credits"
         static let hidesSpoilers = "hidesSpoilers"
         static let usesSeerr = "usesSeerr"
+        static let hidesAdultContent = "hidesAdultContent"
         static let ratings = "ratings"
         static let originalSubtitles = "originalSubtitles"
         static func item(_ id: String, _ setting: String) -> String { "items/\(id)/\(setting)" }

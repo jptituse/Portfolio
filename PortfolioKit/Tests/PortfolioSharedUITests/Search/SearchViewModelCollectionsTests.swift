@@ -187,4 +187,61 @@ struct SearchViewModelCollectionsTests {
 
         #expect(search.titlesBeyondServer.map(\.name).contains("The Matrix Collection"))
     }
+
+    // MARK: Adult content
+
+    /// Makes the movies with TMDb IDs `ids` adult content by their overviews.
+    func makeAdultContent(_ ids: [Int], on server: MockSeerrServer) throws {
+        for id in ids {
+            let index = try #require(server.movies.firstIndex { $0.id == id })
+            server.movies[index].overview = "A tale of seduction."
+        }
+    }
+
+    @Test func leavesOutACollectionEveryMovieOfWhichIsAdultContentAndShowsItAgainOnceTurnedOff() async throws {
+        let jellyfin = makeJellyfin()
+        let server = makeSeerr(jellyfin: jellyfin)
+        try makeAdultContent([603, 604, 605], on: server)
+        let (profile, search) = try await search(jellyfin: jellyfin, seerr: server)
+
+        await type("matrix", into: search)
+
+        #expect(search.titlesBeyondServer.isEmpty)
+        #expect(!search.filters.contains(.beyondServer))
+        // Its movies are left out of its own list too.
+        #expect(try await profile.movieRequests.collection(MediaItem(id: "seerr-collection-2344", name: "The Matrix Collection", kind: .boxSet, tmdbID: 2344, isOnServer: false)).movies.isEmpty)
+
+        profile.preferences?.hidesAdultContent = false
+
+        #expect(search.titlesBeyondServer.map(\.name) == ["The Matrix", "The Matrix Collection", "The Matrix Reloaded", "The Matrix Revolutions"])
+    }
+
+    @Test func leavesOutACollectionWhoseOnlyMoviesBeyondTheServerAreAdultContent() async throws {
+        let jellyfin = makeJellyfin()
+        let server = makeSeerr(jellyfin: jellyfin)
+        // The Dark Knight Rises, the one not on the server.
+        try makeAdultContent([49026], on: server)
+        let (profile, search) = try await search(jellyfin: jellyfin, seerr: server)
+
+        await type("dark knight", into: search)
+
+        // Nothing of it is left to ask for: the server's own movie still shows.
+        #expect(search.items.map(\.name) == ["The Dark Knight"])
+        #expect(search.titlesBeyondServer.isEmpty)
+
+        profile.preferences?.hidesAdultContent = false
+
+        #expect(search.titlesBeyondServer.map(\.name) == ["The Dark Knight Collection", "The Dark Knight Rises"])
+    }
+
+    @Test func leavesOutACollectionThatsAdultContentByItsName() async throws {
+        let jellyfin = makeJellyfin()
+        let server = makeSeerr(jellyfin: jellyfin)
+        server.collections[1].name = "The Matrix Erotica Collection"
+        let (_, search) = try await search(jellyfin: jellyfin, seerr: server)
+
+        await type("matrix", into: search)
+
+        #expect(search.titlesBeyondServer.map(\.name) == ["The Matrix", "The Matrix Reloaded", "The Matrix Revolutions"])
+    }
 }

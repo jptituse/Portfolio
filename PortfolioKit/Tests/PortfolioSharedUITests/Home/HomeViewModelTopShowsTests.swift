@@ -195,6 +195,32 @@ struct HomeViewModelTopShowsTests {
         #expect(names.count == HomeViewModel.topShowCount)
     }
 
+    @Test func passesOverSeerrsAdultContentForTheNextButNeverTheServersOwnShows() async throws {
+        // The server names The Bear "The Affair"; Pluribus is adult content by its overview, and Extra 2
+        // by its name.
+        let jellyfin = makeJellyfin()
+        let bear = try #require(jellyfin.items.firstIndex { $0.name == "The Bear" })
+        jellyfin.items[bear].name = "The Affair"
+        let server = makeSeerr(jellyfin: jellyfin)
+        let pluribus = try #require(server.shows.firstIndex { $0.id == 1 })
+        server.shows[pluribus].overview = "A seduction that spreads across the world."
+        let extra = try #require(server.shows.firstIndex { $0.id == 101 })
+        server.shows[extra].name = "Sex Education"
+        let (profile, home) = try await home(jellyfin: jellyfin, seerr: server)
+
+        await home.load()
+
+        // Still ten, reading on past them.
+        let top = try #require(topShows(in: home))
+        #expect(top.items.map(\.name) == ["Severance", "The Affair", "Partly There", "Extra 1"] + (3...8).map { "Extra \($0)" })
+        #expect(top.items.first { $0.name == "The Affair" }?.isOnServer == true)
+
+        // Turned off, they show as Home next loads.
+        profile.preferences?.hidesAdultContent = false
+        await home.load()
+        #expect(topShows(in: home)?.items.map(\.name) == ["Pluribus", "Severance", "The Affair", "Partly There", "Extra 1", "Sex Education"] + (3...6).map { "Extra \($0)" })
+    }
+
     @Test func goesOnToTheNextPageToMakeTen() async throws {
         let jellyfin = makeJellyfin()
         let server = makeSeerr(jellyfin: jellyfin, extra: 30)

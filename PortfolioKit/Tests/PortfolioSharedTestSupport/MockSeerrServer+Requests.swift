@@ -10,6 +10,8 @@ extension MockSeerrServer {
         /// Its TMDb ID, numbered apart from movies'.
         public var id: Int
         public var name: String
+        /// Its name as it first aired, in its own language, where that isn't `name`.
+        public var originalName: String?
         public var overview: String?
         public var posterPath: String?
         public var backdropPath: String?

@@ -205,6 +205,8 @@ extension SeerrAPI {
     struct ShowResult: Decodable {
         let id: Int
         let name: String
+        /// As it was first aired, in its own language.
+        let originalName: String?
         let overview: String?
         let posterPath: String?
         let backdropPath: String?
@@ -227,6 +229,8 @@ extension SeerrAPI {
     struct ShowDetails: Decodable {
         let id: Int
         let name: String
+        /// As it was first aired, in its own language.
+        let originalName: String?
         let overview: String?
         let posterPath: String?
         let backdropPath: String?

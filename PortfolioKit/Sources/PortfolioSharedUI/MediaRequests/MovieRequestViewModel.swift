@@ -82,12 +82,18 @@ public final class MovieRequestViewModel: Identifiable {
                 }
                 let found = try await requests.movie(card.item)
                 card.item = found.item
-                // The collection it's in, as its page names it: where asking for its movies has got to,
-                // so its poster says where asking for the collection has.
-                if let collection = found.details.collection {
-                    Task { _ = try? await requests.collection(collection) }
+                var details = found.details
+                // The collection it's in, as its page names it, unless it's left out as adult content:
+                // where asking for its movies has got to, so its poster says where asking for the
+                // collection has.
+                if let collection = details.collection {
+                    if requests.hides(collection) {
+                        details.collection = nil
+                    } else {
+                        Task { _ = try? await requests.collection(collection) }
+                    }
                 }
-                return found.details
+                return details
             },
             loadSimilar: { [requests] in await requests.suggestions(like: card.item, limit: MovieRequestViewModel.relatedCount) },
             images: requests.images,
@@ -289,9 +295,9 @@ public final class MovieRequestViewModel: Identifiable {
     }
 
     /// A collection's movies, with where asking for each has got to, for its panel: nil until its page
-    /// knows them.
+    /// knows them. Adult content is left out while the profile hides it, as on its page.
     private var movieChoices: MovieRequestOptionsViewModel.Movies? {
-        guard let movies = requests.updates.movies(ofCollection: card.item.id) else { return nil }
+        guard let movies = requests.updates.movies(ofCollection: card.item.id).map({ requests.withoutAdultContent($0) }) else { return nil }
         let statuses = Dictionary(movies.compactMap { movie in requests.updates.status(for: movie).map { (movie.id, $0) } }) { first, _ in first }
         return MovieRequestOptionsViewModel.Movies(all: movies, statuses: statuses)
     }

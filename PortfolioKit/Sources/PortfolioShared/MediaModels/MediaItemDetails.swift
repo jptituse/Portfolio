@@ -35,8 +35,8 @@ public struct MediaItemDetails: Hashable, Sendable {
     public let networks: [String]
     public let showStatus: ShowStatus?
     /// The collection it's part of, such as a series of films, as a poster shows it, where a source such
-    /// as The Movie Database says.
-    public let collection: MediaItem?
+    /// as The Movie Database says. A page can leave it out, as one hiding adult content does.
+    public var collection: MediaItem?
 
     public init(
         credits: [Credit] = [],

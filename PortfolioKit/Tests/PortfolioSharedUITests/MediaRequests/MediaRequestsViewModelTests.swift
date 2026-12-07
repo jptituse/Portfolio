@@ -187,6 +187,18 @@ struct MediaRequestsViewModelTests {
         #expect(section.message == nil)
     }
 
+    @Test func listsRequestsForAdultContentWhateverTheProfileHides() async throws {
+        let server = makeSeerr()
+        server.movies[0].overview = "A tale of seduction on a desert planet."
+        server.shows[0].name = "Severance: The Affair"
+        let (profile, section) = try await section(on: server)
+        #expect(profile.preferences?.hidesAdultContent == true)
+
+        await section.load()
+
+        #expect(section.requests.map(section.title(of:)) == ["Arrival", "Severance: The Affair", "Dune"])
+    }
+
     @Test func showsTheFilterFocusRestsOn() async throws {
         let server = makeSeerr(statuses: [2, 3, 1])
         let (_, section) = try await section(on: server)

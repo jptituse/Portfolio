@@ -222,6 +222,32 @@ struct HomeViewModelTopMoviesTests {
         #expect(pages == ["1", "2"])
     }
 
+    @Test func passesOverSeerrsAdultContentForTheNextButNeverTheServersOwnMovies() async throws {
+        // Contact (TMDb 3) is on the server as The Thomas Crown Affair, as Seerr names it too; Dune and
+        // Extra 2 are adult content by their overviews.
+        let jellyfin = makeJellyfin(items: [movie("The Thomas Crown Affair", tmdbID: 3)])
+        let server = makeSeerr(jellyfin: jellyfin)
+        for (id, overview) in [(2, "A tale of seduction on a desert planet."), (101, "Full of nudity.")] {
+            let index = try #require(server.movies.firstIndex { $0.id == id })
+            server.movies[index].overview = overview
+        }
+        let contact = try #require(server.movies.firstIndex { $0.id == 3 })
+        server.movies[contact].title = "The Thomas Crown Affair"
+        let (profile, home) = try await home(jellyfin: jellyfin, seerr: server)
+
+        await home.load()
+
+        // Still ten, reading on past them.
+        let top = try #require(topMovies(in: home))
+        #expect(top.items.map(\.name) == ["Arrival", "The Thomas Crown Affair", "Heat", "Extra 1"] + (3...8).map { "Extra \($0)" })
+        #expect(top.items.first { $0.name == "The Thomas Crown Affair" }?.isOnServer == true)
+
+        // Turned off, they show as Home next loads.
+        profile.preferences?.hidesAdultContent = false
+        await home.load()
+        #expect(topMovies(in: home)?.items.map(\.name) == ["Dune", "Arrival", "The Thomas Crown Affair", "Heat"] + (1...6).map { "Extra \($0)" })
+    }
+
     @Test func goesOnToTheNextPageToMakeTen() async throws {
         let jellyfin = makeJellyfin()
         let server = makeSeerr(jellyfin: jellyfin, extra: 30)

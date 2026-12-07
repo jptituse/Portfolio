@@ -12,8 +12,10 @@ extension MovieRequests {
     /// on: TMDb's recommendations for it, then its similar shows. They're matched by TMDb ID against the
     /// shows the profile can see on the server, and Seerr leaves out those it has all of on its own media
     /// server, and those it has blocklisted. Only shows that have started airing are suggested, as only
-    /// movies out are. None while Seerr isn't available, for a show without a TMDb ID, or if Seerr or the
-    /// server can't say. A show's own page lists them as Related.
+    /// movies out are, leaving out adult content while the profile hides it, by its words and TMDb's
+    /// keywords for it (`withoutAdultContentAsking(about:)`).
+    /// None while Seerr isn't available, for a show without a TMDb ID, or if Seerr or the server can't
+    /// say. A show's own page lists them as Related.
     func suggestions(likeShow show: MediaItem, limit: Int, now: Date = .now) async -> [MediaItem] {
         guard isAvailable, show.kind == .series, let tmdbID = show.tmdbID else { return [] }
         async let onServer = try? serverShowIDs()
@@ -21,7 +23,8 @@ extension MovieRequests {
             try await accounts.client.suggestedShows(like: tmdbID, session: session)
         }
         guard let suggested, let onServer = await onServer else { return [] }
-        return recorded(Self.leavingOut(Set(onServer.values), from: aired(suggested, now: now), limit: limit))
+        let offered = Self.leavingOut(Set(onServer.values), from: aired(suggested, now: now), limit: .max)
+        return recorded(Array(await withoutAdultContentAsking(about: offered).prefix(limit)))
     }
 
     /// Of `shows`, Seerr's beyond the server that it would offer (`SeerrAPI.ShowResult.isOffered`), in

@@ -645,6 +645,10 @@ extension SettingsViewModel {
                     "usesSeerr", "Seerr", isOn: profilePreferences?.usesSeerr ?? true,
                     description: "Suggests movies that aren’t on \(session.server.name), in Home’s rows, and lets you request them. Off, you stay signed in."
                 ) { [profilePreferences] in profilePreferences?.usesSeerr = $0 },
+                setting(
+                    "hidesAdultContent", "Hide Adult Content", isOn: profilePreferences?.hidesAdultContent ?? true,
+                    description: Self.adultContentDescription(server: session.server.name)
+                ) { [profilePreferences] in profilePreferences?.hidesAdultContent = $0 },
             ])),
         ]
         if let connected {
@@ -673,6 +677,12 @@ extension SettingsViewModel {
                 ?? "Seerr suggests movies that aren’t on \(session.server.name), and requests them for you. Connect it by its address.",
             sections: sections
         )
+    }
+
+    /// What Hide Adult Content hides: the keywords, in a few words, wherever Seerr's titles show, and
+    /// never what's on the server.
+    static func adultContentDescription(server: String) -> String {
+        "Hides titles that aren’t on \(server) whose name or overview mentions sex, nudity, porn, prostitutes, strippers, an affair or the like, wherever Seerr suggests or finds them. Nothing on \(server) is hidden."
     }
 
     static func seerrAddressDescription(server: String) -> String {
