@@ -26,6 +26,14 @@ public struct MediaItemDetails: Hashable, Sendable {
     /// When it first came out to watch at home, on digital or disc, anywhere, where a source such as The
     /// Movie Database says: a movie still only in theaters has none, or one to come.
     public let homeReleaseDate: Date?
+    /// A show's seasons, in order, where a source such as The Movie Database lists them, for a show
+    /// beyond the server, whose seasons can be asked for: none for a show on it, whose page lists its
+    /// episodes.
+    public let seasons: [ShowSeason]
+    /// The networks a show airs on, and where it is in its run, where a source such as The Movie
+    /// Database says.
+    public let networks: [String]
+    public let showStatus: ShowStatus?
 
     public init(
         credits: [Credit] = [],
@@ -39,7 +47,10 @@ public struct MediaItemDetails: Hashable, Sendable {
         spokenLanguages: [String] = [],
         budget: Int? = nil,
         revenue: Int? = nil,
-        homeReleaseDate: Date? = nil
+        homeReleaseDate: Date? = nil,
+        seasons: [ShowSeason] = [],
+        networks: [String] = [],
+        showStatus: ShowStatus? = nil
     ) {
         self.credits = credits
         self.studios = studios
@@ -53,5 +64,8 @@ public struct MediaItemDetails: Hashable, Sendable {
         self.budget = budget
         self.revenue = revenue
         self.homeReleaseDate = homeReleaseDate
+        self.seasons = seasons
+        self.networks = networks
+        self.showStatus = showStatus
     }
 }

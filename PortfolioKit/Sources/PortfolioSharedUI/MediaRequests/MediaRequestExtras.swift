@@ -35,6 +35,11 @@ extension MediaRequest {
     /// The seasons asked for, with runs of them together: "Season 2", "Seasons 1–3 and 5". Nil for a
     /// movie.
     var seasonsLabel: String? {
+        Self.seasonsLabel(seasons)
+    }
+
+    /// `seasons`, with runs of them together: "Season 2", "Seasons 1–3 and 5". Nil for none.
+    static func seasonsLabel(_ seasons: [Int]) -> String? {
         guard !seasons.isEmpty else { return nil }
         var runs: [ClosedRange<Int>] = []
         for season in seasons.sorted() {
@@ -46,7 +51,7 @@ extension MediaRequest {
         }
         let numbers = runs.map { $0.count == 1 ? String($0.lowerBound) : "\($0.lowerBound)–\($0.upperBound)" }
             .formatted(.list(type: .and))
-        return seasons.count == 1 ? String(localized: "Season \(numbers)") : String(localized: "Seasons \(numbers)")
+        return Set(seasons).count == 1 ? String(localized: "Season \(numbers)") : String(localized: "Seasons \(numbers)")
     }
 
     /// The seasons asked for, and whether it's for 4K: "Seasons 1–2 · 4K". Nil for a movie in HD.
@@ -82,6 +87,22 @@ extension MediaRequest {
         case .partiallyAvailable: String(localized: "Partially Available")
         case .available: String(localized: "Available")
         case .notRequested: nil
+        }
+    }
+}
+
+extension MediaRequest.Status {
+    /// Where asking for one of a show's seasons has got to, in Seerr's words for it: "Not Requested",
+    /// "Pending", "Approved", "Downloading · 40%", "Partially Available", "Available".
+    var seasonStatusName: String {
+        switch self {
+        case .notRequested, .declined: String(localized: "Not Requested")
+        case .requested: String(localized: "Pending")
+        case .approved: String(localized: "Approved")
+        case .downloading(let progress):
+            String(localized: "Downloading · \(progress.formatted(.percent.precision(.fractionLength(0))))")
+        case .partiallyAvailable: String(localized: "Partially Available")
+        case .available: String(localized: "Available")
         }
     }
 }

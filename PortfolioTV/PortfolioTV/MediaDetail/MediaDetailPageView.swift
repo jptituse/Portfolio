@@ -17,11 +17,12 @@ import SwiftUI
 /// Information opens its own page over this one. Someone in the cast and crew opens their page over it,
 /// and Back from there lands on them again.
 ///
-/// A movie beyond the server, which Seerr suggested, has the same page below its full-screen card,
-/// filled from Seerr (`MovieRequestViewModel.page`), with its card's Request and Information in place of
-/// a card's actions (`request`): its people aren't on the server, so they open nothing, and a movie in
-/// its Related row, beyond the server too, grows to full screen as any, its Information opening its own
-/// page.
+/// A movie or a show beyond the server, which Seerr suggested, has the same page below its full-screen
+/// card, filled from Seerr (`MovieRequestViewModel.page`), with its card's Request and Information in
+/// place of a card's actions (`request`): its people aren't on the server, so they open nothing, and a
+/// title in its Related row, beyond the server too, grows to full screen as any, its Information opening
+/// its own page. A show's seasons come first, where its episodes would be, each saying where asking for
+/// it has got to.
 struct MediaDetailPageView: View {
     let viewModel: MediaDetailViewModel
     /// Whether it shows, rather than built ahead, hidden.
@@ -258,6 +259,9 @@ struct MediaDetailPageView: View {
         VStack(alignment: .leading, spacing: Metrics.sectionSpacing) {
             Logo(viewModel: viewModel, scroll: scroll)
                 .frame(maxWidth: .infinity)
+            if !viewModel.requestSeasons.isEmpty {
+                requestSeasons
+            }
             if !viewModel.episodes.isEmpty {
                 MediaDetailEpisodesView(viewModel: viewModel, focus: $focus) { card in
                     onPlay(card.item, card.playStart, nil)
@@ -340,6 +344,42 @@ struct MediaDetailPageView: View {
         // "Request Movie", "Requested", "Downloading" and the like, for a movie beyond the server, as its
         // poster says.
         .accessibilityValue(card.requestLabel ?? "")
+    }
+
+    /// A show beyond the server's seasons, where its episodes would be: each a tile, in About's style,
+    /// saying how many episodes it has, when it first aired and where asking for it has got to, with its
+    /// posters' indicator while that's on its way. Request asks for them.
+    private var requestSeasons: some View {
+        row("Seasons") {
+            ForEach(viewModel.requestSeasons) { season in
+                Button {} label: {
+                    VStack(alignment: .leading, spacing: Metrics.tileTextSpacing) {
+                        Text(season.name)
+                            .font(.headline)
+                        Text(season.detail)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer(minLength: 0)
+                        HStack(spacing: Metrics.seasonStatusSpacing) {
+                            if let indicator = season.indicator {
+                                MediaRequestIndicatorView(indicator)
+                                    .frame(width: Metrics.seasonIndicatorSize, height: Metrics.seasonIndicatorSize)
+                            } else if season.isThere {
+                                MediaRequestIndicatorView.symbol("checkmark.circle")
+                                    .frame(width: Metrics.seasonIndicatorSize, height: Metrics.seasonIndicatorSize)
+                            }
+                            Text(season.statusName)
+                                .font(.caption)
+                        }
+                    }
+                    .frame(width: Metrics.seasonTileSize.width, height: Metrics.seasonTileSize.height, alignment: .topLeading)
+                }
+                .buttonStyle(TileButtonStyle())
+                .focused($focus, equals: .requestSeason(season.id))
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("detail.requestSeason")
+            }
+        }
     }
 
     /// The overview, then the scores.
@@ -447,8 +487,9 @@ struct MediaDetailPageView: View {
     }
 
     /// The first thing in the sections focus can go to: on a show's page or an episode's, where the user
-    /// is in the show.
+    /// is in the show; on a show's beyond the server, its first season.
     private var firstSection: MediaDetailFocus? {
+        if let season = viewModel.requestSeasons.first { return .requestSeason(season.id) }
         if let episode = viewModel.startingEpisodeID { return .episode(episode) }
         if let person = viewModel.people.first { return .person(person.id) }
         if let similar = viewModel.similar.first { return .similar(similar.item.id) }
@@ -500,6 +541,8 @@ enum MediaDetailFocus: Hashable {
     case episode(MediaItem.ID)
     /// An episode's text, which opens its page.
     case episodeInfo(MediaItem.ID)
+    /// A season of a show beyond the server, by its number.
+    case requestSeason(Int)
     case person(String)
     case similar(MediaItem.ID)
     /// A similar item's card's actions, once it's full screen.

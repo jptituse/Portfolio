@@ -163,8 +163,8 @@ enum SeerrAPI {
         let profilePath: String?
     }
 
-    /// `MediaInfo`: Seerr's own record of a movie, once anyone has asked for it or Seerr has seen it on
-    /// its media server.
+    /// `MediaInfo`: Seerr's own record of a movie or a show, once anyone has asked for it or Seerr has
+    /// seen it on its media server.
     struct MediaInfo: Decodable {
         /// `MediaStatus`. The spec lists 1 to 6, ending with DELETED; Seerr's server
         /// (`server/constants/media.ts`) has 1 UNKNOWN, 2 PENDING, 3 PROCESSING,
@@ -184,6 +184,9 @@ enum SeerrAPI {
         let downloadStatus4k: [Download]?
         /// Its TMDb ID, which a request's media carries.
         let tmdbId: Int?
+        /// A show's seasons Seerr has a record of, each with its own status and 4K status: in a show's
+        /// details (`Media.seasons`, loaded with it), not in a list. The spec leaves them out.
+        let seasons: [Season]?
 
         static let pending = 2
         static let processing = 3
@@ -206,6 +209,12 @@ enum SeerrAPI {
             Self.progress(of: is4K ? downloadStatus4k : downloadStatus)
         }
 
+        /// How much of what's downloading for one season of a show, in one version, has arrived, as
+        /// `downloadProgress(is4K:)`: nil while nothing's downloading for it.
+        func downloadProgress(season: Int, is4K: Bool) -> Double? {
+            Self.progress(of: (is4K ? downloadStatus4k : downloadStatus)?.filter { $0.episode?.seasonNumber == season })
+        }
+
         private static func progress(of downloads: [Download]?) -> Double? {
             guard let downloads, !downloads.isEmpty else { return nil }
             let sizes = downloads.map { max($0.size ?? 0, 0) }
@@ -216,11 +225,25 @@ enum SeerrAPI {
         }
     }
 
-    /// `DownloadingItem` (`server/lib/downloadtracker.ts`): one download in Radarr's queue.
+    /// `DownloadingItem` (`server/lib/downloadtracker.ts`): one download in Radarr's or Sonarr's queue.
     struct Download: Decodable {
         /// In bytes: all of it, and what's still to arrive.
         let size: Double?
         let sizeLeft: Double?
+        /// For a show, the episode it is, which says its season.
+        let episode: Episode?
+
+        struct Episode: Decodable {
+            let seasonNumber: Int?
+        }
+    }
+
+    /// `Season` (`server/entity/Season.ts`): Seerr's record of one of a show's seasons, with its
+    /// `MediaStatus` and that of its 4K version.
+    struct Season: Decodable {
+        let seasonNumber: Int
+        let status: Int?
+        let status4k: Int?
     }
 
     /// `MediaRequest`.
@@ -293,25 +316,31 @@ enum SeerrAPI {
         }
     }
 
-    /// `GET /service/radarr`'s `ServiceCommonServer`, and the `server` of `/service/radarr/{id}`: a Radarr
-    /// server Seerr sends movie requests to, without what Seerr keeps secret, such as its API key. The
-    /// spec calls it `RadarrSettings`; the server sends only these.
-    struct RadarrServer: Decodable {
+    /// `GET /service/radarr`'s and `/service/sonarr`'s `ServiceCommonServer`, and the `server` of
+    /// `/service/{kind}/{id}`: a Radarr or Sonarr server Seerr sends requests to, without what Seerr keeps
+    /// secret, such as its API key. The spec calls it `RadarrSettings` or `SonarrSettings`; the server
+    /// sends only these, a Sonarr's with its language and anime defaults.
+    struct ServarrServer: Decodable {
         let id: Int
         let name: String?
         let is4k: Bool?
         let isDefault: Bool?
         let activeProfileId: Int?
         let activeDirectory: String?
+        let activeLanguageProfileId: Int?
+        let activeAnimeProfileId: Int?
+        let activeAnimeDirectory: String?
+        let activeAnimeLanguageProfileId: Int?
     }
 
-    /// `GET /service/radarr/{id}`'s `ServiceCommonServerWithDetails`: the server, with its quality
-    /// profiles and root folders, as Radarr lists them. The spec leaves out `rootFolders`; the server
-    /// sends them.
-    struct RadarrServerDetails: Decodable {
-        let server: RadarrServer
+    /// `GET /service/{radarr|sonarr}/{id}`'s `ServiceCommonServerWithDetails`: the server, with its quality
+    /// profiles and root folders, as Radarr or Sonarr lists them, and a Sonarr's language profiles, null
+    /// from Sonarr 4 on, which has none. The spec leaves out `rootFolders`; the server sends them.
+    struct ServarrServerDetails: Decodable {
+        let server: ServarrServer
         let profiles: [Profile]?
         let rootFolders: [RootFolder]?
+        let languageProfiles: [Profile]?
 
         struct Profile: Decodable {
             let id: Int

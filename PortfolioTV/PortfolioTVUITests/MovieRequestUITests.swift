@@ -29,22 +29,6 @@ final class MovieRequestUITests: PortfolioUITestCase {
         app.descendants(matching: .any).matching(identifier: "platter.requestActions").firstMatch
     }
 
-    /// Request's panel of choices.
-    var requestOptions: XCUIElement {
-        app.descendants(matching: .any)["request.options"]
-    }
-
-    /// The row of Request's panel with `title` in its label, which a submenu's row follows with what's
-    /// chosen in it.
-    func optionsRow(_ title: String) -> XCUIElement {
-        requestOptions.buttons.matching(NSPredicate(format: "label CONTAINS %@", title)).firstMatch
-    }
-
-    /// Request, the button at the bottom of its panel, under whichever of its menus is open.
-    var optionsRequest: XCUIElement {
-        requestOptions.buttons["menu.footer"]
-    }
-
     /// Opens `title`'s row on it, then grows its platter to full screen.
     func showSuggestionAtFullScreen(_ title: String = "Sample Suggestion 1") {
         focus(recommendedPoster(title), moving: .down, orElse: .right)

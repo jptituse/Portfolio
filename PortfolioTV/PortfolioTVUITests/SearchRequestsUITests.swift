@@ -1,13 +1,14 @@
 import XCTest
 
 /// Search's titles beyond the server, with the Siri Remote. The sample session's server doesn't exist and
-/// no Seerr is connected, so a debug launch value has Search find sample movies beyond the server for
-/// anything typed, as Seerr would, and sample movies on the server its own search missed, which make up
-/// the grid, beside why the server couldn't be searched. A movie beyond the server grows to full screen
-/// as any, with Request and Information in place of a card's actions.
+/// no Seerr is connected, so a debug launch value has Search find sample movies and a sample show beyond
+/// the server for anything typed, as Seerr would, and sample movies on the server its own search missed,
+/// which make up the grid, beside why the server couldn't be searched. A title beyond the server grows to
+/// full screen as any, with Request and Information in place of a card's actions; another has Request go
+/// to a Seerr made believe, which offers an admin's choices, a show's seasons among them.
 final class SearchRequestsUITests: PortfolioUITestCase {
     override var launchEnvironment: [String: String] {
-        ["PORTFOLIO_SAMPLE_SEERR_SEARCH": "1"]
+        ["PORTFOLIO_SAMPLE_SEERR_SEARCH": "1", "PORTFOLIO_SAMPLE_REQUESTS": "1"]
     }
 
     /// The title of one of the rows below Top Results' grid, apart from a filter's, which can read the same.
@@ -73,5 +74,39 @@ final class SearchRequestsUITests: PortfolioUITestCase {
         press(.menu)
         XCTAssertTrue(requestActions.waitForNonExistence(timeout: 5), "Back didn't shrink it")
         XCTAssertTrue(waitForFocus(movie), "Back didn't land on the movie")
+    }
+
+    @MainActor
+    func testAShowGrowsToFullScreenAndItsRequestOffersItsSeasons() throws {
+        search(for: "sample")
+        let show = searchPoster("Sample Show Suggestion")
+        XCTAssertTrue(show.waitForExistence(timeout: 5), "The show didn't join their row")
+        XCTAssertEqual(show.value as? String, "Request Episodes", "The show isn't labeled to ask for more of it")
+        // Among the movies, as Seerr found them.
+        XCTAssertLessThan(searchPoster("Sample Suggestion 1").frame.maxX, show.frame.minX, "The show isn't where Seerr found it")
+        XCTAssertLessThan(show.frame.maxX, searchPoster("Sample Suggestion 2").frame.minX, "The show isn't where Seerr found it")
+        focus(show, moving: .down, orElse: .right)
+
+        // It grows to full screen, as a movie beyond the server does, Request asking for more of it.
+        press(.select)
+        XCTAssertTrue(requestActions.waitForExistence(timeout: 5), "Selecting the show didn't grow it to full screen")
+        XCTAssertTrue(focusedAction("Request More").waitForExistence(timeout: 5), "Request didn't take focus")
+        XCTAssertFalse(fullScreenDetail.exists, "The poster grew to full screen with a card's actions")
+
+        // Request opens its choices, on Request, with every season not asked for yet but the specials.
+        press(.select)
+        XCTAssertTrue(requestOptions.waitForExistence(timeout: 5), "Request didn't open its choices")
+        XCTAssertTrue(waitForFocus(optionsRequest), "Focus didn't move into the choices, on Request")
+        XCTAssertEqual(optionsRequest.label, "Request 1 Season", "Request doesn't say how many seasons it asks for")
+        XCTAssertTrue(seasonsRow.exists, "The show's choices don't offer its seasons")
+        XCTAssertTrue(seasonsRow.label.contains("Season 3"), "Seasons doesn't say what's picked: \(seasonsRow.label)")
+
+        // Menu closes them without asking, then shrinks the card back onto the show's poster.
+        press(.menu)
+        XCTAssertTrue(requestOptions.waitForNonExistence(timeout: 5), "Menu didn't close the choices")
+        XCTAssertTrue(focusedAction("Request More").waitForExistence(timeout: 5), "Focus didn't go back to Request")
+        press(.menu)
+        XCTAssertTrue(requestActions.waitForNonExistence(timeout: 5), "Back didn't shrink it")
+        XCTAssertTrue(waitForFocus(show), "Back didn't land on the show")
     }
 }

@@ -167,10 +167,22 @@ extension JellyfinServerClient {
     ///
     /// - Throws: as `recentlyAdded(for:in:limit:)`.
     public func movieTMDbIDs(for session: UserSession) async throws -> [MediaItem.ID: Int] {
+        try await tmdbIDs(of: .movie, for: session)
+    }
+
+    /// The TMDb IDs of the shows the user can see on the server, by each show's identifier here, as
+    /// `movieTMDbIDs(for:)`.
+    ///
+    /// - Throws: as `recentlyAdded(for:in:limit:)`.
+    public func showTMDbIDs(for session: UserSession) async throws -> [MediaItem.ID: Int] {
+        try await tmdbIDs(of: .series, for: session)
+    }
+
+    private func tmdbIDs(of kind: BaseItemKind, for session: UserSession) async throws -> [MediaItem.ID: Int] {
         var parameters = Paths.GetItemsParameters()
         parameters.userID = session.user.id
         parameters.isRecursive = true
-        parameters.includeItemTypes = [.movie]
+        parameters.includeItemTypes = [kind]
         parameters.hasTmdbID = true
         parameters.fields = [.providerIDs]
         parameters.enableImages = false
@@ -180,9 +192,9 @@ extension JellyfinServerClient {
             try await makeClient(url: session.server.url, accessToken: session.accessToken)
                 .send(Paths.getItems(parameters: parameters)).value
         }
-        return (result.items ?? []).reduce(into: [:]) { movies, movie in
-            guard let id = movie.id, let tmdbID = tmdbProviderID(in: movie.providerIDs) else { return }
-            movies[id] = tmdbID
+        return (result.items ?? []).reduce(into: [:]) { found, item in
+            guard let id = item.id, let tmdbID = tmdbProviderID(in: item.providerIDs) else { return }
+            found[id] = tmdbID
         }
     }
 

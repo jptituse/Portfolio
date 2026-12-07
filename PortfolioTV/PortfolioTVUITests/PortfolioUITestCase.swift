@@ -104,6 +104,35 @@ class PortfolioUITestCase: XCTestCase {
         app.descendants(matching: .any).matching(identifier: "request.actions").firstMatch
     }
 
+    /// Request's panel of choices, for a movie or a show beyond the server.
+    var requestOptions: XCUIElement {
+        app.descendants(matching: .any)["request.options"]
+    }
+
+    /// The row of Request's panel with `title` in its label, which a submenu's row follows with what's
+    /// chosen in it, and a season with how many episodes it has or where asking for it has got to.
+    func optionsRow(_ title: String) -> XCUIElement {
+        requestOptions.buttons.matching(NSPredicate(format: "label CONTAINS %@", title)).firstMatch
+    }
+
+    /// Request, the button at the bottom of its panel, under whichever of its menus is open.
+    var optionsRequest: XCUIElement {
+        requestOptions.buttons["menu.footer"]
+    }
+
+    /// Whether a row of Request's panel that can be picked becomes picked, or unpicked, within a few
+    /// seconds.
+    func waitForSelection(of row: XCUIElement, is selected: Bool) -> Bool {
+        let picked = expectation(for: NSPredicate(format: "isSelected == %@", NSNumber(value: selected)), evaluatedWith: row)
+        return XCTWaiter.wait(for: [picked], timeout: 5) == .completed
+    }
+
+    /// A show's Request panel's Seasons row, labeled with the seasons picked: Request's own label can name
+    /// seasons too.
+    var seasonsRow: XCUIElement {
+        requestOptions.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Seasons")).firstMatch
+    }
+
     /// The button with focus, if it's labeled `label`, such as Request's title or Information: there can
     /// be several of each, on a full-screen card and its page and hidden on platters.
     func focusedAction(_ label: String) -> XCUIElement {

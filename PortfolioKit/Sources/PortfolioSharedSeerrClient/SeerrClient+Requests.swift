@@ -204,38 +204,10 @@ extension SeerrAPI {
         let results: Int?
     }
 
-    /// `SeasonRequest`: a season a request for a show asks for.
+    /// `SeasonRequest`: a season a request for a show asks for, with the request's status for it.
     struct SeasonRequest: Decodable {
         let seasonNumber: Int
-    }
-
-    /// `TvDetails`, of `GET /tv/{tvId}`, as far as a card shows a show.
-    struct ShowDetails: Decodable {
-        let id: Int
-        let name: String
-        let overview: String?
-        let posterPath: String?
-        let backdropPath: String?
-        /// "2008-01-20", or empty.
-        let firstAirDate: String?
-        let voteAverage: Double?
-        let genres: [Named]?
-        let contentRatings: ContentRatings?
-
-        /// TMDb's content ratings, by country.
-        struct ContentRatings: Decodable {
-            let results: [Rating]?
-        }
-
-        struct Rating: Decodable {
-            let country: String
-            let rating: String?
-
-            enum CodingKeys: String, CodingKey {
-                case country = "iso_3166_1"
-                case rating
-            }
-        }
+        let status: Int?
     }
 
     /// What a request asks for: a movie or a show, by its TMDb ID, which are numbered apart.
@@ -285,45 +257,6 @@ extension MediaRequest {
             is4K: request.is4k ?? false
         )
     }
-}
-
-extension MediaItem {
-    /// The identifier a show from Seerr has here: its TMDb ID, kept apart from any server's identifiers
-    /// and from movies', which TMDb numbers separately.
-    static func seerrShowID(tmdbID: Int) -> String {
-        "seerr-tv-\(tmdbID)"
-    }
-
-    /// A show as its details describe it, as a card shows it.
-    ///
-    /// - Parameter region: the country whose content rating it shows, as an ISO 3166-1 code, falling
-    ///   back on the US's.
-    init(_ show: SeerrAPI.ShowDetails, region: String?) {
-        self.init(
-            id: Self.seerrShowID(tmdbID: show.id),
-            name: show.name,
-            kind: .series,
-            overview: nonEmpty(show.overview),
-            productionYear: year(of: show.firstAirDate),
-            officialRating: certification(of: show, in: region),
-            communityRating: rating(show.voteAverage),
-            genres: (show.genres ?? []).compactMap(\.name),
-            images: tmdbImages(poster: show.posterPath, backdrop: show.backdropPath),
-            primaryImageAspectRatio: tmdbPosterAspectRatio,
-            premiereDate: day(of: show.firstAirDate),
-            tmdbID: show.id,
-            isOnServer: false
-        )
-    }
-}
-
-/// The content rating a show was given in `region`, else in the US.
-private func certification(of show: SeerrAPI.ShowDetails, in region: String?) -> String? {
-    let ratings = show.contentRatings?.results ?? []
-    for country in [region, "US"].compactMap({ $0?.uppercased() }) {
-        if let given = ratings.first(where: { $0.country.uppercased() == country }).flatMap({ nonEmpty($0.rating) }) { return given }
-    }
-    return nil
 }
 
 /// One of Seerr's times, "2020-09-12T10:00:27.000Z".

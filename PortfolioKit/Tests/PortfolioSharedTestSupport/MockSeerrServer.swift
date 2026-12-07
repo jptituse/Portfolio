@@ -105,6 +105,8 @@ public final class MockSeerrServer: Sendable {
         public var serverID: Int?
         public var profileID: Int?
         public var rootFolder: String?
+        /// For a show, the Sonarr language profile asked for, as Seerr kept it.
+        public var languageProfileID: Int?
         /// "movie" or "tv".
         public var mediaType = "movie"
         /// For a show, the seasons asked for.
@@ -162,6 +164,9 @@ public final class MockSeerrServer: Sendable {
     /// the requests made: see `MockSeerrServer+RequestOptions.swift`.
     let permissionStore = Mutex<[String: Int]>([:])
     let radarrStore = Mutex<[RadarrServer]>([])
+    /// Seerr's Sonarr servers, and how it takes a show's seasons: see `MockSeerrServer+Shows.swift`.
+    let sonarrStore = Mutex<[SonarrServer]>([])
+    let seasonSettingsStore = Mutex((partialRequests: true, specialEpisodes: false))
     let failsToListServersStore = Mutex(false)
     let requestBodyStore = Mutex<[Data]>([])
     /// Seerr's users, by Jellyfin username: their Seerr IDs.
@@ -291,6 +296,9 @@ public final class MockSeerrServer: Sendable {
         switch (method, route) {
         case ("GET", "status"):
             return Response(status: 200, json: ["version": version, "commitTag": "v\(version)"])
+        case ("GET", "settings/public"):
+            // Anyone may read it, signed in or not.
+            return Response(status: 200, json: publicSettingsJSON())
         case ("POST", "auth/jellyfin/quickconnect/initiate"):
             guard supportsQuickConnect else { return Response(status: 404, json: ["message": "not found"]) }
             guard let started = jellyfin?.startQuickConnect() else {
@@ -368,6 +376,14 @@ public final class MockSeerrServer: Sendable {
             return decide(parts[1], parts[2], by: user)
         case ("GET", "tv", 2):
             return showDetails(parts[1])
+        case ("GET", "tv", 3) where ["recommendations", "similar"].contains(parts[2]):
+            return relatedShows(parts[1], parts[2])
+        case ("GET", "tv", 3) where parts[2] == "ratings":
+            return showRatings(parts[1])
+        case ("GET", "service", 2) where parts[1] == "sonarr":
+            return listSonarrServers()
+        case ("GET", "service", 3) where parts[1] == "sonarr":
+            return sonarrServerDetails(parts[2])
         case ("GET", "request", 2):
             guard let found = movieRequests.first(where: { String($0.id) == parts[1] }) else {
                 return Response(status: 404, json: ["message": "Request not found."])
@@ -402,6 +418,7 @@ public final class MockSeerrServer: Sendable {
         let data = request.bodyData
         if let data { requestBodyStore.withLock { $0.append(data) } }
         let body = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        if let body, body["mediaType"] as? String == "tv" { return makeShowRequest(body, by: user) }
         guard let body, body["mediaType"] as? String == "movie", let tmdbID = body["mediaId"] as? Int,
             let index = movies.firstIndex(where: { $0.id == tmdbID }) else {
             return Response(status: 500, json: ["message": "Unable to request."])
@@ -566,9 +583,10 @@ public final class MockSeerrServer: Sendable {
     }
 
     func requestJSON(_ request: MovieRequest) -> [String: Any] {
-        // A movie's media is Seerr's record of it, with what's downloading for it.
+        // A movie's media is Seerr's record of it, with what's downloading for it; a show's, with its seasons.
         let movie = request.mediaType == "movie" ? movies.first { $0.id == request.tmdbID } : nil
-        var media = movie.map { mediaInfoJSON($0) } ?? ["id": request.tmdbID, "tmdbId": request.tmdbID, "status": 1]
+        let show = request.mediaType == "tv" ? shows.first { $0.id == request.tmdbID } : nil
+        var media = movie.map { mediaInfoJSON($0) } ?? show.map { showMediaInfoJSON($0) } ?? ["id": request.tmdbID, "tmdbId": request.tmdbID, "status": 1]
         media["mediaType"] = request.mediaType
         let createdAt = request.createdAt.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
         var json: [String: Any] = [

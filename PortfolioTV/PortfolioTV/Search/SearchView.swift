@@ -301,7 +301,8 @@ struct SearchView: View {
             .environment(\.viewState, .root)
             .accessibilityIdentifier("search.poster")
             .accessibilityLabel(card.item.name)
-            // "Request Movie", "Requested" and the like, for a movie beyond the server, as its poster says.
+            // "Request Movie", "Request Show", "Requested" and the like, for a title beyond the server, as its
+            // poster says.
             .accessibilityValue(card.requestLabel ?? "")
             if let caption = viewModel.caption(of: card.item) {
                 VStack(alignment: .leading, spacing: Metrics.captionLineSpacing) {

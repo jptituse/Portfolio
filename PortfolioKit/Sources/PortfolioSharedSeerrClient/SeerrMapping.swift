@@ -168,8 +168,8 @@ extension MediaRequest {
     }
 }
 
-/// How many of a movie's cast its details keep, in billing order: more than a page shows.
-private let castLimit = 20
+/// How many of a movie's or a show's cast its details keep, in billing order: more than a page shows.
+let castLimit = 20
 
 /// TMDb's posters are 2:3.
 let tmdbPosterAspectRatio = 2.0 / 3

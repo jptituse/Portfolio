@@ -3,6 +3,7 @@ import Foundation
 import Observation
 import PortfolioShared
 import PortfolioSharedJellyfinClient
+import PortfolioSharedSeerrClient
 
 /// Search: what the profile's server has whose title, or for people whose name, matches what's typed,
 /// in the chosen filter (`SearchFilter`), updating as it's typed. Top Results is a grid of movies, shows,
@@ -12,7 +13,7 @@ import PortfolioSharedJellyfinClient
 /// searching another filter asks Top Results too, once per text.
 ///
 /// While the request service (Seerr) is available to the profile, it finds titles beyond the server for
-/// the text too (`requests`), which can be requested: a row of them right after Top Results' grid, before
+/// the text too (`requests`), movies and shows mixed as it finds them, which can be requested: a row of them right after Top Results' grid, before
 /// its episodes and people, a row of those in a genre, by name, after the genre's grid, and a filter of
 /// their own, whose grid they are. It's asked once per text, alongside the server but apart from it, so
 /// the server's answer never waits for it and choosing another filter doesn't cut it short; what it finds
@@ -22,7 +23,8 @@ import PortfolioSharedJellyfinClient
 /// nothing. What it found for the last text stays until what it finds for the next replaces it, as the
 /// server's results do. Titles on the server it finds never join its row (the owner's call: "Don't show
 /// available ones if they already got matched by the top results"): those the server's own search missed,
-/// such as one TMDb knows by another title, join the server's grid after its own, as the server's items.
+/// such as one TMDb knows by another title, join the server's grid after its own, as the server's items,
+/// in Top Results and a genre's filter, and the movies in Movies and the shows in TV Shows.
 ///
 /// Each change to the text waits a moment for the next key (`typingPause`), then asks the server for
 /// the chosen filter, a newer search cancelling one on its way. What was found stays until the next
@@ -134,7 +136,8 @@ public final class SearchViewModel {
         let kinds = SearchFilter.kinds.filter { kind in
             kind == .topResults || kind == chosenFilter || availability?.kinds.contains(kind) == true
                 || (kind == .beyondServer && !beyondServer.isEmpty)
-                || (kind == .movies && !alsoOnServer.isEmpty)
+                || (kind == .movies && alsoOnServer.contains { $0.kind == .movie })
+                || (kind == .shows && alsoOnServer.contains { $0.kind == .series })
         }
         let found = genres.filter { genre in
             .genre(genre) == chosenFilter || availability?.genres.contains(genre.name) == true
@@ -163,14 +166,16 @@ public final class SearchViewModel {
         !Self.term(text).isEmpty
     }
 
-    /// The grid: the items found, then in Top Results, Movies and a genre's filter, the titles on the
-    /// server the request service found that the server's own search missed; the titles beyond the server
-    /// in their own filter; or none in People's filter, which is all people.
+    /// The grid: the items found, then in Top Results, Movies, TV Shows and a genre's filter, the titles
+    /// on the server the request service found that the server's own search missed (its movies in Movies,
+    /// its shows in TV Shows); the titles beyond the server in their own filter; or none in People's
+    /// filter, which is all people.
     public var items: [MediaItem] {
         switch resultsFilter {
         case .beyondServer: shownBeyondServer
-        // It finds only movies on the server, for now.
-        case .topResults, .movies: results.items + shownAlsoOnServer
+        case .topResults: results.items + shownAlsoOnServer
+        case .movies: results.items + shownAlsoOnServer.filter { $0.kind == .movie }
+        case .shows: results.items + shownAlsoOnServer.filter { $0.kind == .series }
         case .genre(let genre): results.items + shownAlsoOnServer.filter { Self.title($0, isIn: genre) }
         default: results.items
         }
@@ -203,10 +208,10 @@ public final class SearchViewModel {
     }
 
     /// Whether the grid holds its place with placeholders while the request service is on its way for the
-    /// text showing, with nothing in it yet: in their own filter, and in Movies, where the server found
-    /// nothing, as the movies on the server the service finds join it.
+    /// text showing, with nothing in it yet: in their own filter, and in Movies and TV Shows, where the
+    /// server found nothing, as the movies and shows on the server the service finds join it.
     public var holdsGridForRequestService: Bool {
-        awaitsRequestService && items.isEmpty && (resultsFilter == .beyondServer || resultsFilter == .movies)
+        awaitsRequestService && items.isEmpty && [.beyondServer, .movies, .shows].contains(resultsFilter)
     }
 
     /// Whether what the request service found shows: once the server has answered for some text, while the
@@ -222,11 +227,12 @@ public final class SearchViewModel {
     }
 
     /// What the request service found beyond the server, leaving out any the server found as well: one
-    /// added to the server since the service last asked what's there.
+    /// added to the server since the service last asked what's there. Matched by TMDb ID, a movie's
+    /// against movies' and a show's against shows', since TMDb numbers them apart.
     private var shownBeyondServer: [MediaItem] {
         guard showsRequestServiceFindings else { return [] }
-        let onServer = Set(foundOnServerBySearch.compactMap(\.tmdbID))
-        return foundBeyondServer.filter { $0.tmdbID.map { !onServer.contains($0) } ?? true }
+        let onServer = Set(foundOnServerBySearch.compactMap(TMDbTitle.init))
+        return foundBeyondServer.filter { TMDbTitle($0).map { !onServer.contains($0) } ?? true }
     }
 
     /// The titles on the server the request service found that the server's own search didn't, such as
@@ -239,12 +245,12 @@ public final class SearchViewModel {
     }
 
     /// Whether the request service is still on its way for the text showing, in a filter where what it
-    /// finds shows: Top Results, a genre's, their own, and Movies, where the movies on the server it found
-    /// join the server's.
+    /// finds shows: Top Results, a genre's, their own, and Movies and TV Shows, where the movies and shows
+    /// on the server it found join the server's.
     private var awaitsRequestService: Bool {
         guard let resultsTerm, findingBeyondServer?.term == resultsTerm, requests?.isAvailable() == true else { return false }
         switch resultsFilter {
-        case .topResults, .genre, .beyondServer, .movies: return true
+        case .topResults, .genre, .beyondServer, .movies, .shows: return true
         default: return false
         }
     }
@@ -466,7 +472,7 @@ public final class SearchViewModel {
     }
 
     /// Keeps what the server found for `term`: `answer` in `filter`, and `topAnswer` in Top Results, if
-    /// asked. The movies beyond the server are the request service's, kept on their own.
+    /// asked. The titles beyond the server are the request service's, kept on their own.
     private func remember(_ answer: SearchResults, in filter: SearchFilter, topResults topAnswer: SearchResults?, for term: String) {
         if foundTerm != term {
             found = [:]

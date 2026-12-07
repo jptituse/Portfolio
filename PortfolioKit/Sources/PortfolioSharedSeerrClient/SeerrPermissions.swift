@@ -15,7 +15,10 @@ public struct SeerrPermissions: OptionSet, Hashable, Sendable {
     public static let request = SeerrPermissions(rawValue: 32)
     public static let request4K = SeerrPermissions(rawValue: 1024)
     public static let request4KMovie = SeerrPermissions(rawValue: 2048)
+    public static let request4KTV = SeerrPermissions(rawValue: 4096)
     public static let requestAdvanced = SeerrPermissions(rawValue: 8192)
+    public static let requestMovie = SeerrPermissions(rawValue: 262_144)
+    public static let requestTV = SeerrPermissions(rawValue: 524_288)
 
     /// Whether they have any of `permissions`, or are an admin, as Seerr's `hasPermission` checks a list
     /// with `type: 'or'`.
@@ -29,9 +32,20 @@ public struct SeerrPermissions: OptionSet, Hashable, Sendable {
         hasAny(of: [.request4K, .request4KMovie])
     }
 
-    /// Whether Seerr takes the server, quality profile and root folder they choose for a request: with
-    /// Advanced Requests or Manage Requests (`MediaRequest.request`'s `isAdvanced`). It ignores them from
-    /// anyone else.
+    /// Whether they may ask for a show's 4K version, which Seerr sends to its 4K Sonarr server: with
+    /// Request 4K or Request 4K Series (`MediaRequest.request`).
+    public var canRequest4KShows: Bool {
+        hasAny(of: [.request4K, .request4KTV])
+    }
+
+    /// Whether they may ask for shows at all: with Request or Request Series (`MediaRequest.request`).
+    public var canRequestShows: Bool {
+        hasAny(of: [.request, .requestTV])
+    }
+
+    /// Whether Seerr takes the server, quality profile and root folder they choose for a request, and a
+    /// show's language profile: with Advanced Requests or Manage Requests (`MediaRequest.request`'s
+    /// `isAdvanced`). It ignores them from anyone else.
     public var canChooseRequestOptions: Bool {
         hasAny(of: [.requestAdvanced, .manageRequests])
     }

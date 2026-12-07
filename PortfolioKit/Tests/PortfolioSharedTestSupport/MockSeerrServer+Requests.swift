@@ -18,6 +18,35 @@ extension MockSeerrServer {
         public var genres: [String] = []
         /// Its content rating in the US.
         public var contentRating: String?
+        /// Its seasons as TMDb lists them, the specials (0) among them where it has any; what Seerr
+        /// knows of it, its seasons and downloads, its people, and the shows like it: see
+        /// `MockSeerrServer+Shows.swift`.
+        public var seasons: [Season] = []
+        /// Seerr's `MediaStatus` for it as a whole, or nil if Seerr has no record of it: 2 PENDING,
+        /// 3 PROCESSING, 4 PARTIALLY_AVAILABLE, 5 AVAILABLE, 6 BLOCKLISTED, 7 DELETED; and for its 4K
+        /// version.
+        public var mediaStatus: Int?
+        public var mediaStatus4k: Int?
+        /// Seerr's record of each season, by number: its `MediaStatus`, and its 4K version's.
+        public var seasonStatuses: [Int: Int] = [:]
+        public var seasonStatuses4k: [Int: Int] = [:]
+        /// What's downloading for each season, as Sonarr's queue has it.
+        public var downloads: [Int: Download] = [:]
+        public var cast: [String] = []
+        public var creators: [String] = []
+        public var networks: [String] = []
+        /// TMDb's word for where it is in its run: "Returning Series", "Ended".
+        public var status = "Returning Series"
+        /// In minutes.
+        public var episodeRunTime: Int?
+        public var voteAverage = 8.1
+        /// Whether TMDb marks it anime, by its keyword for that.
+        public var isAnime = false
+        /// Rotten Tomatoes' critics' score, out of 100, or nil if Seerr finds none.
+        public var criticsScore: Int?
+        /// The shows TMDb recommends to someone who watched it, and those it finds similar, by TMDb ID.
+        public var recommendations: [Int] = []
+        public var similar: [Int] = []
         /// How popular it is on TMDb, which orders what a search finds (`MockSeerrServer+Search`).
         public var popularity = 0.0
 
@@ -153,26 +182,5 @@ extension MockSeerrServer {
     private enum MovieRequestFailure: Error {
         case notFound
         case notPending
-    }
-
-    /// `GET /tv/{id}`: a show's details.
-    func showDetails(_ id: String) -> Response {
-        guard let show = shows.first(where: { String($0.id) == id }) else {
-            return Response(status: 500, json: ["message": "Unable to retrieve series."])
-        }
-        var json: [String: Any] = [
-            "id": show.id,
-            "name": show.name,
-            "originalName": show.name,
-            "posterPath": show.posterPath ?? NSNull(),
-            "backdropPath": show.backdropPath ?? NSNull(),
-            "genres": show.genres.enumerated().map { ["id": $0 + 1, "name": $1] },
-            "contentRatings": ["results": show.contentRating.map { [["iso_3166_1": "US", "rating": $0]] } ?? []],
-            "voteAverage": 8.1,
-            "numberOfSeasons": 3,
-        ]
-        json["overview"] = show.overview ?? ""
-        json["firstAirDate"] = show.firstAirDate ?? ""
-        return Response(status: 200, json: json)
     }
 }
