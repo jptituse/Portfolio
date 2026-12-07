@@ -45,6 +45,16 @@ public final class MovieRequests {
     /// What the profile may choose as they request a movie, asked of Seerr as whoever they're signed in
     /// as, once, and shared by whoever asks meanwhile (`MovieRequests+RequestOptions.swift`).
     var requestOffer: (signIn: String, finding: Task<MovieRequestOffer?, Never>)?
+    /// The same for a show (`MovieRequests+Shows.swift`).
+    var showRequestOffer: (signIn: String, finding: Task<MovieRequestOffer?, Never>)?
+    /// The TMDb IDs of the shows the profile can see on their server, by each show's identifier there,
+    /// asked at most every `serverMoviesLifetime`, as the movies are (`MovieRequests+Shows.swift`).
+    var serverShows: (asked: ContinuousClock.Instant, finding: Task<[MediaItem.ID: Int], any Error>)?
+    /// What the server last said of its shows, which stands while it's asked again.
+    var knownServerShows: [MediaItem.ID: Int]?
+    /// The shows beyond the server Seerr has said TMDb marks anime, for which Sonarr has defaults of its
+    /// own.
+    var animeShows: Set<MediaItem.ID> = []
     #if DEBUG
     /// Whether it makes believe a Seerr offers choices and takes requests, for UI tests.
     var usesSampleRequests = false
@@ -52,6 +62,8 @@ public final class MovieRequests {
     /// TMDb's movie genres, as Seerr names them, which name the genres of the movies Search finds
     /// (`MovieRequests+Search.swift`), once Seerr has said.
     var searchGenres: [Genre]?
+    /// TMDb's TV genres, which name the shows', the same way.
+    var searchShowGenres: [Genre]?
 
     init(accounts: SeerrAccounts, client: JellyfinServerClient, sessionManager: SessionManager, preferences: ProfilePreferences?) {
         self.accounts = accounts
@@ -84,6 +96,7 @@ public final class MovieRequests {
     /// (`released(_:limit:now:)`). None while Seerr isn't available, for a movie without a TMDb ID, or if
     /// Seerr or the server can't say. A movie's own page lists them as Related.
     public func suggestions(like movie: MediaItem, limit: Int = 20) async -> [MediaItem] {
+        if movie.kind == .series { return await suggestions(likeShow: movie, limit: limit) }
         guard isAvailable, movie.kind == .movie, let tmdbID = movie.tmdbID else { return [] }
         async let onServer = try? serverMovieIDs()
         let suggested = try? await signedIn { [accounts] session in
@@ -197,6 +210,13 @@ public final class MovieRequests {
         let finding: Task<(item: MediaItem, details: MediaItemDetails), any Error>
         if let found = movieDetails[movie.id] {
             finding = found
+        } else if movie.kind == .series {
+            // A show, as its platter shows it.
+            finding = Task {
+                let show = try await self.show(movie)
+                return (show.item, show.details)
+            }
+            movieDetails[movie.id] = finding
         } else {
             finding = Task { try await self.movie(movie) }
             movieDetails[movie.id] = finding
@@ -258,6 +278,7 @@ public final class MovieRequests {
     ///
     /// - Throws: a `SeerrError`, or `CancellationError` if the task is cancelled.
     func refreshRequestStatus(of movie: MediaItem) async throws {
+        if movie.kind == .series { return try await refreshShowRequestStatus(of: movie) }
         guard let tmdbID = movie.tmdbID else { throw SeerrError.serverError(statusCode: nil) }
         let status = try await signedIn { [accounts] session in try await accounts.client.requestStatus(ofMovie: tmdbID, session: session) }
         updates.update(status, for: movie.id)

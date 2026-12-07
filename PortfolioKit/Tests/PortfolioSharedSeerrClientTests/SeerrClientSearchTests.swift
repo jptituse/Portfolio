@@ -5,7 +5,7 @@ import Testing
 
 @testable import PortfolioSharedSeerrClient
 
-/// Seerr's search, as Search asks it for movies beyond the server.
+/// Seerr's search, as Search asks it for movies and shows beyond the server.
 struct SeerrClientSearchTests {
     let client = SeerrClient.mocked
 
@@ -36,7 +36,7 @@ struct SeerrClientSearchTests {
         ])
         let session = try await signIn(to: seerr)
 
-        let found = try await client.searchMovies(matching: "dune", session: session).movies.map(\.movie)
+        let found = try await client.searchTitles(matching: "dune", session: session).titles.map(\.title)
 
         #expect(found.map(\.name) == ["Dune: Part Two", "Dune"])
         #expect(found.map(\.id) == ["seerr-movie-2", "seerr-movie-1"])
@@ -52,21 +52,31 @@ struct SeerrClientSearchTests {
         let seerr = makeSeerr(movies: [seven])
         let session = try await signIn(to: seerr)
 
-        let found = try await client.searchMovies(matching: "seven", session: session).movies
+        let found = try await client.searchTitles(matching: "seven", session: session).titles
 
-        #expect(found.map(\.movie.name) == ["Se7en"])
+        #expect(found.map(\.title.name) == ["Se7en"])
     }
 
-    @Test func keepsOnlyTheMoviesAmongTheShowsAndPeopleItFinds() async throws {
-        var dune = movie(1, "Dune")
+    @Test func findsShowsAmongTheMoviesInItsOrderButNotPeople() async throws {
+        var dune = movie(1, "Dune", popularity: 5)
         dune.cast = ["Dune Actor"]
+        var prophecy = MockSeerrServer.Show(id: 900, name: "Dune: Prophecy", posterPath: "/900.jpg", firstAirDate: "2024-11-17")
+        prophecy.popularity = 7
+        var documentary = MockSeerrServer.Show(id: 901, name: "Dune Worlds")
+        documentary.popularity = 2
         let seerr = makeSeerr(movies: [dune])
-        seerr.shows = [MockSeerrServer.Show(id: 900, name: "Dune: Prophecy")]
+        seerr.shows = [prophecy, documentary]
         let session = try await signIn(to: seerr)
 
-        let found = try await client.searchMovies(matching: "dune", session: session).movies
+        let found = try await client.searchTitles(matching: "dune", session: session).titles.map(\.title)
 
-        #expect(found.map(\.movie.name) == ["Dune"])
+        #expect(found.map(\.name) == ["Dune: Prophecy", "Dune", "Dune Worlds"])
+        #expect(found.map(\.id) == ["seerr-tv-900", "seerr-movie-1", "seerr-tv-901"])
+        #expect(found.map(\.kind) == [.series, .movie, .series])
+        #expect(found.map(\.tmdbID) == [900, 1, 901])
+        #expect(found.allSatisfy { !$0.isOnServer })
+        #expect(found[0].images[.primary] == "/900.jpg")
+        #expect(found[0].productionYear == 2024)
     }
 
     @Test func findsMoviesOnItsSecondAndThirdPagesToo() async throws {
@@ -81,11 +91,13 @@ struct SeerrClientSearchTests {
         }
         let session = try await signIn(to: seerr)
 
-        let found = try await client.searchMovies(matching: "star", session: session).movies
+        let found = try await client.searchTitles(matching: "star", session: session).titles
 
         // The first 60 of what it finds, mixed, are 20 shows and 40 movies, the last 20 movies on pages
         // 2 and 3.
-        #expect(found.map(\.movie.name) == (1...40).map { "Star \($0)" })
+        #expect(found.count == 60)
+        #expect(found.filter { $0.title.kind == .movie }.map(\.title.name) == (1...40).map { "Star \($0)" })
+        #expect(found.filter { $0.title.kind == .series }.map(\.title.name) == (1...20).map { "Star Show \($0)" })
         let pages = searchRequests(to: seerr).compactMap { request in
             request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }?.queryItems?.first { $0.name == "page" }?.value
         }
@@ -97,10 +109,10 @@ struct SeerrClientSearchTests {
         let session = try await signIn(to: seerr)
 
         // Seerr answers "tmdb:" the same on every page.
-        let found = try await client.searchMovies(matching: "tmdb:603", session: session).movies
+        let found = try await client.searchTitles(matching: "tmdb:603", session: session).titles
 
         #expect(searchRequests(to: seerr).count == 3)
-        #expect(found.map(\.movie.name) == ["The Matrix"])
+        #expect(found.map(\.title.name) == ["The Matrix"])
     }
 
     @Test func saysWhichItOffersToAskFor() async throws {
@@ -113,39 +125,62 @@ struct SeerrClientSearchTests {
         var requested = movie(5, "Dune: Part Two")
         requested.mediaStatus = 2
         let seerr = makeSeerr(movies: [movie(1, "Dune"), available, partlyAvailable, blocklisted, requested])
+        var showThere = MockSeerrServer.Show(id: 900, name: "Dune: The Series")
+        showThere.mediaStatus = 5
+        var showPartlyThere = MockSeerrServer.Show(id: 901, name: "Dune: Prophecy")
+        showPartlyThere.mediaStatus = 4
+        var showBlocklisted = MockSeerrServer.Show(id: 902, name: "Dune Talk")
+        showBlocklisted.mediaStatus = 6
+        seerr.shows = [showThere, showPartlyThere, showBlocklisted, MockSeerrServer.Show(id: 903, name: "Dune Worlds")]
         let session = try await signIn(to: seerr)
 
-        let found = try await client.searchMovies(matching: "dune", session: session).movies
+        let found = try await client.searchTitles(matching: "dune", session: session).titles
 
         // Each, whatever Seerr has of it, so one on the server can be found there. One already requested
-        // is offered, for its card to say where that's got to.
-        #expect(Set(found.map(\.movie.name)) == ["Dune", "Dune (1984)", "Dune Drifter", "Dune World", "Dune: Part Two"])
-        #expect(Set(found.filter(\.isOffered).map(\.movie.name)) == ["Dune", "Dune: Part Two"])
+        // is offered, for its card to say where that's got to, and a show with some seasons there, for
+        // the rest of it.
+        #expect(Set(found.map(\.title.name)) == [
+            "Dune", "Dune (1984)", "Dune Drifter", "Dune World", "Dune: Part Two",
+            "Dune: The Series", "Dune: Prophecy", "Dune Talk", "Dune Worlds",
+        ])
+        #expect(Set(found.filter(\.isOffered).map(\.title.name)) == ["Dune", "Dune: Part Two", "Dune: Prophecy", "Dune Worlds"])
+        #expect(found.first { $0.title.name == "Dune: Prophecy" }?.title.requestStatus == .partiallyAvailable)
     }
 
     @Test func asksForGenresAlongsideUnlessTheyreKnown() async throws {
-        let seerr = makeSeerr(movies: [movie(1, "Dune", genres: ["Science Fiction", "Adventure"])])
+        let seerr = makeSeerr(movies: [movie(1, "Dune", popularity: 5, genres: ["Science Fiction", "Adventure"])])
+        // TMDb numbers a show's genres apart from a movie's: 10765 is Sci-Fi & Fantasy, no movie genre.
+        var prophecy = MockSeerrServer.Show(id: 900, name: "Dune: Prophecy")
+        prophecy.genres = ["Sci-Fi & Fantasy", "Drama"]
+        seerr.shows = [prophecy]
         let session = try await signIn(to: seerr)
-        let genreRequests = { seerr.requests.count { $0.url?.path == "/api/v1/genres/movie" } }
+        let genreRequests = { (kind: String) in seerr.requests.count { $0.url?.path == "/api/v1/genres/\(kind)" } }
 
-        let asking = try await client.searchMovies(matching: "dune", session: session)
-        #expect(genreRequests() == 1)
-        let genres = try #require(asking.genres)
-        let knowing = try await client.searchMovies(matching: "dune", genres: genres, session: session)
+        let asking = try await client.searchTitles(matching: "dune", session: session)
+        #expect(genreRequests("movie") == 1)
+        #expect(genreRequests("tv") == 1)
+        let movieGenres = try #require(asking.movieGenres)
+        let showGenres = try #require(asking.showGenres)
+        let knowing = try await client.searchTitles(matching: "dune", movieGenres: movieGenres, showGenres: showGenres, session: session)
 
-        #expect(asking.movies.first?.movie.genres == ["Science Fiction", "Adventure"])
-        #expect(knowing.movies.first?.movie.genres == ["Science Fiction", "Adventure"])
-        #expect(knowing.genres == nil)
-        #expect(genreRequests() == 1, "Genres it was given shouldn't be asked for again")
+        for found in [asking.titles, knowing.titles] {
+            #expect(found.map(\.title.name) == ["Dune", "Dune: Prophecy"])
+            #expect(found.first?.title.genres == ["Science Fiction", "Adventure"])
+            #expect(found.last?.title.genres == ["Sci-Fi & Fantasy", "Drama"])
+        }
+        #expect(knowing.movieGenres == nil)
+        #expect(knowing.showGenres == nil)
+        #expect(genreRequests("movie") == 1, "Genres it was given shouldn't be asked for again")
+        #expect(genreRequests("tv") == 1, "Genres it was given shouldn't be asked for again")
     }
 
     @Test func sendsTheTermAsSeerrsWebAppDoes() async throws {
         let seerr = makeSeerr(movies: [movie(1, "C++ & (Friends)! 100% Amélie's")])
         let session = try await signIn(to: seerr)
 
-        let found = try await client.searchMovies(matching: "C++ & (Friends)! 100% Amélie's", session: session).movies
+        let found = try await client.searchTitles(matching: "C++ & (Friends)! 100% Amélie's", session: session).titles
 
-        #expect(found.map(\.movie.name) == ["C++ & (Friends)! 100% Amélie's"])
+        #expect(found.map(\.title.name) == ["C++ & (Friends)! 100% Amélie's"])
         let queries = Set(searchRequests(to: seerr).compactMap { $0.url?.query(percentEncoded: true) })
         #expect(queries == Set((1...3).map { "query=C%2B%2B%20%26%20%28Friends%29%21%20100%25%20Am%C3%A9lie's&page=\($0)" }))
     }
@@ -154,7 +189,7 @@ struct SeerrClientSearchTests {
         let seerr = makeSeerr(movies: [movie(1, "Dune")])
         let session = try await signIn(to: seerr)
 
-        #expect(try await client.searchMovies(matching: "zzz", session: session).movies.isEmpty)
+        #expect(try await client.searchTitles(matching: "zzz", session: session).titles.isEmpty)
     }
 
     @Test func saysWhenSeerrHasLetTheSignInGo() async throws {
@@ -163,7 +198,7 @@ struct SeerrClientSearchTests {
         seerr.expireAllSessions()
 
         await #expect(throws: SeerrError.signedOut) {
-            try await client.searchMovies(matching: "dune", session: session)
+            try await client.searchTitles(matching: "dune", session: session)
         }
     }
 }

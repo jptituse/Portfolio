@@ -100,7 +100,7 @@ struct SearchViewModelRequestsTests {
         server.requests.count { $0.url?.path == "/api/v1/search" }
     }
 
-    /// The server asked which movies it has, by TMDb ID.
+    /// The server asked which movies, or shows, it has, by TMDb ID: a search asks for both at once.
     static let serverMoviesQuery = "hasTmdbId=true"
 
     var scienceFiction: Genre { Genre(id: MockJellyfinServer.genreID("Science Fiction"), name: "Science Fiction") }
@@ -582,7 +582,7 @@ struct SearchViewModelRequestsTests {
 
         search.text = "dune"
         await waitUntil { search.resultsTerm == "dune" }
-        await waitUntil { jellyfin.heldRequests(for: "/Items", query: Self.serverMoviesQuery) == 1 }
+        await waitUntil { jellyfin.heldRequests(for: "/Items", query: Self.serverMoviesQuery) == 2 }
         try await Task.sleep(for: .milliseconds(200))
 
         // The server's own search doesn't wait for it; Seerr's row does, as it can't tell what's beyond
@@ -609,7 +609,7 @@ struct SearchViewModelRequestsTests {
         await type("contact", into: search, seerr: server)
 
         #expect(search.titlesBeyondServer.map(\.name) == ["Contact"])
-        #expect(jellyfin.heldRequests(for: "/Items", query: Self.serverMoviesQuery) == 1, "It should be asked again meanwhile")
+        #expect(jellyfin.heldRequests(for: "/Items", query: Self.serverMoviesQuery) == 2, "Its movies and shows should be asked again meanwhile")
         jellyfin.release("/Items", query: Self.serverMoviesQuery)
     }
 

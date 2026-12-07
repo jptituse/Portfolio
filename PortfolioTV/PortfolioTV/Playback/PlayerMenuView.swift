@@ -33,7 +33,8 @@ import SwiftUI
 /// have Request: a capsule as wide as the panel's rows, its title bold and larger than theirs, white with
 /// dark text and lifted with focus, as the system's capsule buttons are. It stays where it is while a
 /// submenu pushes in above it, the panel springing to the submenu's size above it too, and Up and Down
-/// move between it and the rows. The player's menus have none.
+/// move between it and the rows. While it can't be pressed it's dimmed and takes no focus. The player's
+/// menus have none.
 struct PlayerMenuView: View {
     let menu: PlayerMenu
     /// How deep `menu` is: 1 for a menu, 2 for a submenu opened from it.
@@ -108,11 +109,11 @@ struct PlayerMenuView: View {
             if let footer {
                 let footerFocus = focusedItem(for: footer.id)
                 Button(footer.title) { onChoose(footer) }
-                    .buttonStyle(FooterButtonStyle(showsFocus: shown.id == settledLayer))
+                    .buttonStyle(FooterButtonStyle(showsFocus: shown.id == settledLayer, isEnabled: footer.isEnabled))
                     .focused($focusedItem, equals: footerFocus)
-                    // Not while a menu arrives, but with focus on it: tvOS moves focus out of the menu
+                    // Nor while a menu arrives, but with focus on it: tvOS moves focus out of the menu
                     // leaving as it goes, and would land on the footer, which stays, where Select would ask.
-                    .disabled(isArriving && focusedItem != footerFocus)
+                    .disabled(!footer.isEnabled || (isArriving && focusedItem != footerFocus))
                     .accessibilityIdentifier("menu.footer")
                     .padding(.top, Metrics.footerSpacing)
                     .padding([.horizontal, .bottom], Metrics.footerInset)
@@ -284,6 +285,9 @@ extension PlayerMenuView {
                                     ItemLabel(item: item)
                                 }
                                 .buttonStyle(ItemButtonStyle(showsFocus: showsFocus))
+                                // One that can't be chosen, such as a season asked for already, is dimmed
+                                // and skipped by focus.
+                                .disabled(!item.isEnabled)
                                 .focused(focusedItem, equals: FocusedItem(layer: layer, item: item.id))
                                 .id(item.id)
                             }
@@ -455,6 +459,7 @@ extension PlayerMenuView {
             .padding(.leading, Metrics.rowInset)
             .padding(.trailing, Metrics.accessoryInset)
             .frame(height: item.detail == nil ? Metrics.rowHeight : Metrics.detailRowHeight)
+            .opacity(item.isEnabled ? 1 : Metrics.disabledOpacity)
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(item.isChecked ? .isSelected : [])
         }
@@ -500,9 +505,12 @@ extension PlayerMenuView {
     /// focus has been put where it belongs.
     struct FooterButtonStyle: ButtonStyle {
         let showsFocus: Bool
+        /// Whether it can be pressed, dimming it otherwise: not the environment's, which is also off for
+        /// a moment while a menu arrives.
+        let isEnabled: Bool
 
         func makeBody(configuration: Configuration) -> some View {
-            FooterLabel(label: configuration.label, isPressed: configuration.isPressed, showsFocus: showsFocus)
+            FooterLabel(label: configuration.label, isPressed: configuration.isPressed, showsFocus: showsFocus, isEnabled: isEnabled)
         }
     }
 
@@ -510,6 +518,7 @@ extension PlayerMenuView {
         let label: Label
         let isPressed: Bool
         let showsFocus: Bool
+        let isEnabled: Bool
         @Environment(\.isFocused) private var isFocused
 
         var body: some View {
@@ -556,6 +565,7 @@ extension PlayerMenuView {
                     }
                 }
                 .animation(Metrics.footerFocusMotion) { $0.scaleEffect(isPressed ? Metrics.footerPressedScale : 1) }
+                .opacity(isEnabled ? 1 : Metrics.disabledOpacity)
         }
     }
 
@@ -590,6 +600,8 @@ extension PlayerMenuView {
         static let capsuleInset: CGFloat = 15
         static let capsuleOverhang: CGFloat = 4
         static let focusedOpacity = 0.92
+        /// A row that can't be chosen: as dim as a detail.
+        static let disabledOpacity = secondaryOpacity
         static let pressedOpacity = 0.6
         static let secondaryOpacity = 0.5
         /// tvOS's caption styles, 23 and 25 points medium: measured against the TV app's text widths

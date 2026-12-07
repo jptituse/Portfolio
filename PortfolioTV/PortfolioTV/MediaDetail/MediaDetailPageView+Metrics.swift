@@ -29,6 +29,12 @@ extension MediaDetailPageView {
         /// A similar item's poster, as the TV app's Related row.
         static let posterSize = CGSize(width: 260, height: 390)
 
+        /// A season of a show beyond the server, as a tile, and its request indicator, at the size of the
+        /// caption beside it.
+        static let seasonTileSize = CGSize(width: 300, height: 150)
+        static let seasonIndicatorSize: CGFloat = 26
+        static let seasonStatusSpacing: CGFloat = 10
+
         static let tileSpacing: CGFloat = 40
         static let tileHeight: CGFloat = 270
         static let overviewTileWidth: CGFloat = 540

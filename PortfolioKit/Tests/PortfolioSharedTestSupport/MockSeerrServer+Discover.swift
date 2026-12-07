@@ -2,8 +2,8 @@ import Foundation
 
 /// Seerr's lists of movies to discover, as `server/routes/discover.ts` and `server/routes/index.ts` answer
 /// them, from TMDb's: the most popular (`/discover/movies`, by `popularity`, only a `genre`'s if asked),
-/// those trending today (`/discover/trending`, by `trendingRank`), and TMDb's movie genres
-/// (`/genres/movie`). Each lists
+/// those trending today (`/discover/trending`, by `trendingRank`), and TMDb's movie and TV genres
+/// (`/genres/movie`, `/genres/tv`). Each lists
 /// 20 to a page, as TMDb does, and Seerr adds what it knows of each movie, as it does to any list.
 extension MockSeerrServer {
     /// TMDb's movie genres, by name, with TMDb's IDs for them.
@@ -19,6 +19,18 @@ extension MockSeerrServer {
         movieGenres.first { $0.name == name }?.id
     }
 
+    /// TMDb's TV genres, by name, with TMDb's IDs for them: apart from movies', some of them the same.
+    public static let showGenres: [(id: Int, name: String)] = [
+        (10759, "Action & Adventure"), (16, "Animation"), (35, "Comedy"), (80, "Crime"), (99, "Documentary"),
+        (18, "Drama"), (10751, "Family"), (10762, "Kids"), (9648, "Mystery"), (10763, "News"), (10764, "Reality"),
+        (10765, "Sci-Fi & Fantasy"), (10766, "Soap"), (10767, "Talk"), (10768, "War & Politics"), (37, "Western"),
+    ]
+
+    /// TMDb's ID for a TV genre, by name.
+    public static func showGenreID(_ name: String) -> Int? {
+        showGenres.first { $0.name == name }?.id
+    }
+
     /// How many movies TMDb lists to a page.
     static let moviesPerPage = 20
 
@@ -27,6 +39,8 @@ extension MockSeerrServer {
         switch parts.dropFirst().joined(separator: "/") {
         case "movie" where parts.first == "genres":
             return Response(status: 200, json: Self.movieGenres.map { ["id": $0.id, "name": $0.name] as [String: Any] })
+        case "tv" where parts.first == "genres":
+            return Response(status: 200, json: Self.showGenres.map { ["id": $0.id, "name": $0.name] as [String: Any] })
         case "movies":
             var listed = movies.filter { !$0.adult }
             if let genre = query["genre"] {

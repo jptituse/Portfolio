@@ -3,8 +3,8 @@ import Observation
 import PortfolioShared
 import PortfolioSharedSeerrClient
 
-/// A movie beyond the server that Seerr suggested (`MovieRequests`), at full screen as any item's card
-/// is, and below it, its page (`page`), as an item's page is below its card. The card's actions are
+/// A movie or a show beyond the server that Seerr suggested (`MovieRequests`), at full screen as any
+/// item's card is, and below it, its page (`page`), as an item's page is below its card. The card's actions are
 /// Request in place of Play and the others, then Information, and a failed request is told in an alert;
 /// its page has its cast and crew, movies like it beyond the server, what it's about and its facts, all
 /// from Seerr, and nothing from the server, which doesn't have it.
@@ -12,7 +12,8 @@ import PortfolioSharedSeerrClient
 /// Request asks at once for someone with nothing to choose. For someone Seerr lets choose its 4K version,
 /// or its server, quality profile and root folder, it opens a panel of choices first
 /// (`requestOptions`), which it asks Seerr for as it's made, once per profile, so the panel opens at
-/// once.
+/// once. A show's always opens, for its seasons, which its page lists with where asking for each has got
+/// to (`MediaDetailViewModel.requestSeasons`).
 ///
 /// One is made for the card each time the card comes to full screen, and its page asks Seerr afresh, so
 /// it shows where a request has got to since, wherever it was made. Its loads and requests belong to it,
@@ -59,6 +60,11 @@ public final class MovieRequestViewModel: Identifiable {
             card: card,
             // Seerr's details say where asking for it has got to as well, which `requests.updates` takes on.
             loadDetails: { [requests] in
+                if card.item.kind == .series {
+                    let found = try await requests.show(card.item)
+                    card.item = found.item
+                    return found.details
+                }
                 let found = try await requests.movie(card.item)
                 card.item = found.item
                 return found.details
@@ -66,7 +72,7 @@ public final class MovieRequestViewModel: Identifiable {
             loadSimilar: { [requests] in await requests.suggestions(like: card.item, limit: MovieRequestViewModel.relatedCount) },
             images: requests.images,
             requestUpdates: requests.updates,
-            describe: { SeerrFailure.message(for: $0, activity: "finding this movie") }
+            describe: { SeerrFailure.message(for: $0, activity: card.item.kind == .series ? "finding this show" : "finding this movie") }
         )
         follow()
         findOffer()
@@ -86,7 +92,7 @@ public final class MovieRequestViewModel: Identifiable {
             while !Task.isCancelled {
                 try? await Task.sleep(for: followInterval)
                 guard let self, !Task.isCancelled else { return }
-                guard self.status?.isUnderway == true else { continue }
+                guard self.isUnderway else { continue }
                 try? await requests.refreshRequestStatus(of: self.card.item)
             }
         }
@@ -96,8 +102,8 @@ public final class MovieRequestViewModel: Identifiable {
     /// panel at once. Seerr's answer is kept for the profile (`MovieRequests.requestOffer()`), so another
     /// page asks nothing.
     private func findOffer() {
-        Task { [weak self, requests] in
-            let offer = await requests.requestOffer()
+        Task { [weak self, requests, isShow] in
+            let offer = isShow ? await requests.showRequestOffer() : await requests.requestOffer()
             if let self, self.knownOffer == nil { self.knownOffer = .some(offer) }
         }
     }
@@ -112,9 +118,23 @@ public final class MovieRequestViewModel: Identifiable {
     /// someone with anything to choose, opens the panel of choices first (`requestOptions`). Every card of
     /// it shows it's asked for once it is.
     public func request() {
+        // A show's seasons are on their way with its page: Request waits for them, saying "Requesting…".
+        if isShow, page.details == nil, page.failure == nil, !isRequesting, requestOptions == nil {
+            isRequesting = true
+            requesting = Task { [weak self] in
+                await self?.page.load()
+                guard let self, !Task.isCancelled else { return }
+                self.isRequesting = false
+                self.requesting = nil
+                self.request()
+            }
+            return
+        }
         guard canRequest, requestOptions == nil else {
-            // Seerr couldn't say where asking for it has got to, so there's nothing it can ask: says why.
-            if status == nil, !isRequesting, requestOptions == nil, let reason = page.failure { failure = reason }
+            // Seerr couldn't say where asking for it has got to, or a show's seasons, so there's nothing it
+            // can ask: says why.
+            let isUnknown = status == nil || isShow && page.details == nil
+            if isUnknown, !isRequesting, requestOptions == nil, let reason = page.failure { failure = reason }
             return
         }
         failure = nil
@@ -124,8 +144,8 @@ public final class MovieRequestViewModel: Identifiable {
             return
         }
         isRequesting = true
-        requesting = Task { [weak self, requests] in
-            let offer = await requests.requestOffer()
+        requesting = Task { [weak self, requests, isShow] in
+            let offer = isShow ? await requests.showRequestOffer() : await requests.requestOffer()
             guard let self, !Task.isCancelled else { return }
             self.knownOffer = .some(offer)
             self.isRequesting = false
@@ -134,8 +154,19 @@ public final class MovieRequestViewModel: Identifiable {
         }
     }
 
-    /// Opens the panel of choices for someone with any, else asks at once.
+    /// Opens the panel of choices for someone with any, else asks at once. A show's always opens, for
+    /// its seasons.
     private func openChoicesOrAsk(_ offer: MovieRequestOffer?) {
+        if isShow {
+            requestOptions = MovieRequestOptionsViewModel(
+                offer: offer ?? Self.showOfferWithoutChoices,
+                seasons: seasonChoices,
+                isAnime: requests.isAnime(card.item),
+                onRequest: { [weak self] options in self?.ask(with: options) },
+                onClose: { [weak self] in self?.requestOptions = nil }
+            )
+            return
+        }
         guard let offer, offer.offersChoices else {
             ask(with: nil)
             return
@@ -160,25 +191,93 @@ public final class MovieRequestViewModel: Identifiable {
 
     private func send(_ options: MovieRequestOptions?) async {
         do {
-            _ = try await requests.request(card.item, options: options)
+            if isShow {
+                _ = try await requests.requestShow(card.item, options: options ?? MovieRequestOptions())
+            } else {
+                _ = try await requests.request(card.item, options: options)
+            }
         } catch SeerrError.alreadyRequested {
             // Asked for elsewhere meanwhile: shows where that's got to.
-            if let found = try? await requests.movie(card.item) { card.item = found.item }
+            if isShow {
+                try? await requests.refreshShowRequestStatus(of: card.item)
+            } else if let found = try? await requests.movie(card.item) {
+                card.item = found.item
+            }
         } catch is CancellationError {
         } catch {
             failure = SeerrFailure.message(for: error, activity: "requesting it")
         }
     }
 
-    /// Whether it can be asked for: Seerr has said it isn't on its way, and isn't being asked already.
+    /// Whether it can be asked for: Seerr has said it isn't on its way, and isn't being asked already. A
+    /// show can, once its page knows its seasons, while any of them can still be asked for, in a version
+    /// the profile may ask for.
     public var canRequest: Bool {
-        !isRequesting && (status == .notRequested || status == .declined)
+        guard !isRequesting else { return false }
+        if isShow { return status != nil && seasonsLeft == true }
+        return status == .notRequested || status == .declined
     }
 
-    /// What Request says and draws, and whether it can be selected. Its platter in a row says the same.
+    /// What Request says and draws, and whether it can be selected. Its platter in a row says the same,
+    /// but for a show, whose platter doesn't know its seasons.
     public var actions: MovieRequestActions {
-        MovieRequestActions(status: status, kind: card.item.kind, serverName: serverName, isRequesting: isRequesting)
+        MovieRequestActions(
+            status: shownStatus,
+            kind: card.item.kind,
+            serverName: serverName,
+            isRequesting: isRequesting,
+            canRequestMore: isShow ? seasonsLeft : nil
+        )
     }
+
+    // MARK: Shows
+
+    /// Whether it's a show, whose seasons are asked for.
+    private var isShow: Bool {
+        card.item.kind == .series
+    }
+
+    /// Where asking for each of a show's seasons has got to, as Seerr last said.
+    public var seasonStatuses: MediaRequest.SeasonStatuses? {
+        isShow ? requests.updates.seasons(for: card.item) : nil
+    }
+
+    /// A show's seasons, with where asking for each has got to, for its panel.
+    private var seasonChoices: MovieRequestOptionsViewModel.Seasons {
+        MovieRequestOptionsViewModel.Seasons(all: page.details?.seasons ?? [], statuses: seasonStatuses ?? MediaRequest.SeasonStatuses())
+    }
+
+    /// Whether any of a show's seasons can still be asked for, in the standard version or, where the
+    /// profile may ask for it, the 4K one: nil until its page knows its seasons.
+    var seasonsLeft: Bool? {
+        guard isShow, let seasons = page.details?.seasons, !seasons.isEmpty else { return nil }
+        let offer = knownOffer.flatMap { $0 } ?? Self.showOfferWithoutChoices
+        let choices = MovieRequestOptionsViewModel.Seasons(all: seasons, statuses: seasonStatuses ?? MediaRequest.SeasonStatuses())
+        return !MovieRequestOptionsViewModel.seasonsOpen(in: choices, offer: offer, is4K: false).isEmpty
+            || offer.offers4K && !MovieRequestOptionsViewModel.seasonsOpen(in: choices, offer: offer, is4K: true).isEmpty
+    }
+
+    /// Whether asking for it is on its way, for its page to follow: for a show, asking for it as a whole,
+    /// or for any of its seasons, as a show some of which is there stays so while more is asked for.
+    private var isUnderway: Bool {
+        if status?.isUnderway == true { return true }
+        guard let seasons = seasonStatuses else { return false }
+        return (Array(seasons.standard.values) + Array(seasons.fourK.values)).contains(where: \.isUnderway)
+    }
+
+    /// Where asking for it has got to, as Request says it: for a show some of which is there with nothing
+    /// left to ask for, where asking for the rest has got to while that's on its way.
+    private var shownStatus: MediaRequest.Status? {
+        guard isShow, status == .partiallyAvailable, seasonsLeft == false, let seasons = seasonStatuses else { return status }
+        let underway = (Array(seasons.standard.values) + Array(seasons.fourK.values)).filter(\.isUnderway)
+        return underway.first { if case .downloading = $0 { true } else { false } }
+            ?? underway.first { $0 == .approved }
+            ?? underway.first
+            ?? status
+    }
+
+    /// What a show's panel offers where Seerr couldn't say what the profile may choose: its seasons alone.
+    static let showOfferWithoutChoices = MovieRequestOffer(permissions: [], servers: [], isForShows: true)
 
     /// The alert's title for why requesting failed (`failure`).
     public var failureTitle: String {

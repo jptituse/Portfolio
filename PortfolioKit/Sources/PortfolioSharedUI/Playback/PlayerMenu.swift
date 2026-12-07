@@ -39,14 +39,26 @@ public struct PlayerMenu: Identifiable {
         public let kind: Kind
         /// How subtitles would look with this chosen, to show while it has focus.
         public let captionStyle: CaptionStyle?
+        /// Whether it can be chosen and take focus: a season of a show asked for already can't, nor
+        /// Request with no season chosen.
+        public let isEnabled: Bool
         let action: @MainActor () -> Void
 
-        init(id: String, title: String, detail: String? = nil, kind: Kind, captionStyle: CaptionStyle? = nil, action: @escaping @MainActor () -> Void = {}) {
+        init(
+            id: String,
+            title: String,
+            detail: String? = nil,
+            kind: Kind,
+            captionStyle: CaptionStyle? = nil,
+            isEnabled: Bool = true,
+            action: @escaping @MainActor () -> Void = {}
+        ) {
             self.id = id
             self.title = title
             self.detail = detail
             self.kind = kind
             self.captionStyle = captionStyle
+            self.isEnabled = isEnabled
             self.action = action
         }
 
@@ -69,10 +81,11 @@ public struct PlayerMenu: Identifiable {
         }
     }
 
-    /// The item focus starts on as it opens: as a submenu, the choice made, else the first. A toggle on
-    /// isn't a choice: a submenu of settings, such as Video Playback, opens on its first.
+    /// The item focus starts on as it opens: as a submenu, the choice made, else the first that can take
+    /// focus. A toggle on isn't a choice: a submenu of settings, such as Video Playback, opens on its
+    /// first.
     func firstFocus(asSubmenu: Bool) -> Item.ID? {
-        let items = sections.flatMap(\.items)
+        let items = sections.flatMap(\.items).filter(\.isEnabled)
         if asSubmenu, let chosen = items.first(where: \.isChosen) { return chosen.id }
         return items.first?.id
     }

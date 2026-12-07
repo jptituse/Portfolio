@@ -1,8 +1,8 @@
 import Foundation
 import PortfolioShared
 
-/// What a movie beyond the server's Request says and draws, and whether it can be selected, for where
-/// asking for it has got to: on its full-screen card and at the top of its page
+/// What a movie or a show beyond the server's Request says and draws, and whether it can be selected, for
+/// where asking for it has got to: on its full-screen card and at the top of its page
 /// (`MovieRequestViewModel.actions`), and under its platter in a row
 /// (`MediaCardViewModel.requestActions(serverName:)`), which shows them without taking focus. Its title
 /// and indicator say it all, with no words beside them (the owner's call): a failed request is told in
@@ -10,7 +10,8 @@ import PortfolioShared
 public struct MovieRequestActions: Hashable, Sendable {
     /// What Request says: "Request for" the server while it can be asked for, then "Requested" from the
     /// moment it's asked for until it's there (waiting for approval, approved, downloading), and
-    /// "Available" once it is.
+    /// "Available" once it is. A show with seasons still to ask for, once some are asked for or there,
+    /// says "Request More", as Seerr's own button does.
     public let title: String
     /// What Request draws beside its title, as the top trailing corner of the movie's posters does
     /// (`MediaRequestIndicator`): a plus while it can be asked for, or is being, binoculars while it
@@ -32,22 +33,27 @@ public struct MovieRequestActions: Hashable, Sendable {
     ///   - kind: what it is, which its indicator follows.
     ///   - serverName: the server it would be added to, for what it says.
     ///   - isRequesting: whether Request is on its way to Seerr.
-    public init(status: MediaRequest.Status?, kind: MediaItem.Kind, serverName: String, isRequesting: Bool = false) {
+    ///   - canRequestMore: for a show, whether any of its seasons can still be asked for, once that's
+    ///     known: nil until it is, when a show some of which is there can.
+    public init(status: MediaRequest.Status?, kind: MediaItem.Kind, serverName: String, isRequesting: Bool = false, canRequestMore: Bool? = nil) {
+        let asksMore = kind == .series && (canRequestMore ?? (status == .partiallyAvailable))
         if isRequesting {
             title = String(localized: "Requesting…")
         } else {
             title = switch status {
             case nil: String(localized: "Request")
             case .notRequested, .declined: String(localized: "Request for \(serverName)")
+            case _ where asksMore: String(localized: "Request More")
             case .requested, .approved, .downloading: String(localized: "Requested")
             case .partiallyAvailable, .available: String(localized: "Available")
             }
         }
         if !isRequesting, let status {
-            indicator = MediaRequestIndicator(status, kind: kind)
+            // A show with nothing left to ask for, some of it there, draws no plus.
+            indicator = asksMore ? .requestable : status == .partiallyAvailable ? nil : MediaRequestIndicator(status, kind: kind)
         } else {
             indicator = .requestable
         }
-        isEnabled = status?.isUnderway != true
+        isEnabled = asksMore || status?.isUnderway != true
     }
 }

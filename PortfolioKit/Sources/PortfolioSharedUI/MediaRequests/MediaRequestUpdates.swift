@@ -2,11 +2,11 @@ import Observation
 import PortfolioShared
 import PortfolioSharedSeerrClient
 
-/// Where requests for movies beyond the server have got to, as the request service last said, from
-/// whichever ask: a list of its suggestions, a movie's own page, or a request made here. Cards show it
-/// over what their movie was loaded with, so requesting a movie from its card turns every poster of it
-/// to "Requested" at once, wherever it is, without loading their rows again, which would rebuild them
-/// around what's open.
+/// Where requests for movies and shows beyond the server have got to, as the request service last said,
+/// from whichever ask: a list of its suggestions, a movie's or a show's own page, or a request made here,
+/// and for a show, each of its seasons. Cards show it over what their movie was loaded with, so
+/// requesting a movie from its card turns every poster of it to "Requested" at once, wherever it is,
+/// without loading their rows again, which would rebuild them around what's open.
 ///
 /// It also keeps the logos TMDb has for them (`logo(for:)`), which the request service's answers leave
 /// out, so each is asked once for the profile's session, whichever card asks.
@@ -14,6 +14,9 @@ import PortfolioSharedSeerrClient
 @Observable
 public final class MediaRequestUpdates {
     private var statuses: [MediaItem.ID: MediaRequest.Status] = [:]
+    /// Where asking for each season of a show beyond the server has got to, by the show, from its page
+    /// and requests made here: a list of shows doesn't say.
+    private var seasonStatuses: [MediaItem.ID: MediaRequest.SeasonStatuses] = [:]
 
     /// TMDb's logo for each title asked about: its path, or nil for one TMDb has none for.
     @ObservationIgnored private var logos: [TMDbTitle: String?] = [:]
@@ -43,6 +46,18 @@ public final class MediaRequestUpdates {
     /// Records where asking for an item has got to, as the service has just said.
     public func update(_ status: MediaRequest.Status, for item: MediaItem.ID) {
         if statuses[item] != status { statuses[item] = status }
+    }
+
+    /// Where asking for each of `show`'s seasons has got to, as the service last said: nil until its page
+    /// has asked, or for a show on the server.
+    public func seasons(for show: MediaItem) -> MediaRequest.SeasonStatuses? {
+        guard !show.isOnServer else { return nil }
+        return seasonStatuses[show.id]
+    }
+
+    /// Records where asking for each of a show's seasons has got to, as the service has just said.
+    public func update(_ seasons: MediaRequest.SeasonStatuses, for show: MediaItem.ID) {
+        if seasonStatuses[show] != seasons { seasonStatuses[show] = seasons }
     }
 
     /// Records where asking for each of `items` has got to, as a list the service just sent says: all at

@@ -69,3 +69,41 @@ public struct MediaRequest: Hashable, Sendable, Identifiable {
         }
     }
 }
+
+extension MediaRequest {
+    /// Where asking for each of a show's seasons has got to, by season number, for its standard version
+    /// and its 4K one, which a request service such as Seerr keeps apart: a season asked for in one can
+    /// still be asked for in the other. A season it doesn't list hasn't been asked for.
+    public struct SeasonStatuses: Hashable, Sendable {
+        public let standard: [Int: Status]
+        public let fourK: [Int: Status]
+
+        public init(standard: [Int: Status] = [:], fourK: [Int: Status] = [:]) {
+            self.standard = standard
+            self.fourK = fourK
+        }
+
+        /// Where asking for `season` has got to, in the 4K version or the standard one.
+        public func status(of season: Int, is4K: Bool) -> Status {
+            (is4K ? fourK : standard)[season] ?? .notRequested
+        }
+
+        /// Whether `season` can't be asked for in that version: it's asked for already, waiting for
+        /// approval, approved or downloading, or some or all of it is on the server.
+        public func isTaken(_ season: Int, is4K: Bool) -> Bool {
+            switch status(of: season, is4K: is4K) {
+            case .notRequested, .declined: false
+            case .requested, .approved, .downloading, .partiallyAvailable, .available: true
+            }
+        }
+
+        /// Where asking for `season` has got to, as a show's page says it: its standard version's, else,
+        /// while nothing's asked for that, its 4K version's, as a movie's status is read.
+        public func shownStatus(of season: Int) -> Status {
+            let standard = status(of: season, is4K: false)
+            let fourK = status(of: season, is4K: true)
+            let isAsked = { (status: Status) in status != .notRequested && status != .declined }
+            return !isAsked(standard) && isAsked(fourK) ? fourK : standard
+        }
+    }
+}

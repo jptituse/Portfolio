@@ -1,8 +1,8 @@
 import Foundation
 
-// What someone may choose as they request a movie. Checked against Seerr's spec (`seerr-api.yml`) and
-// server (`server/routes/service.ts`, `server/entity/MediaRequest.ts`, `server/lib/permissions.ts`) at
-// v3.5.2.
+// What someone may choose as they request a movie or a show. Checked against Seerr's spec
+// (`seerr-api.yml`) and server (`server/routes/service.ts`, `server/entity/MediaRequest.ts`,
+// `server/lib/permissions.ts`) at v3.5.2.
 
 extension SeerrClient {
     /// What whoever's signed in may do, as Seerr has them now (`GET /auth/me`'s `permissions`).
@@ -21,29 +21,47 @@ extension SeerrClient {
     ///
     /// - Throws: `SeerrError.signedOut`, `.unreachable` or `.serverError` if Seerr couldn't list them;
     ///   `CancellationError` if the task is cancelled.
-    public func radarrServers(session: SeerrSession) async throws -> [RadarrServer] {
-        let servers = try await value([SeerrAPI.RadarrServer].self, of: request("service/radarr", on: session.server.url), session: session)
-        let details = await withTaskGroup(of: (Int, SeerrAPI.RadarrServerDetails?).self) { group in
+    public func radarrServers(session: SeerrSession) async throws -> [ServarrServer] {
+        try await servers("radarr", fallbackName: "Radarr", session: session)
+    }
+
+    /// The Sonarr servers Seerr sends show requests to, as `radarrServers(session:)` (`GET /service/sonarr`,
+    /// then `/service/sonarr/{id}`), each with its language profiles too where it's Sonarr 3 or older, and
+    /// its defaults for anime.
+    ///
+    /// - Throws: as `radarrServers(session:)`.
+    public func sonarrServers(session: SeerrSession) async throws -> [ServarrServer] {
+        try await servers("sonarr", fallbackName: "Sonarr", session: session)
+    }
+
+    private func servers(_ kind: String, fallbackName: String, session: SeerrSession) async throws -> [ServarrServer] {
+        let servers = try await value([SeerrAPI.ServarrServer].self, of: request("service/\(kind)", on: session.server.url), session: session)
+        let details = await withTaskGroup(of: (Int, SeerrAPI.ServarrServerDetails?).self) { group in
             for server in servers {
                 group.addTask { [self] in
-                    let path = "service/radarr/\(server.id)"
-                    return (server.id, try? await value(SeerrAPI.RadarrServerDetails.self, of: request(path, on: session.server.url), session: session))
+                    let path = "service/\(kind)/\(server.id)"
+                    return (server.id, try? await value(SeerrAPI.ServarrServerDetails.self, of: request(path, on: session.server.url), session: session))
                 }
             }
-            return await group.reduce(into: [Int: SeerrAPI.RadarrServerDetails]()) { found, answer in found[answer.0] = answer.1 }
+            return await group.reduce(into: [Int: SeerrAPI.ServarrServerDetails]()) { found, answer in found[answer.0] = answer.1 }
         }
         try Task.checkCancellation()
         return servers.map { server in
             let detail = details[server.id]
-            return RadarrServer(
+            return ServarrServer(
                 id: server.id,
-                name: server.name ?? "Radarr",
+                name: server.name ?? fallbackName,
                 is4K: server.is4k ?? false,
                 isDefault: server.isDefault ?? false,
                 defaultProfileID: server.activeProfileId,
                 defaultRootFolder: server.activeDirectory,
+                defaultLanguageProfileID: server.activeLanguageProfileId,
+                defaultAnimeProfileID: server.activeAnimeProfileId,
+                defaultAnimeRootFolder: server.activeAnimeDirectory,
+                defaultAnimeLanguageProfileID: server.activeAnimeLanguageProfileId,
                 profiles: (detail?.profiles ?? []).map { .init(id: $0.id, name: $0.name ?? "Profile \($0.id)") },
-                rootFolders: (detail?.rootFolders ?? []).map { .init(path: $0.path, freeSpace: $0.freeSpace) }
+                rootFolders: (detail?.rootFolders ?? []).map { .init(path: $0.path, freeSpace: $0.freeSpace) },
+                languageProfiles: (detail?.languageProfiles ?? []).map { .init(id: $0.id, name: $0.name ?? "Language \($0.id)") }
             )
         }
     }
@@ -58,6 +76,22 @@ extension SeerrClient {
         body["serverId"] = options.serverID
         body["profileId"] = options.profileID
         body["rootFolder"] = options.rootFolder
+        return body
+    }
+
+    /// `POST /request`'s body for the show `tmdbID`, with `options`: the seasons chosen, or every season
+    /// (`"all"`, which Seerr takes as every season but the specials) without, and the rest as for a
+    /// movie, with the language profile chosen, which Seerr takes only from someone it lets choose the
+    /// rest.
+    static func showRequestBody(_ tmdbID: Int, options: MovieRequestOptions?) -> [String: Any] {
+        var body: [String: Any] = ["mediaType": "tv", "mediaId": tmdbID]
+        body["seasons"] = options?.seasons.map { $0.sorted() as Any } ?? "all"
+        guard let options else { return body }
+        body["is4k"] = options.is4K
+        body["serverId"] = options.serverID
+        body["profileId"] = options.profileID
+        body["rootFolder"] = options.rootFolder
+        body["languageProfileId"] = options.languageProfileID
         return body
     }
 }

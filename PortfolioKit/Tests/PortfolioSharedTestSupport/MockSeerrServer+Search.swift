@@ -3,8 +3,8 @@ import Foundation
 /// Seerr's search, as `server/routes/search.ts` answers it, from TMDb's multi search (`/search/multi`,
 /// without adult titles): the shows, movies and people whose names contain the query, ignoring case and
 /// accents, a movie by any title TMDb knows it by (`Movie.alternativeTitles`), all mixed together, the most
-/// popular first, as TMDb mixes them, 20 to a page, with what Seerr knows of each movie, as it adds to any
-/// list. Someone is as popular as the most popular movie they're in. A page past the last has nothing on
+/// popular first, as TMDb mixes them, 20 to a page, with what Seerr knows of each movie and show, as it adds
+/// to any list. Someone is as popular as the most popular movie they're in. A page past the last has nothing on
 /// it, as TMDb answers. A query of the form "tmdb:603" finds the movie with that TMDb ID, on whichever page
 /// is asked, as Seerr's own search answers it (`server/lib/search.ts`).
 extension MockSeerrServer {
@@ -20,7 +20,7 @@ extension MockSeerrServer {
         }
         let page = max(1, Int(items.first { $0.name == "page" }?.value ?? "") ?? 1)
         let movies = self.movies.filter { !$0.adult }
-        let shows = self.shows.filter { Self.name($0.name, contains: query) }.map { ($0.popularity, showResultJSON($0)) }
+        let shows = self.shows.filter { Self.name($0.name, contains: query) }.map { ($0.popularity, showListJSON($0)) }
         let titles = movies.filter { movie in ([movie.title] + movie.alternativeTitles).contains { Self.name($0, contains: query) } }
             .map { ($0.popularity, resultJSON($0)) }
         var named: Set<String> = []
@@ -43,24 +43,6 @@ extension MockSeerrServer {
             "totalResults": found.count,
             "results": Array(found.dropFirst((page - 1) * perPage).prefix(perPage)),
         ] as [String: Any])
-    }
-
-    /// `TvResult`, as Seerr lists a show.
-    private func showResultJSON(_ show: Show) -> [String: Any] {
-        var json: [String: Any] = [
-            "id": show.id,
-            "mediaType": "tv",
-            "name": show.name,
-            "originalName": show.name,
-            "genreIds": show.genres.compactMap { Self.movieGenreID($0) },
-            "popularity": show.popularity,
-            "posterPath": show.posterPath ?? NSNull(),
-            "backdropPath": show.backdropPath ?? NSNull(),
-            "originCountry": ["US"],
-        ]
-        json["overview"] = show.overview ?? ""
-        json["firstAirDate"] = show.firstAirDate ?? ""
-        return json
     }
 
     private static func name(_ name: String, contains query: String) -> Bool {

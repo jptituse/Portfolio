@@ -50,19 +50,57 @@ extension MediaItem {
     private static let sampleRequestStatuses: [MediaRequest.Status] = [
         .notRequested, .requested, .approved, .downloading(progress: 0.4), .available,
     ]
+
+    /// A sample show beyond the server, as Seerr suggests it, its first season there and its second
+    /// asked for (`MediaItemDetails.sampleShow`, `MediaRequest.SeasonStatuses.sampleShow`), so the rest
+    /// can be asked for.
+    static let sampleShowSuggestion = MediaItem(
+        id: "seerr-tv-1",
+        name: "Sample Show Suggestion",
+        kind: .series,
+        overview: "A sample of a show that isn't all on the server, which Seerr suggested.",
+        productionYear: 2019,
+        genres: ["Drama"],
+        tmdbID: 1,
+        isOnServer: false,
+        requestStatus: .partiallyAvailable
+    )
+}
+
+extension MediaItemDetails {
+    /// The sample show's details: its specials, three seasons with episodes and one still to air, and
+    /// where it airs.
+    static let sampleShow = MediaItemDetails(
+        studios: ["Sample Studio"],
+        seasons: [
+            ShowSeason(number: 0, name: "Specials", episodeCount: 2),
+            ShowSeason(number: 1, name: "Season 1", episodeCount: 8),
+            ShowSeason(number: 2, name: "Season 2", episodeCount: 10),
+            ShowSeason(number: 3, name: "Season 3", episodeCount: 10),
+            ShowSeason(number: 4, name: "Season 4", episodeCount: 0),
+        ],
+        networks: ["Sample Network"],
+        showStatus: .returning
+    )
+}
+
+extension MediaRequest.SeasonStatuses {
+    /// The sample show's: its first season there, its second waiting for approval.
+    static let sampleShow = MediaRequest.SeasonStatuses(standard: [1: .available, 2: .requested])
 }
 
 extension MovieRequestSearch {
     /// Finds the sample movies beyond the server for anything typed, with no artwork, all but the one on
-    /// the server, and the first sample movies on it, as Seerr finds those the server's own search
-    /// missed, for UI tests without a Seerr.
+    /// the server, with the sample show among them, as Seerr mixes them, and the first sample movies on
+    /// it, as Seerr finds those the server's own search missed, for UI tests without a Seerr.
     static func sample() -> MovieRequestSearch {
         MovieRequestSearch(
             isAvailable: { true },
             prepare: {},
             find: { _ in
-                Found(
-                    beyondServer: MediaItem.sampleSuggestions.filter { $0.requestStatus != .available },
+                let movies = MediaItem.sampleSuggestions.filter { $0.requestStatus != .available }
+                return Found(
+                    beyondServer: Array(movies.prefix(1)) + [MediaItem.sampleShowSuggestion] + movies.dropFirst(),
                     onServer: Array(MediaItem.samples.prefix(4))
                 )
             },
@@ -72,8 +110,8 @@ extension MovieRequestSearch {
 }
 
 extension CurrentProfileViewModel {
-    /// Search of the profile's server, finding the sample movies beyond it for anything typed, as Seerr
-    /// would, and sample movies on it, for UI tests without a Seerr. The sample session's server doesn't
+    /// Search of the profile's server, finding the sample movies and show beyond it for anything typed,
+    /// as Seerr would, and sample movies on it, for UI tests without a Seerr. The sample session's server doesn't
     /// exist, so they show beside why it couldn't be searched.
     public func makeSampleSeerrSearchViewModel() -> SearchViewModel {
         makeSearchViewModel(requests: .sample())
@@ -82,11 +120,11 @@ extension CurrentProfileViewModel {
 
 extension RelatedMediaGroup {
     /// A sample row of recommendations, as Home mixes them: sample movies on the server, then movies
-    /// beyond it that Seerr suggests, for previews, and for UI tests without a Seerr.
+    /// beyond it that Seerr suggests, and a show, for previews, and for UI tests without a Seerr.
     public static let sampleWithSuggestions = RelatedMediaGroup(
         id: "sample-suggestions",
         title: "Because You Watched Sample Movie 1",
-        items: Array(MediaItem.samples.prefix(2)) + MediaItem.sampleSuggestions
+        items: Array(MediaItem.samples.prefix(2)) + MediaItem.sampleSuggestions + [MediaItem.sampleShowSuggestion]
     )
 }
 

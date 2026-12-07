@@ -232,6 +232,56 @@ public final class MediaDetailViewModel: Identifiable {
         return episodes.first { seasonNumber(of: $0) != 0 } ?? episodes.first
     }
 
+    // MARK: Seasons to request
+
+    /// One of the seasons of a show beyond the server, as its page lists them: its name, how many episodes
+    /// and when it first aired, and where asking for it has got to.
+    public struct RequestSeason: Identifiable, Hashable {
+        /// Its number, 0 for specials.
+        public let id: Int
+        /// "Season 2", or "Specials".
+        public let name: String
+        /// "10 Episodes · 2008".
+        public let detail: String
+        public let status: MediaRequest.Status
+
+        /// Where asking for it has got to, in Seerr's words: "Not Requested", "Pending", "Approved",
+        /// "Downloading · 40%", "Partially Available", "Available".
+        public var statusName: String {
+            status.seasonStatusName
+        }
+
+        /// What its tile draws beside where asking for it has got to, as a poster's corner does, while
+        /// that's on its way: binoculars waiting for approval, then the ring. Nil otherwise.
+        public var indicator: MediaRequestIndicator? {
+            status.isUnderway ? MediaRequestIndicator(status, kind: .season) : nil
+        }
+
+        /// Whether all of it is there, or some.
+        public var isThere: Bool {
+            status == .available || status == .partiallyAvailable
+        }
+    }
+
+    /// The seasons of a show beyond the server with episodes, the specials last, with where asking for
+    /// each has got to, as Seerr last said (`MediaRequestUpdates`), its standard version's, else its 4K
+    /// one's: none for anything else, or until Seerr has described it.
+    public var requestSeasons: [RequestSeason] {
+        guard !item.isOnServer, item.kind == .series, let seasons = details?.seasons else { return [] }
+        let statuses = requestUpdates?.seasons(for: item)
+        let listed = seasons.filter { $0.episodeCount > 0 }
+        return (listed.filter { !$0.isSpecials } + listed.filter(\.isSpecials)).map { season in
+            // A day, as midnight in UTC.
+            let year = season.airDate.map { $0.formatted(Date.FormatStyle(timeZone: .gmt).year()) }
+            return RequestSeason(
+                id: season.number,
+                name: MovieRequestOptionsViewModel.name(of: season),
+                detail: [MovieRequestOptionsViewModel.episodes(season.episodeCount), year].compactMap { $0 }.joined(separator: " · "),
+                status: statuses?.shownStatus(of: season.number) ?? .notRequested
+            )
+        }
+    }
+
     // MARK: Cast and crew
 
     /// Whether selecting someone in Cast & Crew opens their page: only on an item on the server, where
@@ -337,11 +387,22 @@ public final class MediaDetailViewModel: Identifiable {
         if let studios = details?.studios, !studios.isEmpty {
             facts.append(Fact(label: studios.count == 1 ? "Studio" : "Studios", value: studios.joined(separator: ", ")))
         }
-        if let released = details?.releaseDate {
+        if let networks = details?.networks, !networks.isEmpty {
+            facts.append(Fact(label: networks.count == 1 ? "Network" : "Networks", value: networks.joined(separator: ", ")))
+        }
+        // A show's first episode, else a movie's release.
+        let released = item.kind == .series ? "First Aired" : "Released"
+        if let date = details?.releaseDate {
             // A day, which the server gives as midnight in UTC.
-            facts.append(Fact(label: "Released", value: released.formatted(Date.FormatStyle(date: .long, time: .omitted, timeZone: .gmt))))
+            facts.append(Fact(label: released, value: date.formatted(Date.FormatStyle(date: .long, time: .omitted, timeZone: .gmt))))
         } else if let year = item.productionYear {
-            facts.append(Fact(label: "Released", value: String(year)))
+            facts.append(Fact(label: released, value: String(year)))
+        }
+        if let status = details?.showStatus { facts.append(Fact(label: "Status", value: Self.name(of: status))) }
+        let seasons = (details?.seasons ?? []).filter { !$0.isSpecials && $0.episodeCount > 0 }
+        if !seasons.isEmpty {
+            let episodes = seasons.map(\.episodeCount).reduce(0, +)
+            facts.append(Fact(label: "Seasons", value: "\(seasons.count) · \(MovieRequestOptionsViewModel.episodes(episodes))"))
         }
         if let runtime = item.runtime {
             facts.append(Fact(label: "Run Time", value: runtime.formatted(.units(allowed: [.hours, .minutes], width: .narrow))))
@@ -354,6 +415,18 @@ public final class MediaDetailViewModel: Identifiable {
         if let budget = details?.budget { facts.append(Fact(label: "Budget", value: Self.dollars(budget))) }
         if let revenue = details?.revenue { facts.append(Fact(label: "Box Office", value: Self.dollars(revenue))) }
         return Column(title: "Information", facts: facts)
+    }
+
+    /// Where a show is in its run, as TMDb words it.
+    private static func name(of status: ShowStatus) -> String {
+        switch status {
+        case .returning: "Returning Series"
+        case .ended: "Ended"
+        case .canceled: "Canceled"
+        case .inProduction: "In Production"
+        case .planned: "Planned"
+        case .pilot: "Pilot"
+        }
     }
 
     /// "$165M", or "$1.2B": a budget or box office, in US dollars.
