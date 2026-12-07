@@ -10,7 +10,7 @@ extension SeerrClient {
     static let lastPage = 500
 
     /// A page of the movies trending today (`GET /discover/trending`, with `mediaType=movie`, which
-    /// Seerr has taken since 3.4; TMDb's `/trending/movie/day`), and how many pages there are.
+    /// Seerr has taken since 3.2; TMDb's `/trending/movie/day`), and how many pages there are.
     ///
     /// Each is as a poster shows it, marked as not on the server, leaving out what Seerr has on its own
     /// media server, has blocklisted, and adult ones, so a page can have fewer than `moviesPerPage`. An
@@ -25,16 +25,32 @@ extension SeerrClient {
 
     /// A page of the movies trending today, in Seerr's rank order, as `trendingMovies(page:session:)`
     /// lists them, but each of them, whatever Seerr has of it, with whether it's one to offer someone to
-    /// ask for: not on Seerr's own media server, not blocklisted, and not adult. For Home's Top 10, where
-    /// one on the server is the server's.
+    /// ask for: not on Seerr's own media server, not blocklisted, and not adult. For Home's Top 10 Movies,
+    /// where one on the server is the server's.
     ///
     /// - Throws: as `trendingMovies(page:session:)`.
-    public func rankedTrendingMovies(page: Int, session: SeerrSession) async throws -> (movies: [(movie: MediaItem, isOffered: Bool)], pageCount: Int) {
+    public func rankedTrendingMovies(page: Int, session: SeerrSession) async throws -> (titles: [(title: MediaItem, isOffered: Bool)], pageCount: Int) {
         let listed = try await listedPage("discover/trending", query: Self.trendingQuery, page: page, session: session)
         return (listed.results.map { (MediaItem($0), $0.isOffered) }, listed.pageCount)
     }
 
-    /// Only movies, which Seerr has taken since 3.4.
+    /// A page of the shows trending today, in Seerr's rank order (`GET /discover/trending`, with
+    /// `mediaType=tv`, which Seerr has taken since 3.2; TMDb's `/trending/tv/day`), and how many pages
+    /// there are: each of them as a poster shows it, marked as not on the server, whatever Seerr has of
+    /// it, with whether it's one to offer someone to ask for (`SeerrAPI.ShowResult.isOffered`: Seerr
+    /// hasn't all of it on its own media server, and hasn't blocklisted it; one with some of its seasons
+    /// there is, for the rest). For Home's Top 10 Shows, where one on the server is the server's. An
+    /// older Seerr lists movies and people among them, which are left out, so a page can have fewer
+    /// than `moviesPerPage`.
+    ///
+    /// - Throws: as `trendingMovies(page:session:)`.
+    public func rankedTrendingShows(page: Int, session: SeerrSession) async throws -> (titles: [(title: MediaItem, isOffered: Bool)], pageCount: Int) {
+        let query = [URLQueryItem(name: "page", value: String(page)), URLQueryItem(name: "mediaType", value: "tv")]
+        let listed = try await value(SeerrAPI.ShowPage.self, of: request("discover/trending", on: session.server.url, query: query), session: session)
+        return (listed.results.map { (MediaItem($0), $0.isOffered) }, min(listed.totalPages ?? page, Self.lastPage))
+    }
+
+    /// Only movies, which Seerr has taken since 3.2.
     private static let trendingQuery = [URLQueryItem(name: "mediaType", value: "movie")]
 
     /// A page of the most popular movies, only `genre`'s if given (`GET /discover/movies`, with
@@ -81,7 +97,7 @@ extension SeerrAPI {
     struct MoviePage: Decodable {
         let totalPages: Int?
         /// Its movies. A result that isn't one is left out: an older Seerr's trending, which takes no
-        /// `mediaType`, lists shows and people (`TvResult`, `PersonResult`) among them.
+        /// `mediaType` before 3.2, lists shows and people (`TvResult`, `PersonResult`) among them.
         let results: [MovieResult]
 
         init(from decoder: any Decoder) throws {

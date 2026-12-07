@@ -54,12 +54,69 @@ struct SeerrClientDiscoverTests {
     }
 
     @Test func leavesOutTheShowsAndPeopleAnOlderSeerrListsAsTrending() async throws {
-        let seerr = makeSeerr(version: "3.3.0", movies: [movie(1, "Arrival", trendingRank: 1)])
+        // Before 3.2, Seerr took no `mediaType`.
+        let seerr = makeSeerr(version: "3.1.0", movies: [movie(1, "Arrival", trendingRank: 2)])
+        seerr.shows = [show(1399, "A Show", trendingRank: 1)]
         let session = try await signIn(to: seerr)
 
         let trending = try await client.trendingMovies(page: 1, session: session)
 
         #expect(trending.movies.map(\.name) == ["Arrival"])
+    }
+
+    func show(_ id: Int, _ name: String, trendingRank: Int?, firstAirDate: String? = "2016-07-15") -> MockSeerrServer.Show {
+        var show = MockSeerrServer.Show(id: id, name: name, posterPath: "/tv-\(id).jpg", firstAirDate: firstAirDate)
+        show.trendingRank = trendingRank
+        return show
+    }
+
+    @Test func ranksTheShowsTrendingTodayWithWhetherSeerrWouldOfferEach() async throws {
+        let seerr = makeSeerr(movies: [movie(1, "Arrival", trendingRank: 1)])
+        var available = show(2, "On Seerr's Server", trendingRank: 3)
+        available.mediaStatus = 5
+        var partlyAvailable = show(3, "Partly There", trendingRank: 4)
+        partlyAvailable.mediaStatus = 4
+        var blocklisted = show(4, "Blocklisted", trendingRank: 5)
+        blocklisted.mediaStatus = 6
+        seerr.shows = [
+            show(1, "Severance", trendingRank: 2), available, partlyAvailable, blocklisted, show(5, "Stranger Things", trendingRank: 1),
+            show(6, "Not Trending", trendingRank: nil),
+        ]
+        let session = try await signIn(to: seerr)
+
+        let trending = try await client.rankedTrendingShows(page: 1, session: session)
+
+        // Only shows, every one, in rank order: TMDb numbers them apart from movies.
+        #expect(trending.titles.map { $0.title.name } == ["Stranger Things", "Severance", "On Seerr's Server", "Partly There", "Blocklisted"])
+        #expect(trending.titles.map { $0.isOffered } == [true, true, false, true, false])
+        #expect(trending.titles.allSatisfy { !$0.title.isOnServer && $0.title.kind == .series })
+        #expect(trending.titles.map { $0.title.id } == ["seerr-tv-5", "seerr-tv-1", "seerr-tv-2", "seerr-tv-3", "seerr-tv-4"])
+        #expect(trending.titles[3].title.requestStatus == .partiallyAvailable)
+        #expect(trending.titles[0].title.premiereDate != nil)
+        #expect(trending.pageCount == 1)
+        #expect(query(of: try request(to: seerr, at: "discover/trending")) == ["page": "1", "mediaType": "tv"])
+    }
+
+    @Test func listsTheShowsTrendingTodayAPageAtATime() async throws {
+        let seerr = makeSeerr(movies: [])
+        seerr.shows = (1...25).map { show($0, "Show \($0)", trendingRank: $0) }
+        let session = try await signIn(to: seerr)
+
+        let second = try await client.rankedTrendingShows(page: 2, session: session)
+
+        #expect(second.titles.map { $0.title.name } == (21...25).map { "Show \($0)" })
+        #expect(second.pageCount == 2)
+    }
+
+    @Test func leavesOutTheMoviesAndPeopleAnOlderSeerrListsAsTrendingShows() async throws {
+        let seerr = makeSeerr(version: "3.1.0", movies: [movie(1, "Arrival", trendingRank: 1), movie(2, "Dune", trendingRank: 3)])
+        seerr.shows = [show(1, "Severance", trendingRank: 2)]
+        let session = try await signIn(to: seerr)
+
+        let trending = try await client.rankedTrendingShows(page: 1, session: session)
+
+        #expect(trending.titles.map { $0.title.name } == ["Severance"])
+        #expect(trending.titles.first?.title.id == "seerr-tv-1")
     }
 
     @Test func leavesOutWhatSeerrHasOnItsServerBlocklistedAndAdultMovies() async throws {

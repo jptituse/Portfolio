@@ -7,7 +7,7 @@ import PortfolioSharedSeerrClient
 /// by TMDb ID against the movies the profile can see there as Home's rows' suggestions are, along with
 /// what Seerr has on its own server, has blocklisted, or marks adult, and what isn't out to watch at home
 /// (`released(_:limit:now:)`). `updates` takes on where asking for each movie listed has got to, as Home's
-/// suggestions do.
+/// suggestions do. Home's Top 10s, of the movies and the shows trending today, are here too.
 extension MovieRequests {
     /// Seerr's movie genres, by name.
     ///
@@ -68,64 +68,146 @@ extension MovieRequests {
         }
     }
 
-    /// The first `limit` movies trending today, as Seerr ranks them (TMDb's day), for Home's Top 10: each
-    /// one the profile can see on the server as the server's item, which plays and shows where they got
-    /// to, found by TMDb ID among the movies there as suggestions are, and asked for together, in one
-    /// request; else, while Seerr would offer it and it's out to watch at home (`released(_:limit:now:)`),
-    /// as its suggestion, to request. Anything else, such as one only in theaters, one Seerr has
-    /// blocklisted, marks adult, or has on its own media server where the profile can't see it, is passed
-    /// over for the next. It asks for pages of the list one after another, up to `pagesAhead` past the
-    /// first, until it has `limit`, and about movies out lately only as many at a time as could still make
-    /// it up.
+    /// The first `limit` movies trending today, as Seerr ranks them (TMDb's day), for Home's Top 10
+    /// Movies: each one the profile can see on the server as the server's item, which plays and shows
+    /// where they got to, found by TMDb ID among the movies there as suggestions are, and asked for
+    /// together, in one request; else, while Seerr would offer it and it's out to watch at home
+    /// (`released(_:limit:now:)`), as its suggestion, to request. Anything else, such as one only in
+    /// theaters, one Seerr has blocklisted, marks adult, or has on its own media server where the profile
+    /// can't see it, is passed over for the next. It asks for pages of the list one after another, up to
+    /// `pagesAhead` past the first, until it has `limit`, and about the movies out lately on each
+    /// together, as `top(_:limit:)` does.
     ///
     /// - Throws: a `SeerrError`, a `JellyfinError` if the server can't say what it has, or
     ///   `CancellationError` if the task is cancelled.
     public func topMovies(limit: Int) async throws -> [MediaItem] {
+        try await top(.movies, limit: limit)
+    }
+
+    /// The first `limit` shows trending today, as Seerr ranks them (TMDb's day), for Home's Top 10 Shows,
+    /// as `topMovies(limit:)` has the movies: each one the profile can see on the server as the server's
+    /// show, found by TMDb ID among the shows there (which TMDb numbers apart from movies), and asked for
+    /// together; else, while Seerr would offer it (it hasn't all of it on its own media server, and
+    /// hasn't blocklisted it) and it has started airing (`aired(_:now:)`), as its suggestion, to request.
+    /// Anything else is passed over for the next, up to `pagesAhead` pages past the first.
+    ///
+    /// - Throws: a `SeerrError`, a `JellyfinError` if the server can't say what it has, or
+    ///   `CancellationError` if the task is cancelled.
+    public func topShows(limit: Int) async throws -> [MediaItem] {
+        try await top(.shows, limit: limit)
+    }
+
+    /// The first `limit` titles of `list`, as Seerr ranks them: those the profile can see on the server
+    /// as the server's, asked for together in one request, and those beyond it that Seerr would offer
+    /// and that are kept for `list` (`kept(_:for:)`), as Seerr's, in rank order. Anything else is passed
+    /// over for the next, reading on a page at a time, up to `pagesAhead` past the first, until it has
+    /// `limit`.
+    ///
+    /// Home waits for it only `suggestionsTimeout`, and each lookup is a round trip to Seerr, and from
+    /// there to TMDb, so it looks up as much as it can at once. It asks `kept(_:for:)` about the titles
+    /// of a page in rank order up to where those that need nothing asked (`isKeptWithoutAsking(_:for:)`)
+    /// would make up `limit`, all together, so a page takes one round of lookups; if a page can't make
+    /// up `limit` without them, it asks for the next page meanwhile. Asked in rounds of as many as could
+    /// still make up `limit`, as many trending movies are only in theaters, a slow Seerr took longer
+    /// than Home waits, and the Top 10 Movies went missing.
+    private func top(_ list: TopList, limit: Int) async throws -> [MediaItem] {
         guard isAvailable, let session = sessionManager.state.session else { throw SeerrError.notConnected }
-        async let serverIDs = serverMovieIDs()
+        // TMDb numbers movies and shows apart, so each is matched among its own kind on the server.
+        async let serverIDs = list == .shows ? serverShowIDs() : serverMovieIDs()
         var page = 1
-        var listed = try await listPage(page) { client, page, session in
-            try await client.rankedTrendingMovies(page: page, session: session)
-        }
-        // A movie can be in more than one of the profile's libraries: the first it's listed by.
+        var listed = try await listPage(page, list.listing)
+        // A title can be in more than one of the profile's libraries: the first it's listed by.
         let onServer = Dictionary(try await serverIDs.map { ($1, $0) }, uniquingKeysWith: min)
-        var picks: [TopMovie] = []
+        var picks: [TopPick] = []
         var listedIDs: Set<Int> = []
+        var nextPage: Task<TopList.Page, any Error>?
+        defer { nextPage?.cancel() }
         while true {
-            var unpicked = listed.movies[...]
+            let hasNextPage = page < listed.pageCount && page <= Self.pagesAhead
+            var unpicked = listed.titles[...]
             while picks.count < limit, !unpicked.isEmpty {
-                // As many as would make up `limit` if every one of Seerr's is out at home.
-                var round: [TopMovie] = []
-                while picks.count + round.count < limit, case let (movie, isOffered)? = unpicked.popFirst() {
-                    guard let tmdbID = movie.tmdbID, listedIDs.insert(tmdbID).inserted else { continue }
+                // In rank order, up to where those kept without asking anything would make up `limit`.
+                var round: [TopPick] = []
+                var settled = picks.count
+                while settled < limit, case let (title, isOffered)? = unpicked.popFirst() {
+                    guard let tmdbID = title.tmdbID, listedIDs.insert(tmdbID).inserted else { continue }
                     if let serverID = onServer[tmdbID] {
                         round.append(.onServer(serverID))
+                        settled += 1
                     } else if isOffered {
-                        round.append(.beyondServer(movie))
+                        round.append(.beyondServer(title))
+                        if isKeptWithoutAsking(title, for: list) { settled += 1 }
                     }
                 }
-                let released = Set(await released(round.compactMap(\.suggestion)).map(\.id))
-                picks += round.filter { pick in pick.suggestion.map { released.contains($0.id) } ?? true }
+                if settled < limit, unpicked.isEmpty, hasNextPage, nextPage == nil {
+                    // This page makes up `limit` only if enough of its lookups are kept.
+                    nextPage = Task { [page, listing = list.listing] in try await self.listPage(page + 1, listing) }
+                }
+                let keptIDs = Set(await kept(round.compactMap(\.suggestion), for: list).map(\.id))
+                picks += round.filter { pick in pick.suggestion.map { keptIDs.contains($0.id) } ?? true }
             }
-            guard picks.count < limit, page < listed.pageCount, page <= Self.pagesAhead else { break }
+            guard picks.count < limit, hasNextPage else { break }
             page += 1
-            listed = try await listPage(page) { client, page, session in
-                try await client.rankedTrendingMovies(page: page, session: session)
+            if let asked = nextPage {
+                nextPage = nil
+                listed = try await asked.value
+            } else {
+                listed = try await listPage(page, list.listing)
             }
         }
+        // A round's lookups can keep more than `limit` needs.
+        picks = Array(picks.prefix(limit))
         let serverItems = try await client.items(picks.compactMap(\.serverID), session: session)
         let found = Dictionary(serverItems.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         updates.record(picks.compactMap(\.suggestion))
         return picks.compactMap { pick in
             switch pick {
             case .onServer(let id): found[id]
-            case .beyondServer(let movie): movie
+            case .beyondServer(let title): title
             }
         }
     }
 
-    /// One of the top movies: the server's, by its identifier, or Seerr's.
-    private enum TopMovie {
+    /// Of `suggestions`, Seerr's titles of `list` beyond the server that it would offer, those to offer
+    /// the profile: movies out to watch at home, shows that have started airing. It asks about every
+    /// movie out lately together.
+    private func kept(_ suggestions: [MediaItem], for list: TopList) async -> [MediaItem] {
+        switch list {
+        case .movies: await released(suggestions)
+        case .shows: aired(suggestions)
+        }
+    }
+
+    /// Whether `kept(_:for:)` keeps `title`, one of Seerr's titles of `list` beyond the server that it
+    /// would offer, without asking anything about it: a movie out long enough ago to be out at home
+    /// (`releaseCheck(premiering:now:)`), or a show that has started airing.
+    private func isKeptWithoutAsking(_ title: MediaItem, for list: TopList, now: Date = .now) -> Bool {
+        switch list {
+        case .movies: Self.releaseCheck(premiering: title.premiereDate, now: now) == .out
+        case .shows: !aired([title], now: now).isEmpty
+        }
+    }
+
+    /// One of Home's Top 10s: the movies trending today, or the shows.
+    private enum TopList {
+        case movies
+        case shows
+
+        /// A page of what's trending today of its kind, in Seerr's rank order, each with whether Seerr
+        /// would offer it, and how many pages there are.
+        typealias Page = (titles: [(title: MediaItem, isOffered: Bool)], pageCount: Int)
+
+        /// Asks for a page of what's trending today of its kind (`Page`).
+        var listing: @Sendable (SeerrClient, Int, SeerrSession) async throws -> Page {
+            switch self {
+            case .movies: { client, page, session in try await client.rankedTrendingMovies(page: page, session: session) }
+            case .shows: { client, page, session in try await client.rankedTrendingShows(page: page, session: session) }
+            }
+        }
+    }
+
+    /// One of a Top 10's titles: the server's, by its identifier, or Seerr's.
+    private enum TopPick {
         case onServer(MediaItem.ID)
         case beyondServer(MediaItem)
 
@@ -134,7 +216,7 @@ extension MovieRequests {
         }
 
         var suggestion: MediaItem? {
-            if case .beyondServer(let movie) = self { movie } else { nil }
+            if case .beyondServer(let title) = self { title } else { nil }
         }
     }
 

@@ -400,8 +400,11 @@ struct HomeViewModelSuggestionsTests {
         await home.load()
 
         // The movies the rows are like are found among the movies on the server, by their identifiers,
-        // not asked for by them.
-        #expect(jellyfin.requests.count { $0.url?.path == "/Items" && $0.url?.query?.contains("hasTmdbId=true") == true } == 1)
+        // not asked for by them. (The Top 10 Shows asks which shows are there, apart.)
+        #expect(jellyfin.requests.count { request in
+            let query = request.url?.query ?? ""
+            return request.url?.path == "/Items" && query.contains("hasTmdbId=true") && query.contains("includeItemTypes=Movie")
+        } == 1)
         #expect(!jellyfin.requests.contains { request in
             let query = request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }?.queryItems ?? []
             return query.contains { $0.name == "ids" }
