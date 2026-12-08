@@ -113,8 +113,8 @@ struct SearchViewModelCollectionsTests {
 
         await type("matrix", into: search)
 
-        // As popular as its most popular movie, so right after it, as TMDb lists it.
-        #expect(search.titlesBeyondServer.map(\.name) == ["The Matrix", "The Matrix Collection", "The Matrix Reloaded", "The Matrix Revolutions"])
+        // As well matched as its movies, after them: TMDb rates its movies, not it.
+        #expect(search.titlesBeyondServer.map(\.name) == ["The Matrix", "The Matrix Reloaded", "The Matrix Revolutions", "The Matrix Collection"])
         let collection = try #require(search.titlesBeyondServer.first { $0.kind == .boxSet })
         #expect(collection.id == "seerr-collection-2344")
         #expect(!collection.isOnServer)
@@ -154,10 +154,10 @@ struct SearchViewModelCollectionsTests {
 
         await type("dark knight", into: search)
 
-        // The Dark Knight is on the server, so it's in the grid; the collection is as popular.
+        // The Dark Knight is on the server, so it's in the grid; the collection, unrated, after the movie.
         #expect(search.items.map(\.name) == ["The Dark Knight"])
-        #expect(search.titlesBeyondServer.map(\.name) == ["The Dark Knight Collection", "The Dark Knight Rises"])
-        let collection = search.titlesBeyondServer[0]
+        #expect(search.titlesBeyondServer.map(\.name) == ["The Dark Knight Rises", "The Dark Knight Collection"])
+        let collection = try #require(search.titlesBeyondServer.first { $0.kind == .boxSet })
         let card = search.card(for: collection)
         #expect(card.requestStatus == .partiallyAvailable)
         #expect(card.requestIndicator == .requestable)
@@ -213,7 +213,7 @@ struct SearchViewModelCollectionsTests {
 
         profile.preferences?.hidesAdultContent = false
 
-        #expect(search.titlesBeyondServer.map(\.name) == ["The Matrix", "The Matrix Collection", "The Matrix Reloaded", "The Matrix Revolutions"])
+        #expect(search.titlesBeyondServer.map(\.name) == ["The Matrix", "The Matrix Reloaded", "The Matrix Revolutions", "The Matrix Collection"])
     }
 
     @Test func leavesOutACollectionWhoseOnlyMoviesBeyondTheServerAreAdultContent() async throws {
@@ -231,7 +231,7 @@ struct SearchViewModelCollectionsTests {
 
         profile.preferences?.hidesAdultContent = false
 
-        #expect(search.titlesBeyondServer.map(\.name) == ["The Dark Knight Collection", "The Dark Knight Rises"])
+        #expect(search.titlesBeyondServer.map(\.name) == ["The Dark Knight Rises", "The Dark Knight Collection"])
     }
 
     @Test func leavesOutACollectionThatsAdultContentByItsName() async throws {

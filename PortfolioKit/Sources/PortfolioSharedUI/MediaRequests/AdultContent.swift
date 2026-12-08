@@ -236,10 +236,16 @@ enum AdultContent {
     private static func isWordScalar(_ bytes: ArraySlice<UInt8>) -> Bool {
         if bytes.count == 1, let byte = bytes.first { return isWordCharacter(byte) }
         guard let scalar = String(decoding: bytes, as: UTF8.self).unicodeScalars.first else { return false }
-        if unspacedScripts.contains(where: { $0.contains(scalar.value) }) { return false }
+        if isUnspaced(scalar) { return false }
         let properties = scalar.properties
         return properties.isAlphabetic || properties.numericType != nil || properties.generalCategory == .nonspacingMark
             || properties.generalCategory == .spacingMark
+    }
+
+    /// Whether `scalar` is of a script that doesn't space its words: Han, kana, Thai, Lao, Khmer or
+    /// Burmese.
+    static func isUnspaced(_ scalar: Unicode.Scalar) -> Bool {
+        unspacedScripts.contains { $0.contains(scalar.value) }
     }
 
     /// Han, kana, Thai, Lao, Khmer and Burmese, whose words aren't spaced.

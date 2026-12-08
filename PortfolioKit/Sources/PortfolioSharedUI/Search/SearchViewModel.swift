@@ -13,8 +13,8 @@ import PortfolioSharedSeerrClient
 /// searching another filter asks Top Results too, once per text.
 ///
 /// While the request service (Seerr) is available to the profile, it finds titles beyond the server for
-/// the text too (`requests`), movies, shows and collections of movies mixed as it finds them, which can be
-/// requested: a row of them right after Top Results' grid, before its episodes and people, a row of those
+/// the text too (`requests`), movies, shows and collections of movies mixed, which can be requested: a
+/// row of them right after Top Results' grid, before its episodes and people, a row of those
 /// in a genre, by name, after the genre's grid, and a filter of their own, whose grid they are. It's asked once per text, alongside the server but apart from it, so
 /// the server's answer never waits for it and choosing another filter doesn't cut it short; what it finds
 /// shows once it has answered, while the text is still what it was asked for, and it's given up on after
@@ -29,7 +29,11 @@ import PortfolioSharedSeerrClient
 /// where its search found it; one it has some of is in the row, for the rest. Collections beyond the
 /// server stay in their row and filter, as movies and shows beyond it do, so Collections lists the
 /// server's own. While the profile hides adult content, what the service found that is, is left out as
-/// it's shown (`MovieRequestSearch.shown`), so turning that on or off shows at once.
+/// it's shown (`MovieRequestSearch.shown`), so turning that on or off shows at once. The service gives
+/// them the best matches first, then the best rated, by ratings weighed by how many gave them
+/// (`SearchRanking`), and only those that make Search's cut, in every filter, whatever else is found
+/// (the owner's call): rated by enough people, and then rated well enough, what's typed, or not out long
+/// (`SearchRanking.makesTheCut(_:for:now:)`).
 ///
 /// Each change to the text waits a moment for the next key (`typingPause`), then asks the server for
 /// the chosen filter, a newer search cancelling one on its way. What was found stays until the next
@@ -132,15 +136,15 @@ public final class SearchViewModel {
     // MARK: What it shows
 
     /// The filters with anything in them for the text showing, in order: Top Results, each kind that
-    /// found anything, on the server or through the request service, the titles beyond the server if the
-    /// request service found any, then the genres of what was found, on the server or beyond it. The
-    /// filter chosen stays, so it's never hidden while it shows, found anything or not.
+    /// found anything, on the server or through the request service, then the genres of what was found,
+    /// on the server or beyond it, among the titles beyond it only those that show (`shownBeyondServer`),
+    /// and last the titles beyond the server if any show (the owner's call). The filter chosen stays, so
+    /// it's never hidden while it shows, found anything or not.
     public var filters: [SearchFilter] {
         let beyondServer = shownBeyondServer
         let alsoOnServer = shownAlsoOnServer
         let kinds = SearchFilter.kinds.filter { kind in
             kind == .topResults || kind == chosenFilter || availability?.kinds.contains(kind) == true
-                || (kind == .beyondServer && !beyondServer.isEmpty)
                 || (kind == .movies && alsoOnServer.contains { $0.kind == .movie })
                 || (kind == .shows && alsoOnServer.contains { $0.kind == .series })
         }
@@ -148,7 +152,9 @@ public final class SearchViewModel {
             .genre(genre) == chosenFilter || availability?.genres.contains(genre.name) == true
                 || (beyondServer + alsoOnServer).contains { Self.title($0, isIn: genre) }
         }
-        return kinds + found.map(SearchFilter.genre)
+        let listsBeyondServer = chosenFilter == .beyondServer || availability?.kinds.contains(.beyondServer) == true
+            || !beyondServer.isEmpty
+        return kinds + found.map(SearchFilter.genre) + (listsBeyondServer ? [.beyondServer] : [])
     }
 
     public func title(of filter: SearchFilter) -> String {
@@ -191,8 +197,8 @@ public final class SearchViewModel {
     public var people: [Person] { results.people }
 
     /// The titles beyond the server the request service found, which can be requested, in a row right
-    /// after the grid: all of them in Top Results, and those in the genre in a genre's filter. None in
-    /// another filter; in their own, they're the grid (`items`).
+    /// after the grid (`shownBeyondServer`): in Top Results, and those in the genre in a genre's filter.
+    /// None in another filter; in their own, they're the grid (`items`).
     public var titlesBeyondServer: [MediaItem] {
         switch resultsFilter {
         case .topResults: shownBeyondServer
@@ -231,10 +237,12 @@ public final class SearchViewModel {
         (availability?.items ?? []) + results.items
     }
 
-    /// What the request service found beyond the server, leaving out any the server found as well: one
-    /// added to the server since the service last asked what's there. Matched by TMDb ID, a movie's
-    /// against movies' and a show's against shows', since TMDb numbers them apart. What the service leaves
-    /// out as it's shown, such as adult content while the profile hides it, is left out as it is now.
+    /// What the request service found beyond the server that shows, in every filter: only what makes
+    /// Search's cut, as the service finds it (`SearchRanking.makesTheCut(_:for:now:)`), leaving out any the
+    /// server found as well: one added to the server since the service last asked what's there. Matched by
+    /// TMDb ID, a movie's against movies' and a show's against shows', since TMDb numbers them apart. What
+    /// the service leaves out as it's shown, such as adult content while the profile hides it, is left out
+    /// as it is now.
     private var shownBeyondServer: [MediaItem] {
         guard showsRequestServiceFindings, let requests else { return [] }
         let onServer = Set(foundOnServerBySearch.compactMap(TMDbTitle.init))

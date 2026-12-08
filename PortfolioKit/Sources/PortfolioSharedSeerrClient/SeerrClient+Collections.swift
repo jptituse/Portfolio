@@ -85,6 +85,12 @@ extension SeerrAPI {
         let posterPath: String?
         let backdropPath: String?
         let adult: Bool?
+
+        /// Whether it's one to offer someone to ask for: it isn't adult, and it has a poster, as a movie
+        /// needs (`MovieResult.isOffered`).
+        var isOffered: Bool {
+            adult != true && nonEmpty(posterPath) != nil
+        }
     }
 }
 

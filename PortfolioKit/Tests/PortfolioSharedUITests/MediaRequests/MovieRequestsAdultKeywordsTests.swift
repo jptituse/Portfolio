@@ -10,7 +10,8 @@ import Testing
 /// TMDb's keywords for each title beyond the server, asked with the key the app ships with while the
 /// profile hides adult content, leave out what they tag as erotica or porn, whatever its words say:
 /// among suggestions, shows, Search's titles and a collection's movies; each title asked once, nothing
-/// asked without a key or with the setting off, and one TMDb couldn't say of left out until it can.
+/// asked without a key or with the setting off, and one TMDb couldn't say of left out until it can; and a
+/// title rated well by many trusted whatever its keywords or its words say.
 @MainActor
 struct MovieRequestsAdultKeywordsTests {
     let client = JellyfinServerClient.mocked
@@ -169,6 +170,34 @@ struct MovieRequestsAdultKeywordsTests {
         let asked = tmdb.requests.count
         _ = await profile.movieRequests.suggestions(like: arrival)
         #expect(tmdb.requests.count == asked)
+    }
+
+    // MARK: Titles rated well by many
+
+    @Test func trustsATitleRatedWellByManyWhateverItsKeywordsOrWordsSay() async throws {
+        var arrival = MockSeerrServer.Movie(id: 1, title: "Arrival")
+        arrival.recommendations = [2, 7, 8, 9]
+        // Tagged as erotica on TMDb, but rated well by thousands.
+        var nightGames = MockSeerrServer.Movie(id: 2, title: "Night Games")
+        nightGames.voteAverage = 7.2
+        nightGames.voteCount = 2000
+        // Moonfin's "affair": rated well by many, by few, and poorly by many.
+        var crown = MockSeerrServer.Movie(id: 7, title: "The Thomas Crown Affair")
+        crown.voteAverage = 6.8
+        crown.voteCount = 1500
+        let summer = MockSeerrServer.Movie(id: 8, title: "A Summer Affair")
+        var nightAffair = MockSeerrServer.Movie(id: 9, title: "The Night Affair")
+        nightAffair.voteAverage = 5.5
+        nightAffair.voteCount = 3000
+        let server = MockSeerrServer(jellyfin: jellyfin, movies: [arrival, nightGames, crown, summer, nightAffair])
+        let profile = try await profile(on: server, accounts: accounts())
+
+        let suggested = await profile.movieRequests.suggestions(like: try await onServer("Arrival"))
+
+        #expect(suggested.map(\.name) == ["Night Games", "The Thomas Crown Affair"])
+        // Its keywords would decide nothing.
+        #expect(keywordsAsked(ofMovie: 2) == 0)
+        #expect(keywordsAsked(ofMovie: 7) == 0)
     }
 
     // MARK: Shows, Search and collections

@@ -6,8 +6,11 @@ import PortfolioSharedSeerrClient
 // whose name, overview or original title has one of Moonfin's keywords, or Portfolio's own in any language
 // (`AdultContent`), or that TMDb tags with a keyword for it, is left out, wherever Seerr's titles show:
 // Home's suggestions and Top 10s, Discover, a Seerr title's Related, Search, and a collection's movies.
-// What's on the server is never left out: Jellyfin's own parental controls cover it. Requests, which is
-// for managing everyone's requests, isn't filtered.
+// What's on the server is never left out: Jellyfin's own parental controls cover it. Nor is a title rated
+// well by many (`WeightedRating.isTrusted(_:)`, #81, the owner's ask: "present real actual titles that
+// unfortunately collide with one of the tags"), whatever its words or TMDb's keywords say; what TMDb or
+// Seerr marks adult is left out all the same, before any of this. Requests, which is for managing
+// everyone's requests, isn't filtered.
 
 extension MovieRequests {
     /// Whether the profile hides adult content among Seerr's titles: on unless they've turned it off.
@@ -25,12 +28,12 @@ extension MovieRequests {
     }
 
     /// Whether `title` is left out now (`withoutAdultContent(_:)`): the profile hides adult content, and
-    /// it's beyond the server, with one of the keywords in its name, overview or original title
-    /// (`AdultContent`), or TMDb's keywords for it, as last asked, mark it so (`isAdultByKeywords(_:)`),
-    /// or it's a collection every movie of which beyond the server is, so that, left out, there's nothing
-    /// of it to ask for.
+    /// it's beyond the server and not rated well by many (`WeightedRating.isTrusted(_:)`), with one of the
+    /// keywords in its name, overview or original title (`AdultContent`), or TMDb's keywords for it, as
+    /// last asked, mark it so (`isAdultByKeywords(_:)`), or it's a collection every movie of which beyond
+    /// the server is, so that, left out, there's nothing of it to ask for.
     func hides(_ title: MediaItem) -> Bool {
-        guard hidesAdultContent, !title.isOnServer else { return false }
+        guard hidesAdultContent, !title.isOnServer, !WeightedRating.isTrusted(title) else { return false }
         return isAdultContent(title) || isAdultByKeywords(title) || (title.kind == .boxSet && adultCollections.contains(title.id))
     }
 
@@ -38,7 +41,7 @@ extension MovieRequests {
     /// `hides(_:)`, but not for keywords that couldn't be found out, which `checkKeywords(of:)` asks
     /// about again. For leaving out what's known before asking about the rest.
     func hidesWithoutAsking(_ title: MediaItem) -> Bool {
-        guard hidesAdultContent, !title.isOnServer else { return false }
+        guard hidesAdultContent, !title.isOnServer, !WeightedRating.isTrusted(title) else { return false }
         return isAdultContent(title) || keywordChecks[title.id] == .adult
             || (title.kind == .boxSet && adultCollections.contains(title.id))
     }
@@ -64,12 +67,14 @@ extension MovieRequests {
     }
 
     /// Notes whether a collection beyond the server is adult content, as Seerr describes its movies:
-    /// some of them beyond the server, and every one of those adult content (`isAdultContent(_:)`), so
-    /// that, left out, the profile has all that's left of it, or there's nothing left. Such a collection is
-    /// left out along with them (`hides(_:)`), whatever the setting was as it was described.
+    /// some of them beyond the server, and every one of those adult content (`isAdultContent(_:)`, or by
+    /// TMDb's keywords) and not rated well by many (`WeightedRating.isTrusted(_:)`), so that, left out,
+    /// the profile has all that's left of it, or there's nothing left. Such a collection is left out along
+    /// with them (`hides(_:)`), whatever the setting was as it was described.
     func noteAdultContent(ofCollection collection: MediaItem.ID, movies: [MediaItem]) {
         let beyondServer = movies.filter { !$0.isOnServer }
-        if !beyondServer.isEmpty, beyondServer.allSatisfy({ isAdultContent($0) || isAdultByKeywords($0) }) {
+        let isAdult = { [self] (movie: MediaItem) in !WeightedRating.isTrusted(movie) && (isAdultContent(movie) || isAdultByKeywords(movie)) }
+        if !beyondServer.isEmpty, beyondServer.allSatisfy(isAdult) {
             adultCollections.insert(collection)
         } else {
             adultCollections.remove(collection)
@@ -96,7 +101,8 @@ extension MovieRequests {
     static let keywordLookupWidth = 8
 
     /// Asks TMDb for its keywords for each of `titles` beyond the server, a movie or a show, unless what
-    /// they say is known (`keywordChecks`), and notes it for `hides(_:)`: only while the profile hides
+    /// they say is known (`keywordChecks`) or it's rated well by many, so they'd decide nothing
+    /// (`WeightedRating.isTrusted(_:)`), and notes it for `hides(_:)`: only while the profile hides
     /// adult content, and with the key to ask with (`SeerrAccounts.tmdbCredential`). Every title is asked
     /// at once, `keywordLookupWidth` going to TMDb at a time, each once for the profile's session and
     /// shared by whoever asks meanwhile; one that couldn't be found out is asked again. It returns once
@@ -105,7 +111,7 @@ extension MovieRequests {
     func checkKeywords(of titles: [MediaItem]) async {
         guard hidesAdultContent, let key = accounts.tmdbCredential else { return }
         var lookups: [Task<KeywordCheck?, any Error>] = []
-        for title in titles where !title.isOnServer {
+        for title in titles where !title.isOnServer && !WeightedRating.isTrusted(title) {
             guard let tmdbTitle = TMDbTitle(title), [nil, .unknown].contains(keywordChecks[title.id]) else { continue }
             if let asking = keywordLookups[title.id] {
                 lookups.append(asking)

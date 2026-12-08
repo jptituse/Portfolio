@@ -28,6 +28,10 @@ public struct MediaItem: Hashable, Sendable, Identifiable {
     public let officialRating: String?
     /// Audience score on a 0–10 scale.
     public let communityRating: Double?
+    /// How many people's ratings `communityRating` is the average of, where its source says: TMDb's count
+    /// of votes, for a title from Seerr. Few, and the score says little, as a short film rated 10 by two
+    /// people.
+    public let communityRatingCount: Int?
     public let genres: [String]
     /// The item's own images by kind, each the server's reference to it. They're opaque to the UI: the
     /// server integration that produced the item resolves them into URLs (`MediaImageResolver`). A
@@ -72,6 +76,7 @@ public struct MediaItem: Hashable, Sendable, Identifiable {
         runtime: Duration? = nil,
         officialRating: String? = nil,
         communityRating: Double? = nil,
+        communityRatingCount: Int? = nil,
         genres: [String] = [],
         images: [MediaImageKind: String] = [:],
         primaryImageAspectRatio: Double? = nil,
@@ -95,6 +100,7 @@ public struct MediaItem: Hashable, Sendable, Identifiable {
         self.runtime = runtime
         self.officialRating = officialRating
         self.communityRating = communityRating
+        self.communityRatingCount = communityRatingCount
         self.genres = genres
         self.images = images
         self.primaryImageAspectRatio = primaryImageAspectRatio
@@ -140,6 +146,7 @@ extension MediaItem {
             runtime: runtime,
             officialRating: officialRating,
             communityRating: communityRating,
+            communityRatingCount: communityRatingCount,
             genres: genres,
             images: images,
             primaryImageAspectRatio: primaryImageAspectRatio,

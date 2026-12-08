@@ -214,14 +214,18 @@ extension SeerrAPI {
         let firstAirDate: String?
         /// Out of 10.
         let voteAverage: Double?
+        /// How many people rated it on TMDb.
+        let voteCount: Int?
         /// TMDb's IDs of its genres, which `GET /genres/tv` names.
         let genreIds: [Int]?
         let mediaInfo: MediaInfo?
 
         /// Whether it's one to offer someone to ask for: Seerr hasn't seen all of it on its own media
-        /// server, and hasn't blocklisted it. One with some seasons there is, for the rest.
+        /// server, and hasn't blocklisted it, and it has a poster (the owner's call: a title without one is
+        /// seldom more than an odd release, and its card would show only a placeholder). One with some
+        /// seasons there is, for the rest.
         var isOffered: Bool {
-            ![MediaInfo.available, MediaInfo.blocklisted].contains(mediaInfo?.status)
+            ![MediaInfo.available, MediaInfo.blocklisted].contains(mediaInfo?.status) && nonEmpty(posterPath) != nil
         }
     }
 

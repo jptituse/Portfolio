@@ -41,7 +41,10 @@ extension MockSeerrServer {
         public var status = "Returning Series"
         /// In minutes.
         public var episodeRunTime: Int?
-        public var voteAverage = 8.1
+        /// TMDb's community rating, out of 10, and how many people rated it, as a movie's are unless a test
+        /// says.
+        public var voteAverage = 7.0
+        public var voteCount = 100
         /// Whether TMDb marks it anime, by its keyword for that.
         public var isAnime = false
         /// Rotten Tomatoes' critics' score, out of 100, or nil if Seerr finds none.
@@ -55,7 +58,7 @@ extension MockSeerrServer {
         /// (`MockSeerrServer+Discover`).
         public var trendingRank: Int?
 
-        public init(id: Int, name: String, posterPath: String? = nil, backdropPath: String? = nil, firstAirDate: String? = nil) {
+        public init(id: Int, name: String, posterPath: String? = Movie.poster, backdropPath: String? = nil, firstAirDate: String? = nil) {
             self.id = id
             self.name = name
             self.posterPath = posterPath

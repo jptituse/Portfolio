@@ -141,15 +141,15 @@ struct SearchViewModelRequestsTests {
         #expect(!server.requests.contains { $0.url?.path == "/api/v1/movie/3" })
     }
 
-    @Test func listsTheirFilterAfterTheKindsOnlyWhenSeerrFindsAny() async throws {
+    @Test func listsTheirFilterLastOnlyWhenSeerrFindsAny() async throws {
         let jellyfin = makeJellyfin()
         let server = makeSeerr(jellyfin: jellyfin)
         let (_, search) = try await search(jellyfin: jellyfin, seerr: server)
+        search.loadGenres()
+        await waitUntil { search.genres.count == 2 }
 
         await type("dune", into: search, seerr: server)
-        #expect(search.filters.prefix(2) == [.topResults, .movies])
-        #expect(search.filters.contains(.beyondServer))
-        #expect(search.filters.firstIndex(of: .beyondServer) == 2, "It goes after the kinds, before the genres")
+        #expect(search.filters == [.topResults, .movies, .genre(drama), .genre(scienceFiction), .beyondServer], "It goes last, after the kinds and the genres")
 
         await type("arrival", into: search, seerr: server)
         #expect(!search.filters.contains(.beyondServer), "Seerr found nothing beyond the server")
@@ -195,7 +195,7 @@ struct SearchViewModelRequestsTests {
         await type("dune", into: search, seerr: server)
 
         // Drama has nothing on the server for "dune", but has Dune (1984) beyond it.
-        #expect(search.filters.suffix(2) == [.genre(drama), .genre(scienceFiction)])
+        #expect(search.filters.suffix(3) == [.genre(drama), .genre(scienceFiction), .beyondServer])
 
         search.filterSelected(.genre(scienceFiction))
         await waitUntil { search.resultsFilter == .genre(scienceFiction) }

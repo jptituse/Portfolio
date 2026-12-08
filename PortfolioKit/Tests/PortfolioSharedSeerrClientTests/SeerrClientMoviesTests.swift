@@ -79,7 +79,8 @@ struct SeerrClientMoviesTests {
         adult.adult = true
         var requested = MockSeerrServer.Movie(id: 5, title: "Requested")
         requested.mediaStatus = 2
-        let seerr = makeSeerr(recommendations: [available, blocklisted, adult, requested])
+        let posterless = MockSeerrServer.Movie(id: 6, title: "Without a Poster", posterPath: nil)
+        let seerr = makeSeerr(recommendations: [available, blocklisted, adult, requested, posterless])
         let session = try await signIn(to: seerr)
 
         let suggested = try await client.suggestedMovies(like: 1, session: session)
