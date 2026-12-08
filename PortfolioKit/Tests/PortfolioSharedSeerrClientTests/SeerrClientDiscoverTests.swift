@@ -78,19 +78,22 @@ struct SeerrClientDiscoverTests {
         partlyAvailable.mediaStatus = 4
         var blocklisted = show(4, "Blocklisted", trendingRank: 5)
         blocklisted.mediaStatus = 6
+        var posterless = show(7, "Without a Poster", trendingRank: 6)
+        posterless.posterPath = nil
         seerr.shows = [
             show(1, "Severance", trendingRank: 2), available, partlyAvailable, blocklisted, show(5, "Stranger Things", trendingRank: 1),
-            show(6, "Not Trending", trendingRank: nil),
+            show(6, "Not Trending", trendingRank: nil), posterless,
         ]
         let session = try await signIn(to: seerr)
 
         let trending = try await client.rankedTrendingShows(page: 1, session: session)
 
-        // Only shows, every one, in rank order: TMDb numbers them apart from movies.
-        #expect(trending.titles.map { $0.title.name } == ["Stranger Things", "Severance", "On Seerr's Server", "Partly There", "Blocklisted"])
-        #expect(trending.titles.map { $0.isOffered } == [true, true, false, true, false])
+        // Only shows, every one, in rank order: TMDb numbers them apart from movies. One without a
+        // poster isn't offered.
+        #expect(trending.titles.map { $0.title.name } == ["Stranger Things", "Severance", "On Seerr's Server", "Partly There", "Blocklisted", "Without a Poster"])
+        #expect(trending.titles.map { $0.isOffered } == [true, true, false, true, false, false])
         #expect(trending.titles.allSatisfy { !$0.title.isOnServer && $0.title.kind == .series })
-        #expect(trending.titles.map { $0.title.id } == ["seerr-tv-5", "seerr-tv-1", "seerr-tv-2", "seerr-tv-3", "seerr-tv-4"])
+        #expect(trending.titles.map { $0.title.id } == ["seerr-tv-5", "seerr-tv-1", "seerr-tv-2", "seerr-tv-3", "seerr-tv-4", "seerr-tv-7"])
         #expect(trending.titles[3].title.requestStatus == .partiallyAvailable)
         #expect(trending.titles[0].title.premiereDate != nil)
         #expect(trending.pageCount == 1)
@@ -130,7 +133,9 @@ struct SeerrClientDiscoverTests {
         adult.adult = true
         var requested = movie(6, "Requested", trendingRank: 5)
         requested.mediaStatus = 2
-        let seerr = makeSeerr(movies: [available, partlyAvailable, blocklisted, adult, requested])
+        var posterless = movie(7, "Without a Poster", trendingRank: 6)
+        posterless.posterPath = nil
+        let seerr = makeSeerr(movies: [available, partlyAvailable, blocklisted, adult, requested, posterless])
         let session = try await signIn(to: seerr)
 
         let trending = try await client.trendingMovies(page: 1, session: session)

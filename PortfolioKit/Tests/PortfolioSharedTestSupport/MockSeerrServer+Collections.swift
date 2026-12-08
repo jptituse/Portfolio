@@ -17,7 +17,7 @@ extension MockSeerrServer {
         /// Its movies, by their TMDb IDs: the server's `movies`.
         public var movieIDs: [Int]
 
-        public init(id: Int, name: String, movieIDs: [Int], posterPath: String? = nil, backdropPath: String? = nil) {
+        public init(id: Int, name: String, movieIDs: [Int], posterPath: String? = Movie.poster, backdropPath: String? = nil) {
             self.id = id
             self.name = name
             self.movieIDs = movieIDs

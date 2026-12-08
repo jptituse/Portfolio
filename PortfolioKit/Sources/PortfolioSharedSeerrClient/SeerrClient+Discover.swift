@@ -134,9 +134,11 @@ extension SeerrAPI {
 
 extension SeerrAPI.MovieResult {
     /// Whether it's one to offer someone to ask for: Seerr hasn't seen it on its own media server, hasn't
-    /// blocklisted it, and it isn't adult. One requested already is, for its card to say where that's got
-    /// to.
+    /// blocklisted it, it isn't adult, and it has a poster (the owner's call: a title without one is seldom
+    /// more than an odd release, and its card would show only a placeholder). One requested already is,
+    /// for its card to say where that's got to.
     var isOffered: Bool {
         adult != true && ![SeerrAPI.MediaInfo.available, SeerrAPI.MediaInfo.partiallyAvailable, SeerrAPI.MediaInfo.blocklisted].contains(mediaInfo?.status)
+            && nonEmpty(posterPath) != nil
     }
 }

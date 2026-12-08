@@ -5,15 +5,16 @@ import SwiftUI
 /// Search: the system's keyboard, with dictation and suggestions of what was found, then what the
 /// profile's server has that matches what's typed (`SearchViewModel`), updating as it's typed. Once
 /// something's typed, a row of filters, styled as a library's sidebar items, leads the results: Top
-/// Results, each kind, then the server's genres. Top Results is a grid of movies, shows, music videos
+/// Results, each kind, then the server's genres, and last, while Seerr finds any, the titles beyond the
+/// server. Top Results is a grid of movies, shows, music videos
 /// and collections, with the episodes and people found in rows below; a kind's or a genre's filter is
 /// a grid of its own. Selecting a poster grows it straight into the item's full-screen card, as a
 /// library's does, and Back shrinks it back onto the poster. Selecting someone opens their page over
 /// Search, and Back from there lands on them again.
 ///
 /// While Seerr is available to the profile, the titles beyond the server it finds follow the grid in a
-/// row of their own, in Top Results and a genre's filter, and have a filter of their own, whose grid they
-/// are. While Seerr is on its way, placeholders hold that row's place, or that grid's, so what it finds
+/// row of their own, in Top Results and a genre's filter, and have a filter of their own, last in the row,
+/// whose grid they are. While Seerr is on its way, placeholders hold that row's place, or that grid's, so what it finds
 /// moves nothing as it comes. Selecting one grows it to full screen as any, with Request and Information
 /// in place of a card's actions.
 ///
@@ -157,8 +158,9 @@ struct SearchView: View {
 
     // MARK: Filters
 
-    /// Top Results, each kind, then the genres, as a library's sidebar items lie, in a row: only those
-    /// with anything in them, and the one chosen. Results follow focus once it rests on one; coming into
+    /// Top Results, each kind, then the genres, then the titles beyond the server, each group after the
+    /// first past a divider, as a library's sidebar items lie, in a row: only those with anything in them,
+    /// and the one chosen. Results follow focus once it rests on one; coming into
     /// the row lands on the one chosen.
     private var filters: some View {
         let filters = viewModel.filters
@@ -166,7 +168,7 @@ struct SearchView: View {
         return ScrollView(.horizontal) {
             HStack(spacing: Metrics.filterSpacing) {
                 ForEach(filters, id: \.self) { filter in
-                    if filter == firstGenre {
+                    if filter == firstGenre || filter == .beyondServer {
                         Divider()
                             .frame(height: Metrics.filterDividerHeight)
                             .padding(.horizontal, Metrics.filterSpacing)

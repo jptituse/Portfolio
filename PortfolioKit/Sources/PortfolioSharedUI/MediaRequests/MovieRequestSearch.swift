@@ -7,8 +7,9 @@ import PortfolioShared
 struct MovieRequestSearch: Sendable {
     /// What the service found for a term.
     struct Found: Equatable, Sendable {
-        /// The titles beyond the server whose titles match, the best matches first, marked as not on the
-        /// server (`MediaItem.isOnServer`).
+        /// The titles beyond the server whose titles match, the best matches first, then the best rated
+        /// (`SearchRanking`), marked as not on the server (`MediaItem.isOnServer`): only those that make
+        /// Search's cut (`SearchRanking.makesTheCut(_:for:now:)`).
         var beyondServer: [MediaItem] = []
         /// The titles on the server it found, as the server has them, in the same order: those the
         /// server's own search may have missed, such as one TMDb knows by another title. None of them is

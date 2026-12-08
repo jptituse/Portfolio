@@ -28,6 +28,7 @@ extension MediaItem {
             overview: nonEmpty(show.overview),
             productionYear: year(of: show.firstAirDate),
             communityRating: rating(show.voteAverage),
+            communityRatingCount: show.voteCount,
             genres: (show.genreIds ?? []).compactMap { genreNames[$0] },
             images: tmdbImages(poster: show.posterPath, backdrop: show.backdropPath),
             primaryImageAspectRatio: tmdbPosterAspectRatio,

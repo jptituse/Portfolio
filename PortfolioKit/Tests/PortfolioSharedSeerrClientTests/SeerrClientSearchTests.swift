@@ -104,6 +104,30 @@ struct SeerrClientSearchTests {
         #expect(pages.sorted() == ["1", "2", "3"], "It should ask for the first three pages")
     }
 
+    @Test func findsThePagesAskedForAndSaysHowManyThereAre() async throws {
+        // 75 in all, as above: four pages, the last with 5 shows and 10 movies.
+        let movies = (1...50).map { movie($0, "Star \($0)", popularity: Double(100 - $0)) }
+        let seerr = makeSeerr(movies: movies)
+        seerr.shows = (1...25).map { number in
+            var show = MockSeerrServer.Show(id: 900 + number, name: "Star Show \(number)")
+            show.popularity = Double(100 - number * 2) + 0.5
+            return show
+        }
+        let session = try await signIn(to: seerr)
+
+        let first = try await client.searchTitles(matching: "star", session: session)
+        let further = try await client.searchTitles(matching: "star", pages: 4...6, session: session)
+
+        #expect(first.pageCount == 4)
+        #expect(further.pageCount == 4)
+        #expect(further.titles.filter { $0.title.kind == .movie }.map(\.title.name) == (41...50).map { "Star \($0)" })
+        #expect(further.titles.filter { $0.title.kind == .series }.map(\.title.name) == (21...25).map { "Star Show \($0)" })
+        let pages = searchRequests(to: seerr).compactMap { request in
+            request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }?.queryItems?.first { $0.name == "page" }?.value
+        }
+        #expect(pages.sorted() == ["1", "2", "3", "4", "5", "6"])
+    }
+
     @Test func keepsEachMovieOnceThoughSeerrListsItOnEveryPage() async throws {
         let seerr = makeSeerr(movies: [movie(603, "The Matrix"), movie(604, "The Matrix Reloaded")])
         let session = try await signIn(to: seerr)
@@ -124,27 +148,55 @@ struct SeerrClientSearchTests {
         blocklisted.mediaStatus = 6
         var requested = movie(5, "Dune: Part Two")
         requested.mediaStatus = 2
-        let seerr = makeSeerr(movies: [movie(1, "Dune"), available, partlyAvailable, blocklisted, requested])
+        var posterless = movie(6, "Dune Short")
+        posterless.posterPath = nil
+        let seerr = makeSeerr(movies: [movie(1, "Dune"), available, partlyAvailable, blocklisted, requested, posterless])
         var showThere = MockSeerrServer.Show(id: 900, name: "Dune: The Series")
         showThere.mediaStatus = 5
         var showPartlyThere = MockSeerrServer.Show(id: 901, name: "Dune: Prophecy")
         showPartlyThere.mediaStatus = 4
         var showBlocklisted = MockSeerrServer.Show(id: 902, name: "Dune Talk")
         showBlocklisted.mediaStatus = 6
-        seerr.shows = [showThere, showPartlyThere, showBlocklisted, MockSeerrServer.Show(id: 903, name: "Dune Worlds")]
+        seerr.shows = [
+            showThere, showPartlyThere, showBlocklisted, MockSeerrServer.Show(id: 903, name: "Dune Worlds"),
+            MockSeerrServer.Show(id: 904, name: "Dune Vlog", posterPath: nil),
+        ]
+        seerr.collections = [
+            MockSeerrServer.Collection(id: 263, name: "Dune Collection", movieIDs: [1, 5]),
+            MockSeerrServer.Collection(id: 264, name: "Dune Shorts Collection", movieIDs: [6], posterPath: nil),
+        ]
         let session = try await signIn(to: seerr)
 
         let found = try await client.searchTitles(matching: "dune", session: session).titles
 
         // Each, whatever Seerr has of it, so one on the server can be found there. One already requested
         // is offered, for its card to say where that's got to, and a show with some seasons there, for
-        // the rest of it.
+        // the rest of it; none without a poster.
         #expect(Set(found.map(\.title.name)) == [
-            "Dune", "Dune (1984)", "Dune Drifter", "Dune World", "Dune: Part Two",
-            "Dune: The Series", "Dune: Prophecy", "Dune Talk", "Dune Worlds",
+            "Dune", "Dune (1984)", "Dune Drifter", "Dune World", "Dune: Part Two", "Dune Short",
+            "Dune: The Series", "Dune: Prophecy", "Dune Talk", "Dune Worlds", "Dune Vlog",
+            "Dune Collection", "Dune Shorts Collection",
         ])
-        #expect(Set(found.filter(\.isOffered).map(\.title.name)) == ["Dune", "Dune: Part Two", "Dune: Prophecy", "Dune Worlds"])
+        #expect(Set(found.filter(\.isOffered).map(\.title.name)) == ["Dune", "Dune: Part Two", "Dune: Prophecy", "Dune Worlds", "Dune Collection"])
         #expect(found.first { $0.title.name == "Dune: Prophecy" }?.title.requestStatus == .partiallyAvailable)
+    }
+
+    @Test func saysHowManyPeopleRatedEach() async throws {
+        var dune = movie(1, "Dune")
+        dune.voteAverage = 7.8
+        dune.voteCount = 13_000
+        var prophecy = MockSeerrServer.Show(id: 900, name: "Dune: Prophecy")
+        prophecy.voteAverage = 7.1
+        prophecy.voteCount = 9
+        let seerr = makeSeerr(movies: [dune])
+        seerr.shows = [prophecy]
+        let session = try await signIn(to: seerr)
+
+        let found = try await client.searchTitles(matching: "dune", session: session).titles.map(\.title)
+
+        #expect(found.first { $0.name == "Dune" }?.communityRating == 7.8)
+        #expect(found.first { $0.name == "Dune" }?.communityRatingCount == 13_000)
+        #expect(found.first { $0.name == "Dune: Prophecy" }?.communityRatingCount == 9)
     }
 
     @Test func asksForGenresAlongsideUnlessTheyreKnown() async throws {

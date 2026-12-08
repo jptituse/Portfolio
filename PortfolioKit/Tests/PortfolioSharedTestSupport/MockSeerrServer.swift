@@ -34,7 +34,11 @@ public final class MockSeerrServer: Sendable {
         public var releases: [Release] = []
         /// Whether Seerr can't describe it (`/movie/{id}` answers 500), as when TMDb doesn't answer.
         public var failsDetails = false
-        public var voteAverage: Double?
+        /// TMDb's community rating, out of 10, and how many people rated it, unless a test says: rated well
+        /// by enough people that Search shows it (`SearchRanking`), but too few for the adult content filter
+        /// to trust it whatever its words say (`WeightedRating.isTrusted(_:)`).
+        public var voteAverage: Double? = 7
+        public var voteCount = 100
         /// In minutes.
         public var runtime: Int?
         public var genres: [String] = []
@@ -72,13 +76,18 @@ public final class MockSeerrServer: Sendable {
         /// Where it is among the movies trending today, from 1, if it's one of them.
         public var trendingRank: Int?
 
-        public init(id: Int, title: String, posterPath: String? = nil, backdropPath: String? = nil, releaseDate: String? = Movie.releasedLongAgo) {
+        /// A movie with a poster, unless a test says (`posterPath: nil`), since Seerr's lists leave out
+        /// movies without one.
+        public init(id: Int, title: String, posterPath: String? = Movie.poster, backdropPath: String? = nil, releaseDate: String? = Movie.releasedLongAgo) {
             self.id = id
             self.title = title
             self.posterPath = posterPath
             self.backdropPath = backdropPath
             self.releaseDate = releaseDate
         }
+
+        /// The poster a movie, a show or a collection has unless a test says.
+        public static let poster = "/poster.jpg"
     }
 
     /// A download in Radarr's queue, in bytes: all of it, and what's still to arrive.
@@ -508,6 +517,7 @@ public final class MockSeerrServer: Sendable {
         json["overview"] = movie.overview ?? ""
         json["releaseDate"] = movie.releaseDate ?? ""
         json["voteAverage"] = movie.voteAverage ?? 0
+        json["voteCount"] = movie.voteCount
         json["mediaInfo"] = movie.mediaStatus == nil && movie.mediaStatus4k == nil ? nil : mediaInfoJSON(movie)
         return json
     }

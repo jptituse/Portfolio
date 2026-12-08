@@ -51,6 +51,8 @@ enum SeerrAPI {
         let releaseDate: String?
         /// Out of 10.
         let voteAverage: Double?
+        /// How many people rated it on TMDb.
+        let voteCount: Int?
         /// TMDb's IDs of its genres, which `GET /genres/movie` names.
         let genreIds: [Int]?
         let adult: Bool?
@@ -297,6 +299,7 @@ enum SeerrAPI {
         let backdropPath: String?
         let releaseDate: String?
         let voteAverage: Double?
+        let voteCount: Int?
         /// TMDb's IDs of its genres, which `GET /genres/movie` names.
         let genreIds: [Int]?
         /// TMDb's measure of how much people are looking at it lately.
@@ -318,6 +321,7 @@ enum SeerrAPI {
                 backdropPath: backdropPath,
                 releaseDate: releaseDate,
                 voteAverage: voteAverage,
+                voteCount: voteCount,
                 genreIds: genreIds,
                 adult: adult,
                 mediaInfo: mediaInfo

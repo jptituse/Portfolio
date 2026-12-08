@@ -20,10 +20,11 @@ extension MovieRequests {
 
     /// How long after a movie first comes out it counts as out at home without asking: films usually come
     /// out on digital within a few months of reaching theaters.
-    static let homeReleaseWait = DateComponents(month: 6)
+    nonisolated static let homeReleaseWait = DateComponents(month: 6)
 
-    /// What `premiere`, a movie's first release date, says of whether it's out at home `now`.
-    static func releaseCheck(premiering premiere: Date?, now: Date) -> ReleaseCheck {
+    /// What `premiere`, a movie's first release date, says of whether it's out at home `now`. Search asks
+    /// it too, off the main actor, to show what isn't out long however it's rated, by enough people (`SearchRanking`).
+    nonisolated static func releaseCheck(premiering premiere: Date?, now: Date) -> ReleaseCheck {
         guard let premiere, premiere <= now else { return .notOut }
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = .gmt

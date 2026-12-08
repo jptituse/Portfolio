@@ -92,7 +92,7 @@ struct MovieRequestViewModelTests {
         #expect(page.page.similar.map(\.isRequestable) == [true, true])
         #expect(page.page.similar.map(\.requestLabel) == ["Request Movie", "Request Movie"])
         // About and the facts.
-        #expect(page.page.ratings.map(\.label) == ["Critics"])
+        #expect(page.page.ratings.map(\.label) == ["Community Rating", "Critics"])
         let facts = Dictionary(page.page.columns.flatMap(\.facts).map { ($0.label, $0.value) }) { first, _ in first }
         #expect(facts["Released"] == "September 15, 2021")
         #expect(facts["Studio"] == "Studio")

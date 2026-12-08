@@ -244,6 +244,7 @@ extension MockSeerrServer {
             "genreIds": show.genres.compactMap { Self.showGenreID($0) },
             "popularity": show.popularity,
             "voteAverage": show.voteAverage,
+            "voteCount": show.voteCount,
             "posterPath": show.posterPath ?? NSNull(),
             "backdropPath": show.backdropPath ?? NSNull(),
             "originCountry": ["US"],

@@ -16,6 +16,7 @@ public enum SearchFilter: Hashable, Sendable {
     /// Movies, shows, music videos and collections in a genre.
     case genre(Genre)
 
-    /// Every filter of a kind, in order, before any genre's.
-    public static let kinds: [SearchFilter] = [.topResults, .movies, .shows, .musicVideos, .collections, .episodes, .people, .beyondServer]
+    /// Every filter of a kind on the server, in order, before any genre's. The titles beyond the server
+    /// (`beyondServer`) come last, after the genres.
+    public static let kinds: [SearchFilter] = [.topResults, .movies, .shows, .musicVideos, .collections, .episodes, .people]
 }
