@@ -42,6 +42,13 @@ struct AetherPlaybackEngineTests {
         #expect(options.audioDelaySeconds == 0)
     }
 
+    @Test func handsOverASSAsTheFileHasItWithItsFonts() {
+        let options = AetherPlaybackEngine.options(for: source, PlaybackPreferences())
+
+        #expect(options.preserveASSMarkup)
+        #expect(!options.skipsContainerAttachments)
+    }
+
     @Test(arguments: [(DolbyVisionFEL.full, DualLayerRoute.softwareHost), (.fullThroughAVPlayer, .avPlayerOutput)])
     func composesFELOnTheRouteChosen(_ fel: DolbyVisionFEL, _ route: DualLayerRoute) {
         let options = AetherPlaybackEngine.options(for: source, PlaybackPreferences(dolbyVisionFEL: fel))

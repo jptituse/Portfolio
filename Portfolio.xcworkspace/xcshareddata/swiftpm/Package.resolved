@@ -1,5 +1,5 @@
 {
-  "originHash" : "7fcf1b5cdcc4294e19726b2214da0e37d99faccd4b881658db40c5a36170b3b7",
+  "originHash" : "ce2446a246ec93998328828cb53a0e0e063ba63e147da6991a4adc1df2674218",
   "pins" : [
     {
       "identity" : "aetherengine",
@@ -80,6 +80,15 @@
       "state" : {
         "revision" : "f96b909e1a9e469620bc5037c1e24e00153f376f",
         "version" : "1.7.5"
+      }
+    },
+    {
+      "identity" : "swift-libass",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/mihai8804858/swift-libass",
+      "state" : {
+        "revision" : "59ebafb826f1909c018bc1df10e16af3dc3ea1b7",
+        "version" : "1.5.0"
       }
     },
     {

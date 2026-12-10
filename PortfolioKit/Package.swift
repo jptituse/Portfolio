@@ -35,6 +35,9 @@ let package = Package(
                 "DolbyVisionStillReshaping",
             ]
         ),
+        // libass, prebuilt with what it needs (FreeType, HarfBuzz, FriBidi, fontconfig), to draw ASS
+        // subtitles as their files have them. Pinned exactly, as AetherEngine is: it ships binaries.
+        .package(url: "https://github.com/mihai8804858/swift-libass", exact: "1.5.0"),
     ],
     targets: [
         .target(name: "PortfolioShared"),
@@ -57,6 +60,7 @@ let package = Package(
             dependencies: [
                 "PortfolioSharedPlaybackEngine",
                 .product(name: "AetherEngine", package: "AetherEngine"),
+                .product(name: "SwiftLibass", package: "swift-libass"),
             ]
         ),
         .target(
