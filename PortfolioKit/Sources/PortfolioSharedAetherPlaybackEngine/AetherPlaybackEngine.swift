@@ -136,6 +136,7 @@ public final class AetherPlaybackEngine: PlaybackEngine {
     /// it's open, so it opens on that track's language, then switches if that picked another.
     public func load(_ source: PlaybackSource, startingAt position: Duration) async throws {
         endRebuildHold()
+        subtitlesViewModel.sourceOpening()
         self.source = source
         playsWhenOpen = false
         openings += 1
@@ -143,6 +144,7 @@ public final class AetherPlaybackEngine: PlaybackEngine {
         var hasOpened = false
         defer {
             if !hasOpened { openings -= 1 }
+            subtitlesViewModel.sourceOpened()
             updateStatistics()
         }
         // The stream as the server sends it now, the rest as last known until it's open.
@@ -204,6 +206,9 @@ public final class AetherPlaybackEngine: PlaybackEngine {
         outputChannels: Int = 2
     ) -> LoadOptions {
         var options = LoadOptions(httpHeaders: source.httpHeaders)
+        // ASS cues as their raw event lines, for libass to draw as the file has them, and for the
+        // caption style to tell their words from their tags and drawings (`SubtitlesViewModel`).
+        options.preserveASSMarkup = true
         setRoute(of: &options, as: preferences, outputChannels: outputChannels)
         options.audioShaping = audioShaping(preferences, reducesLoudSounds: reducesLoudSounds)
         options.audioDelaySeconds = preferences.audioDelay.inSeconds

@@ -3,9 +3,10 @@ import PortfolioSharedPlaybackEngine
 import SwiftUI
 
 /// The subtitles showing, over the picture: text centered near the picture's bottom (or its top, where
-/// a cue asks), in the user's caption style or as the file has it (`drawsOriginalSubtitles`), and
-/// pictures where the disc puts them. They all rise above whatever covers the bottom
-/// (`subtitlesBottomInset`), such as a player's controls.
+/// a cue asks), in the user's caption style or as the file has it (`drawsOriginalSubtitles`), pictures
+/// where the disc puts them, and an ASS track as the file has it, drawn by libass across the picture
+/// (`ASSSubtitlesView`). They all rise above whatever covers the bottom (`subtitlesBottomInset`), such as
+/// a player's controls.
 struct SubtitlesView: View {
     let viewModel: SubtitlesViewModel
 
@@ -18,6 +19,11 @@ struct SubtitlesView: View {
             let lines = viewModel.lines(keepingColors: drawsOriginal)
             let lowest = video.maxY - video.height * Metrics.edgeMargin
             ZStack(alignment: .topLeading) {
+                if viewModel.drawsASS {
+                    ASSSubtitlesView(viewModel: viewModel)
+                        .frame(width: video.width, height: video.height)
+                        .offset(x: video.minX, y: video.minY)
+                }
                 ForEach(lines) { line in
                     if case .image(let image, let position, let canvas) = line.content {
                         let frame = SubtitlesViewModel.imageRect(position: position, canvas: canvas, in: video)
@@ -34,6 +40,7 @@ struct SubtitlesView: View {
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+        .onChange(of: drawsOriginal, initial: true) { viewModel.draw(original: drawsOriginal) }
     }
 
     /// The text cues of `lines`, one under another, inside `video` at `alignment`.
