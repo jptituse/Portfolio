@@ -524,13 +524,10 @@ struct HomeViewModelTests {
         // The latest movies have loaded, but wait for the recommendations before them.
         #expect(home.groups.isEmpty)
         #expect(!home.bannerItems.isEmpty)
-        let identity = home.rowsIdentity
         mock.release("/Movies/Recommendations")
         await loading.value
 
         #expect(home.groups.map(\.title) == ["Because You Watched Arrival", "Latest Movies"])
-        // Added, not replaced: the browsing view keeps what it has.
-        #expect(home.rowsIdentity == identity)
     }
 
     @Test func loadsTheRowsItHadAgainTogether() async throws {
@@ -540,7 +537,6 @@ struct HomeViewModelTests {
         await home.load()
         await goDownToTheLastRow(of: home)
         let rows = home.groups
-        let identity = home.rowsIdentity
         let requests = latestRequests(to: mock)
         #expect(rows.count == 8)
 
@@ -548,16 +544,55 @@ struct HomeViewModelTests {
 
         // As many as it had, every one asked again, and nothing replaced.
         #expect(home.groups == rows)
-        #expect(home.rowsIdentity == identity)
         #expect(latestRequests(to: mock) == requests + 8)
 
-        // Added to the last library since: its row is replaced, along with the rest, at rest.
+        // Added to the last library since: its row is brought up to date in place.
         mock.items.insert(MockJellyfinServer.Item(name: "Added", libraryID: libraries[7].id), at: 0)
         await home.load()
 
         #expect(home.groups.map(\.title) == latestTitles(1...8))
         #expect(home.groups.last?.items.map(\.name) == ["Added", "Newest in Library 8"])
-        #expect(home.rowsIdentity != identity)
+    }
+
+    @Test func keepsTheRowsOnScreenWhereTheyAreAsItLoadsAgain() async throws {
+        let (libraries, items) = librariesEachWithAMovie(8)
+        let mock = MockJellyfinServer(libraries: libraries, items: items)
+        let home = HomeViewModel(client: client, session: try await signIn(to: mock))
+        await home.load()
+        // Focus in the fourth row: it and the two after it are on screen, and those above it.
+        for row in 0...3 { await home.focusEntered(row: home.groups[row].id) }
+        // Since: the first library has something new, and the second nothing left to show.
+        mock.items.insert(MockJellyfinServer.Item(name: "Added", libraryID: libraries[0].id), at: 0)
+        mock.items.removeAll { $0.name == "Newest in Library 2" }
+
+        await home.load()
+
+        // Nothing on screen moved: the first row is up to date in place, and the second stays as it was
+        // until Home loads again at its top. Rows below follow as they loaded.
+        #expect(home.groups.map(\.title) == latestTitles(1...8))
+        #expect(home.groups[0].items.map(\.name) == ["Added", "Newest in Library 1"])
+        #expect(home.groups[1].items.map(\.name) == ["Newest in Library 2"])
+
+        home.focusEnteredBanner()
+        await home.load()
+
+        // At the top, the rows are as they loaded.
+        #expect(home.groups.map(\.title) == latestTitles(1...1) + latestTitles(3...8))
+    }
+
+    @Test func rowsLoadedAgainKeepTheirPlacesOnlyThroughThoseOnScreen() {
+        func row(_ id: String, _ items: [String] = []) -> RelatedMediaGroup {
+            RelatedMediaGroup(id: id, title: id, items: items.map { MediaItem(id: $0, name: $0, kind: .movie) })
+        }
+        let showing = [row("a", ["1"]), row("b"), row("c"), row("d"), row("e")]
+        // b has gone, a has changed, and a new row x comes first.
+        let loaded = [row("x"), row("a", ["2"]), row("c"), row("d"), row("e"), row("f")]
+
+        let kept = HomeViewModel.rows(loaded, keepingPlacesOf: showing, through: 2)
+        #expect(kept.map(\.id) == ["a", "b", "c", "x", "d", "e", "f"])
+        #expect(kept[0].items.map(\.id) == ["2"])
+
+        #expect(HomeViewModel.rows(loaded, keepingPlacesOf: showing, through: nil) == loaded)
     }
 
     @Test func keepsWhatsShowingWhileItLoadsAgain() async throws {
@@ -586,7 +621,6 @@ struct HomeViewModelTests {
         let mock = MockJellyfinServer(libraries: libraries, items: items)
         let home = HomeViewModel(client: client, session: try await signIn(to: mock))
         await home.load()
-        let identity = home.rowsIdentity
         try #require(home.groups.count == 4)
 
         // A row is open, say.
@@ -598,7 +632,6 @@ struct HomeViewModelTests {
         home.holdsRows = false
 
         #expect(home.groups.map(\.title) == latestTitles(1...7))
-        #expect(home.rowsIdentity == identity)
     }
 
     @Test func loadsAgainWhenShownWhileLoadingRowsAhead() async throws {

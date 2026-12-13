@@ -55,6 +55,7 @@ struct HomeView: View {
             // Coming up into the banner shows all of it.
             if focus != nil, old == nil {
                 scrollToTopRequests += 1
+                viewModel.focusEnteredBanner()
             }
             switch focus {
             case .bannerPlay, .bannerInfo, .bannerNext:
@@ -184,7 +185,6 @@ struct HomeView: View {
             ) {
                 EmptyView()
             }
-                .id(viewModel.rowsIdentity)
         } else {
             // The rows fade while the banner is its item's detail view, and the page holds still until
             // the banner's back.
@@ -224,9 +224,8 @@ struct HomeView: View {
                     // The first row overlaps the banner's bottom.
                     .padding(.bottom, -HomeBannerView.Metrics.rowOverlap)
             }
-            // The browsing view starts over only when rows showing are replaced: rows loaded after them
-            // join them as they are.
-            .id(viewModel.rowsIdentity)
+            // It's never built again as rows load: rows showing are brought up to date in place, so
+            // focus and the page stay where they are.
         }
     }
 

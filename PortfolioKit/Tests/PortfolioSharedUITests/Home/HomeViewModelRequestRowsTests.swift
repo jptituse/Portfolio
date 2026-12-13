@@ -290,6 +290,8 @@ struct HomeViewModelRequestRowsTests {
         let asked = popularRequests(to: server)
 
         profile.preferences?.usesSeerr = false
+        // From Home's top: with focus in the rows, the rows above it keep their places until then.
+        home.focusEnteredBanner()
         await home.load()
 
         #expect(requestRowTitles(in: home).isEmpty)
