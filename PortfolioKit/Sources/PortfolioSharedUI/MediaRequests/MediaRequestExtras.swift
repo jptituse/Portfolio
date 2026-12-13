@@ -2,6 +2,11 @@ import Foundation
 import PortfolioShared
 
 extension MediaRequest {
+    /// Whether it asks for a show: Seerr asks for a show's seasons, a movie's none.
+    var isShow: Bool {
+        !seasons.isEmpty || item?.kind == .series
+    }
+
     /// What it asks for, by name: "Unknown Title" where the request service couldn't say, as Seerr's own
     /// page has it.
     var title: String {
@@ -61,17 +66,20 @@ extension MediaRequest {
     }
 
     /// When it was asked for, from `now`: "3 days ago", "yesterday".
-    func requestedAtLabel(now: Date) -> String? {
-        requestedAt.map { date in
-            let formatter = RelativeDateTimeFormatter()
-            formatter.dateTimeStyle = .named
-            formatter.unitsStyle = .full
-            return formatter.localizedString(for: min(date, now), relativeTo: now)
-        }
+    @MainActor func requestedAtLabel(now: Date) -> String? {
+        requestedAt.map { Self.relativeFormatter.localizedString(for: min($0, now), relativeTo: now) }
     }
 
+    /// One for every label, made once: Requests' cells each ask for one whenever focus moves.
+    @MainActor private static let relativeFormatter: RelativeDateTimeFormatter = {
+        let formatter = RelativeDateTimeFormatter()
+        formatter.dateTimeStyle = .named
+        formatter.unitsStyle = .full
+        return formatter
+    }()
+
     /// Who asked and when: "Alex · 3 days ago", as far as it's known.
-    func requesterLabel(now: Date) -> String? {
+    @MainActor func requesterLabel(now: Date) -> String? {
         let parts = [requestedBy, requestedAtLabel(now: now)].compactMap { $0 }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }

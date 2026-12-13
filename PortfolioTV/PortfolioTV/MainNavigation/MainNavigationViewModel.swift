@@ -99,6 +99,9 @@ final class MainNavigationViewModel {
         /// For a movie beyond the server, which Seerr suggested, its full-screen card's Request, which the
         /// page offers at its top too, and whose page it is.
         var request: MovieRequestViewModel?
+        /// For a request in Requests, its review, whose Approve and Decline the page offers at its top,
+        /// and whose page it is.
+        var review: MediaRequestReviewViewModel?
         /// Whether it's showing, rather than built ahead, hidden.
         var isRevealed = false
         /// The card's action that had focus as it opened, which the page's starts on.
@@ -117,10 +120,11 @@ final class MainNavigationViewModel {
             case person(PersonDetailViewModel)
         }
 
-        init(viewModel: MediaDetailViewModel, destination: MediaDetailDestination, request: MovieRequestViewModel? = nil) {
+        init(viewModel: MediaDetailViewModel, destination: MediaDetailDestination, request: MovieRequestViewModel? = nil, review: MediaRequestReviewViewModel? = nil) {
             content = .item(viewModel)
             self.destination = destination
             self.request = request
+            self.review = review
         }
 
         init(person: PersonDetailViewModel) {
@@ -159,18 +163,21 @@ final class MainNavigationViewModel {
     /// Builds the page of `card`, hidden, to open at `destination`, unless it's built already: a
     /// full-screen card's, or an episode's in its show's row. One still fading out doesn't count: it's
     /// on its way out. A movie beyond the server, which Seerr suggested, has only the page its `request`
-    /// has, from Seerr: everything on an item's page comes from the server.
+    /// has, from Seerr, and a request in Requests only its `review`'s: everything on an item's page comes
+    /// from the server.
     func prepareDetails(
         of card: MediaCardViewModel,
         opensAt destination: MediaDetailDestination = .sections,
         request: MovieRequestViewModel? = nil,
+        review: MediaRequestReviewViewModel? = nil,
         making makePage: () -> MediaDetailViewModel
     ) {
-        guard card.item.isOnServer || request?.card === card,
+        let reviewPage = review?.card === card ? review?.page : nil
+        guard card.item.isOnServer || request?.card === card || reviewPage != nil,
               !detailPages.contains(where: { $0.viewModel?.card === card && !$0.isLeaving }) else { return }
         // Pages built ahead for other cards; not one still fading out.
         detailPages.removeAll { !$0.isRevealed && !$0.isLeaving }
-        detailPages.append(DetailPage(viewModel: request?.page ?? makePage(), destination: destination, request: request))
+        detailPages.append(DetailPage(viewModel: request?.page ?? reviewPage ?? makePage(), destination: destination, request: request, review: review))
     }
 
     /// Lets go of the page built ahead for `card`, which is no longer full screen. One fading out goes
@@ -187,10 +194,11 @@ final class MainNavigationViewModel {
         at destination: MediaDetailDestination,
         from action: MediaDetailAction?,
         request: MovieRequestViewModel? = nil,
+        review: MediaRequestReviewViewModel? = nil,
         making makePage: () -> MediaDetailViewModel,
         returnFocus: @escaping (MediaDetailAction?) -> Void
     ) {
-        prepareDetails(of: card, opensAt: destination, request: request, making: makePage)
+        prepareDetails(of: card, opensAt: destination, request: request, review: review, making: makePage)
         guard let index = detailPages.lastIndex(where: { $0.viewModel?.card === card && !$0.isLeaving }) else { return }
         detailPages[index].isRevealed = true
         detailPages[index].openedFrom = action

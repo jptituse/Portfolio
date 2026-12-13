@@ -42,6 +42,11 @@ import PortfolioSharedSeerrClient
 /// server, and its profile, folder and language profile only where they aren't its defaults: left to
 /// Seerr, its override rules still apply to them, as they do to Seerr's own window, which starts on what
 /// they pick.
+///
+/// Approving a request someone made (`init(approving:offer:isAnime:onApprove:onClose:)`, the owner's
+/// ask), it's what Seerr's own window offers a manager approving one: the server, quality profile, root
+/// folder and a show's language profile, starting on what the request named, else the defaults for its
+/// version, which can't change, as Seerr doesn't let an edit change it, and Approve at its bottom.
 @MainActor
 @Observable
 public final class MovieRequestOptionsViewModel: Identifiable {
@@ -70,9 +75,19 @@ public final class MovieRequestOptionsViewModel: Identifiable {
     private let isAnime: Bool
     /// The submenu open, if one is.
     private var submenu: PlayerMenu.ID?
+    /// Approving a request: where it started, and what approves it. Nil while asking for something.
+    private let approval: Approval?
     /// Asks with what's chosen, and for a collection, its movies picked.
     @ObservationIgnored private let onRequest: (MovieRequestOptions, [MediaItem]) -> Void
     @ObservationIgnored private let onClose: () -> Void
+
+    /// A request being approved: where it was to go as it opened, to tell whether anything has changed,
+    /// whether it's for a show, and what approves it.
+    private struct Approval {
+        let start: MovieRequestOptions
+        let isShow: Bool
+        let onApprove: (MovieRequestOptions?) -> Void
+    }
 
     /// A show's seasons, to pick among.
     public struct Seasons {
@@ -122,6 +137,7 @@ public final class MovieRequestOptionsViewModel: Identifiable {
         seasons = nil
         movies = nil
         isAnime = false
+        approval = nil
         self.onRequest = { options, _ in onRequest(options) }
         self.onClose = onClose
         chooseVersion(is4K: false)
@@ -138,6 +154,7 @@ public final class MovieRequestOptionsViewModel: Identifiable {
         seasons = nil
         self.movies = movies
         isAnime = false
+        approval = nil
         self.onRequest = onRequest
         self.onClose = onClose
         chooseVersion(is4K: false)
@@ -158,12 +175,58 @@ public final class MovieRequestOptionsViewModel: Identifiable {
         self.seasons = seasons
         movies = nil
         self.isAnime = isAnime
+        approval = nil
         self.onRequest = { options, _ in onRequest(options) }
         self.onClose = onClose
         let startsIn4K = offer.offers4K && Self.seasonsOpen(in: seasons, offer: offer, is4K: false).isEmpty && !Self.seasonsOpen(in: seasons, offer: offer, is4K: true).isEmpty
         chooseVersion(is4K: startsIn4K)
         // Request can't take focus while it can't ask.
         if !canRequest { focusTarget = menu.firstFocus(asSubmenu: false) }
+    }
+
+    /// For approving `request`, someone else's: its server, quality profile, root folder and, for a show,
+    /// language profile, starting on what it named, else the defaults for its version, which stays as it
+    /// is.
+    ///
+    /// - Parameters:
+    ///   - isAnime: whether it's for a show TMDb marks anime.
+    ///   - onApprove: approves it, with where it goes now if that has changed (`approvalEdit`), and closes
+    ///     the panel.
+    ///   - onClose: closes the panel without approving.
+    init(approving request: MediaRequest, offer: MovieRequestOffer, isAnime: Bool, onApprove: @escaping (MovieRequestOptions?) -> Void, onClose: @escaping () -> Void) {
+        self.offer = offer
+        seasons = nil
+        movies = nil
+        self.isAnime = isAnime
+        self.onRequest = { _, _ in }
+        self.onClose = onClose
+        is4K = request.is4K
+        let named = request.destination
+        let server = named.serverID.flatMap { id in offer.servers(is4K: request.is4K).first { $0.id == id } } ?? offer.defaultServer(is4K: request.is4K)
+        let isShow = request.isShow
+        let start = MovieRequestOptions(
+            is4K: request.is4K,
+            serverID: server?.id,
+            profileID: named.qualityProfileID ?? server.flatMap { server in server.profiles.first { $0.id == server.defaultProfileID(isAnime: isAnime) }?.id },
+            rootFolder: named.rootFolder ?? server.flatMap { server in server.rootFolders.first { $0.path == server.defaultRootFolder(isAnime: isAnime) }?.path },
+            languageProfileID: isShow
+                ? named.languageProfileID ?? server.flatMap { server in server.languageProfiles.first { $0.id == server.defaultLanguageProfileID(isAnime: isAnime) }?.id }
+                : nil
+        )
+        approval = Approval(start: start, isShow: isShow, onApprove: onApprove)
+        serverID = start.serverID
+        profileID = start.profileID
+        rootFolder = start.rootFolder
+        languageProfileID = start.languageProfileID
+    }
+
+    /// Where an approved request goes now, every part of it, as Seerr's own window sends it: nil if it's
+    /// as it was as the panel opened, so it's approved as it is, with Seerr's defaults and override rules
+    /// still applying to what it didn't name.
+    public var approvalEdit: MovieRequestOptions? {
+        guard let approval else { return nil }
+        let now = MovieRequestOptions(is4K: is4K, serverID: serverID, profileID: profileID, rootFolder: rootFolder, languageProfileID: approval.isShow ? languageProfileID : nil)
+        return now == approval.start ? nil : now
     }
 
     /// What Request sends: the version and a show's seasons, and for someone who may choose them, the
@@ -300,7 +363,7 @@ public final class MovieRequestOptionsViewModel: Identifiable {
                 ),
             ]))
         }
-        if offer.offers4K {
+        if offer.offers4K, approval == nil {
             sections.append(PlayerMenu.Section(id: "version", header: String(localized: "Version"), items: [
                 PlayerMenu.Item(id: Row.standard, title: String(localized: "Standard"), kind: .choice(isChosen: !is4K)) { [weak self] in
                     self?.chooseVersion(is4K: false)
@@ -323,13 +386,14 @@ public final class MovieRequestOptionsViewModel: Identifiable {
             if !server.rootFolders.isEmpty {
                 items.append(PlayerMenu.Item(id: Row.folder, title: String(localized: "Root Folder"), detail: rootFolder ?? String(localized: "Default"), kind: .submenu(folderMenu(server))))
             }
-            if seasons != nil, !server.languageProfiles.isEmpty {
+            if seasons != nil || approval?.isShow == true, !server.languageProfiles.isEmpty {
                 let detail = server.languageProfiles.first { $0.id == languageProfileID }?.name ?? String(localized: "Default")
                 items.append(PlayerMenu.Item(id: Row.language, title: String(localized: "Language Profile"), detail: detail, kind: .submenu(languageMenu(server))))
             }
-            sections.append(PlayerMenu.Section(id: "advanced", header: String(localized: "Advanced"), items: items))
+            // Approving, they're all it has, so they need no heading.
+            sections.append(PlayerMenu.Section(id: "advanced", header: approval == nil ? String(localized: "Advanced") : nil, items: items))
         }
-        return PlayerMenu(id: Self.menuID, title: String(localized: "Request"), sections: sections)
+        return PlayerMenu(id: Self.menuID, title: approval == nil ? String(localized: "Request") : String(localized: "Approve"), sections: sections)
     }
 
     /// The panel, or the submenu open in its place.
@@ -393,6 +457,7 @@ public final class MovieRequestOptionsViewModel: Identifiable {
     /// Requested" with none left in the version; for a collection, "Request 2 Movies", "Select Movies" or
     /// "Already Requested".
     private var requestTitle: String {
+        if approval != nil { return String(localized: "Approve") }
         if movies != nil { return moviesRequestTitle }
         guard seasons != nil else { return is4K ? String(localized: "Request in 4K") : String(localized: "Request") }
         if openSeasons.isEmpty { return String(localized: "Already Requested") }
@@ -429,6 +494,7 @@ public final class MovieRequestOptionsViewModel: Identifiable {
     }
 
     private func request() {
+        if let approval { return approval.onApprove(approvalEdit) }
         guard canRequest else { return }
         onRequest(options, requestedMovies)
     }

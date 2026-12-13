@@ -42,6 +42,10 @@ final class MediaDetailInfoViewModel {
     /// Who's in it and who made it, beside a full-screen card's details: "Starring" its first three
     /// actors, and its director. None until the item's details are in.
     private(set) var credits: [CreditLine] = []
+    /// For a request's card, a part of its own after the info line: who asked and when, what for, and
+    /// where it goes once approved, such as "Requested by" "Alex · 3 days ago" and "Quality Profile"
+    /// "HD-1080p". None for anything else.
+    var requestLines: [CreditLine] = []
 
     /// A credit beside a full-screen card's details: "Starring", then names.
     struct CreditLine: Hashable {

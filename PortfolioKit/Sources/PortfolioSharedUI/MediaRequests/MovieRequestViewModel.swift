@@ -71,35 +71,7 @@ public final class MovieRequestViewModel: Identifiable {
         self.serverName = serverName
         self.followInterval = followInterval
         self.card = card
-        page = card.item.kind == .boxSet ? requests.collectionPage(for: card, userDataUpdates: userDataUpdates) : MediaDetailViewModel(
-            card: card,
-            // Seerr's details say where asking for it has got to as well, which `requests.updates` takes on.
-            loadDetails: { [requests] in
-                if card.item.kind == .series {
-                    let found = try await requests.show(card.item)
-                    card.item = found.item
-                    return found.details
-                }
-                let found = try await requests.movie(card.item)
-                card.item = found.item
-                var details = found.details
-                // The collection it's in, as its page names it, unless it's left out as adult content:
-                // where asking for its movies has got to, so its poster says where asking for the
-                // collection has.
-                if let collection = details.collection {
-                    if requests.hides(collection) {
-                        details.collection = nil
-                    } else {
-                        Task { _ = try? await requests.collection(collection) }
-                    }
-                }
-                return details
-            },
-            loadSimilar: { [requests] in await requests.suggestions(like: card.item, limit: MovieRequestViewModel.relatedCount) },
-            images: requests.images,
-            requestUpdates: requests.updates,
-            describe: { SeerrFailure.message(for: $0, activity: card.item.kind == .series ? "finding this show" : "finding this movie") }
-        )
+        page = requests.page(for: card, userDataUpdates: userDataUpdates)
         follow()
         findOffer()
     }

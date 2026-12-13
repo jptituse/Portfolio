@@ -234,6 +234,13 @@ public struct SeerrClient: Sendable {
         return request
     }
 
+    /// A PUT of `body`, as JSON, to `path`.
+    func put(_ path: String, on url: URL, body: Data) -> URLRequest {
+        var request = post(path, on: url, body: body)
+        request.httpMethod = "PUT"
+        return request
+    }
+
     /// What a signed-in request answers, as `Value`.
     ///
     /// - Throws: `SeerrError.signedOut`, `.notAllowed`, `.unreachable` or `.serverError`;
@@ -286,18 +293,19 @@ public struct SeerrClient: Sendable {
         try? JSONDecoder().decode(SeerrAPI.Failure.self, from: data)
     }
 
-    /// Sends `request` to Seerr at `server`, signed in as `session` if given. A POST first asks Seerr
-    /// for a CSRF token, which it needs while Seerr's CSRF protection is on (Settings › Network): Seerr
-    /// then sets a secret in one cookie and a token in another on every answer, and takes a POST that
-    /// sends the secret back with the token in a header. Off, as it is unless someone turns it on,
-    /// there's none, and the POST goes as it is.
+    /// Sends `request` to Seerr at `server`, signed in as `session` if given. A POST or PUT first asks
+    /// Seerr for a CSRF token, which it needs while Seerr's CSRF protection is on (Settings › Network):
+    /// Seerr then sets a secret in one cookie and a token in another on every answer, and takes a request
+    /// that changes something only if it sends the secret back with the token in a header. Off, as it is
+    /// unless someone turns it on, there's none, and the request goes as it is.
     ///
     /// - Throws: `SeerrError.unreachable`; `CancellationError` if the task is cancelled.
     func send(_ request: URLRequest, on server: URL, session: SeerrSession? = nil, timeout: TimeInterval? = nil) async throws -> (Data, HTTPURLResponse) {
         var request = request
         var cookies: [String: String] = [:]
         if let session { cookies[SeerrAPI.sessionCookie] = session.cookie }
-        if request.httpMethod == "POST" {
+        // Seerr's CSRF protection covers every request that changes something.
+        if let method = request.httpMethod, method != "GET", method != "HEAD" {
             let (_, status) = try await load(self.request("status", on: server), timeout: timeout)
             let csrf = Self.cookies(in: status)
             if let secret = csrf[SeerrAPI.csrfSecretCookie], let token = csrf[SeerrAPI.csrfTokenCookie] {

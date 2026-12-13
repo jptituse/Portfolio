@@ -147,6 +147,7 @@ struct MainNavigationView: View {
                                 destination: page.destination,
                                 openedFrom: page.openedFrom,
                                 request: page.request,
+                                review: page.review,
                                 onPlay: play
                             ) { action in
                                 viewModel.closeDetails(page.id, focusing: action)

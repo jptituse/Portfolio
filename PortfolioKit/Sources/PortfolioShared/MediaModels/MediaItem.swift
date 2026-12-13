@@ -136,7 +136,17 @@ extension MediaItem {
     public func with(_ kind: MediaImageKind, image tag: String) -> MediaItem {
         var images = images
         images[kind] = tag
-        return MediaItem(
+        return with(id: id, images: images)
+    }
+
+    /// The same item known by `id`, such as a request's card, which keeps its own identity as the
+    /// request service describes what it asks for.
+    public func identified(as id: ID) -> MediaItem {
+        with(id: id, images: images)
+    }
+
+    private func with(id: ID, images: [MediaImageKind: String]) -> MediaItem {
+        MediaItem(
             id: id,
             name: name,
             originalTitle: originalTitle,

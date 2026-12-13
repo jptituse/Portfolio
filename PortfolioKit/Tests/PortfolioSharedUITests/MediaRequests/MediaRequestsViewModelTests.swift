@@ -90,6 +90,12 @@ struct MediaRequestsViewModelTests {
         }
     }
 
+    /// Presses Approve once what its panel offers is known, as it is long before anyone could press it.
+    func approving(_ review: MediaRequestReviewViewModel) async {
+        await waitUntil { review.hasFoundChoices }
+        review.approve()
+    }
+
     /// How often Seerr was asked who's signed in, which it is to know whether they can manage requests.
     func permissionChecks(on server: MockSeerrServer) -> Int {
         server.requests.count { $0.url?.path == "/api/v1/auth/me" }
@@ -300,7 +306,95 @@ struct MediaRequestsViewModelTests {
         #expect(tmdb.imageRequests.map { $0.url?.path } == ["/3/movie/438631/images"])
     }
 
+    // MARK: Its card and page
+
+    @Test func itsDetailsSayTheQualityProfileItGetsOnceApprovedFromSeerrsServers() async throws {
+        let server = makeSeerr()
+        var radarr = MockSeerrServer.RadarrServer(id: 0, name: "Radarr", isDefault: true, activeProfileId: 4, activeDirectory: "/movies")
+        radarr.profiles = [(1, "Any"), (4, "HD-1080p")]
+        radarr.rootFolders = [("/movies", 1_000), ("/movies-kids", 1_000)]
+        var radarr4K = MockSeerrServer.RadarrServer(id: 2, name: "Radarr 4K", is4k: true, isDefault: true, activeProfileId: 5, activeDirectory: "/movies-4k")
+        radarr4K.profiles = [(5, "Ultra-HD")]
+        radarr4K.rootFolders = [("/movies-4k", 1_000)]
+        server.radarrServers = [radarr, radarr4K]
+        // One asked for with a profile and folder of its own, one in 4K with Seerr's defaults.
+        server.addRequest(forMovie: 438_631, by: "jo", serverID: 0, profileID: 1, rootFolder: "/movies-kids", at: now)
+        server.addRequest(forMovie: 329_865, by: "jo", is4k: true, at: now.addingTimeInterval(1))
+        let (_, section) = try await section(on: server)
+        await section.load()
+
+        let chosen = section.openReview(of: try #require(section.requests.first { $0.id == "4" }))
+        await waitUntil { chosen.destination != nil }
+        #expect(chosen.card.detailInfo.requestLines == [
+            .init(label: "Requested by", names: "jo · now"),
+            .init(label: "Quality Profile", names: "Any"),
+        ])
+
+        section.reviewClosed()
+        let defaults = section.openReview(of: try #require(section.requests.first { $0.id == "5" }))
+        await waitUntil { defaults.destination != nil }
+        #expect(defaults.card.detailInfo.requestLines == [
+            .init(label: "Requested by", names: "jo · now"),
+            .init(label: "Quality Profile", names: "Ultra-HD · 4K"),
+        ])
+    }
+
+    @Test func itsPageIsFromSeerrAndItsCardKeepsTheRequestsIdentity() async throws {
+        let server = makeSeerr()
+        let (_, section) = try await section(on: server)
+        await section.load()
+        let dune = try #require(section.requests.first { section.title(of: $0) == "Dune" })
+
+        let review = section.openReview(of: dune)
+        let page = try #require(review.page)
+        #expect(page.card === review.card)
+        await page.load()
+
+        #expect(page.details != nil)
+        #expect(page.failure == nil)
+        // Described by Seerr, it's still the request's card, which grew out of the request's poster.
+        #expect(review.card.item.id == "request-\(dune.id)")
+        #expect(review.card.item.name == "Dune")
+        #expect(review.card.item.tmdbID == 438_631)
+    }
+
+    @Test func aShowsPageSaysWhereAskingForEachSeasonHasGotTo() async throws {
+        let server = makeSeerr()
+        var show = MockSeerrServer.Show(id: 95_396, name: "Severance", firstAirDate: "2022-02-17")
+        show.seasons = [.init(number: 1, episodeCount: 9), .init(number: 2, episodeCount: 10)]
+        server.shows = [show]
+        let (_, section) = try await section(on: server)
+        await section.load()
+        let severance = try #require(section.requests.first { section.title(of: $0) == "Severance" })
+
+        let review = section.openReview(of: severance)
+        let page = try #require(review.page)
+        await page.load()
+
+        #expect(review.card.item.id == "request-\(severance.id)")
+        #expect(page.requestSeasons.map(\.id) == [1, 2])
+        #expect(page.requestSeasons.allSatisfy { $0.status == .requested })
+    }
+
     // MARK: Approving and declining
+
+    @Test func decidingOneTurnsItsTitlesPostersElsewhere() async throws {
+        let server = makeSeerr()
+        let (profile, section) = try await section(on: server)
+        await section.load()
+        let dune = try #require(section.requests.first { section.title(of: $0) == "Dune" })
+        let movie = try #require(dune.item)
+        // Requested, as Home's suggestion of it said once it was asked for.
+        profile.movieRequests.updates.update(.requested, for: movie.id)
+
+        let review = section.openReview(of: dune)
+        await approving(review)
+        await waitUntil { review.decision == nil }
+
+        // Every poster of Dune, wherever it shows, says it's approved, without loading again.
+        await waitUntil { profile.movieRequests.updates.status(for: movie) == .approved }
+        #expect(profile.movieRequests.updates.status(for: movie) == .approved)
+    }
 
     @Test func approvingOneChangesItInPlaceThenItLeavesPending() async throws {
         let server = makeSeerr()
@@ -310,10 +404,15 @@ struct MediaRequestsViewModelTests {
         let review = section.openReview(of: severance)
         #expect(review.canDecide)
         #expect(review.approveTitle == "Approve")
-        #expect(review.requestedLine == "Requested by sam 2 days ago · Seasons 1–2")
-        #expect(review.statusMessage == "Waiting for approval. Approved, it’s added to Living Room.")
+        #expect(review.requestLines == [
+            .init(label: "Requested by", names: "sam · 2 days ago"),
+            .init(label: "For", names: "Seasons 1–2"),
+        ])
+        #expect(review.card.detailInfo.requestLines == review.requestLines)
+        // Approve and Decline say it already.
+        #expect(review.statusMessage == nil)
 
-        review.approve()
+        await approving(review)
         #expect(review.decision == .approving)
         #expect(review.approveTitle == "Approving…")
         await waitUntil { review.decision == nil }
@@ -333,6 +432,156 @@ struct MediaRequestsViewModelTests {
 
         #expect(landing == .request("1"))
         #expect(section.requests.map(section.title(of:)) == ["Arrival", "Dune"])
+    }
+
+    // MARK: Approve's panel
+
+    /// Seerr's Radarr servers: a default one with two quality profiles and two folders, and another.
+    static var radarrServers: [MockSeerrServer.RadarrServer] {
+        var radarr = MockSeerrServer.RadarrServer(id: 0, name: "Radarr", isDefault: true, activeProfileId: 4, activeDirectory: "/movies")
+        radarr.profiles = [(1, "Any"), (4, "HD-1080p")]
+        radarr.rootFolders = [("/movies", 1_000), ("/movies-kids", 1_000)]
+        var archive = MockSeerrServer.RadarrServer(id: 1, name: "Radarr Archive", activeProfileId: 1, activeDirectory: "/archive")
+        archive.profiles = [(1, "Any")]
+        archive.rootFolders = [("/archive", 1_000)]
+        return [radarr, archive]
+    }
+
+    func item(_ id: String, in menu: PlayerMenu) throws -> PlayerMenu.Item {
+        try #require(menu.sections.flatMap(\.items).first { $0.id == id })
+    }
+
+    /// Dune's request, open, with Approve's panel open on it.
+    func approveOptions(on server: MockSeerrServer) async throws -> (MediaRequestReviewViewModel, MovieRequestOptionsViewModel) {
+        let (_, section) = try await section(on: server)
+        await section.load()
+        let review = section.openReview(of: try #require(section.requests.first { section.title(of: $0) == "Dune" }))
+        await approving(review)
+        return (review, try #require(review.approveOptions))
+    }
+
+    @Test func approveOpensWhereItGoesAndApprovesItAsItIsUnchanged() async throws {
+        let server = makeSeerr()
+        server.radarrServers = Self.radarrServers
+        let (review, options) = try await approveOptions(on: server)
+
+        #expect(review.decision == nil)
+        #expect(options.openMenu.title == "Approve")
+        // Its version stays as it is: Seerr doesn't let an edit change it.
+        #expect(options.menu.sections.map(\.id) == ["advanced"])
+        #expect(options.menu.sections[0].items.map(\.title) == ["Server", "Quality Profile", "Root Folder"])
+        #expect(options.menu.sections[0].items.map(\.detail) == ["Radarr", "HD-1080p", "/movies"])
+        #expect(options.requestButton.title == "Approve")
+        #expect(options.focusTarget == MovieRequestOptionsViewModel.Row.request)
+
+        options.choose(options.requestButton)
+        #expect(review.approveOptions == nil)
+        await waitUntil { review.request.status == .approved }
+
+        #expect(server.movieRequests.first { $0.tmdbID == 438_631 }?.status == 2)
+        // Nothing changed, so it's approved as it is, Seerr's defaults still applying.
+        #expect(server.requestEdits.isEmpty)
+        #expect(server.movieRequests.first { $0.tmdbID == 438_631 }?.profileID == nil)
+    }
+
+    @Test func approvingWithAnotherQualityProfileChangesItFirstKeepingItsTags() async throws {
+        let server = makeSeerr(statuses: [3, 1, 1])
+        server.radarrServers = Self.radarrServers
+        server.addRequest(forMovie: 438_631, by: "jo", serverID: 0, profileID: 4, rootFolder: "/movies-kids", tags: [7], at: now)
+        let (review, options) = try await approveOptions(on: server)
+        // Starting on what it named.
+        #expect(options.menu.sections[0].items.map(\.detail) == ["Radarr", "HD-1080p", "/movies-kids"])
+
+        options.choose(try item(MovieRequestOptionsViewModel.Row.profile, in: options.openMenu))
+        options.choose(try item("profile.1", in: options.openMenu))
+        #expect(options.menu.sections[0].items.map(\.detail) == ["Radarr", "Any", "/movies-kids"])
+        options.choose(options.requestButton)
+        await waitUntil { review.request.status == .approved }
+
+        let edit = try #require(server.requestEdits.first)
+        #expect(edit["mediaType"] as? String == "movie")
+        #expect(edit["serverId"] as? Int == 0)
+        #expect(edit["profileId"] as? Int == 1)
+        #expect(edit["rootFolder"] as? String == "/movies-kids")
+        #expect(edit["tags"] as? [Int] == [7])
+        #expect(edit["seasons"] == nil)
+        let stored = try #require(server.movieRequests.first { $0.id == 4 })
+        #expect(stored.profileID == 1)
+        #expect(stored.status == 2)
+        #expect(review.requestLines.contains(.init(label: "Quality Profile", names: "Any")))
+    }
+
+    @Test func approvingAShowWithAnotherLanguageSendsItsSeasonsAsTheyAre() async throws {
+        let server = makeSeerr()
+        var sonarr = MockSeerrServer.SonarrServer(id: 0, name: "Sonarr", isDefault: true, activeProfileId: 4, activeDirectory: "/tv")
+        sonarr.activeLanguageProfileId = 1
+        sonarr.profiles = [(4, "HD-1080p")]
+        sonarr.rootFolders = [("/tv", 1_000)]
+        sonarr.languageProfiles = [(1, "English"), (2, "Japanese")]
+        server.sonarrServers = [sonarr]
+        let (_, section) = try await section(on: server)
+        await section.load()
+        let review = section.openReview(of: try #require(section.requests.first { section.title(of: $0) == "Severance" }))
+        await approving(review)
+        let options = try #require(review.approveOptions)
+        #expect(options.menu.sections[0].items.map(\.title) == ["Quality Profile", "Root Folder", "Language Profile"])
+
+        options.choose(try item(MovieRequestOptionsViewModel.Row.language, in: options.openMenu))
+        options.choose(try item("language.2", in: options.openMenu))
+        options.choose(options.requestButton)
+        await waitUntil { review.request.status == .approved }
+
+        let edit = try #require(server.requestEdits.first)
+        #expect(edit["mediaType"] as? String == "tv")
+        #expect(edit["seasons"] as? [Int] == [1, 2])
+        #expect(edit["languageProfileId"] as? Int == 2)
+        #expect(edit["profileId"] as? Int == 4)
+        #expect(review.requestLines.contains(.init(label: "Language", names: "Japanese")))
+    }
+
+    @Test func menuClosesApprovesPanelWithoutApproving() async throws {
+        let server = makeSeerr()
+        server.radarrServers = Self.radarrServers
+        let (review, options) = try await approveOptions(on: server)
+
+        options.back()
+
+        #expect(review.approveOptions == nil)
+        #expect(review.canDecide)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(server.movieRequests.first { $0.tmdbID == 438_631 }?.status == 1)
+        #expect(!server.requests.contains { $0.url?.path.hasSuffix("/approve") == true })
+    }
+
+    @Test func approvesAtOnceWhereSeerrCantListItsServers() async throws {
+        let server = makeSeerr()
+        server.failsToListServers = true
+        let (_, section) = try await section(on: server)
+        await section.load()
+        let review = section.openReview(of: try #require(section.requests.first { section.title(of: $0) == "Dune" }))
+
+        await approving(review)
+
+        #expect(review.approveOptions == nil)
+        #expect(review.decision == .approving)
+        await waitUntil { review.decision == nil }
+        #expect(review.request.status == .approved)
+    }
+
+    @Test func approveWaitsForWhatItsPanelOffersIfPressedBeforeItsKnown() async throws {
+        let server = makeSeerr()
+        server.radarrServers = Self.radarrServers
+        let (_, section) = try await section(on: server)
+        await section.load()
+        let review = section.openReview(of: try #require(section.requests.first { section.title(of: $0) == "Dune" }))
+
+        // At once, as the card opens.
+        review.approve()
+        #expect(review.approveTitle == "Approving…")
+        await waitUntil { review.approveOptions != nil }
+
+        #expect(review.approveTitle == "Approve")
+        #expect(review.decision == nil)
     }
 
     @Test func decliningAsksFirst() async throws {
@@ -366,7 +615,7 @@ struct MediaRequestsViewModelTests {
         await section.load()
         let review = section.openReview(of: section.requests[0])
 
-        review.approve()
+        await approving(review)
         await waitUntil { review.decision == nil }
 
         #expect(section.reviewClosed() == .filters)
@@ -381,7 +630,7 @@ struct MediaRequestsViewModelTests {
         await section.load()
         let review = section.openReview(of: section.requests[0])
 
-        review.approve()
+        await approving(review)
         await waitUntil { review.decision == nil }
 
         #expect(section.reviewClosed() == nil)
@@ -407,7 +656,7 @@ struct MediaRequestsViewModelTests {
         let review = section.openReview(of: section.requests[0])
 
         switch decision {
-        case .approving: review.approve()
+        case .approving: await approving(review)
         case .declining: review.decline()
         }
         await waitUntil { review.decision == nil }
@@ -444,9 +693,11 @@ struct MediaRequestsViewModelTests {
         let (_, section) = try await section(on: server)
         await section.load()
         let review = section.openReview(of: section.requests[0])
+        await waitUntil { review.hasFoundChoices && !review.isRefreshing }
+        // Declined elsewhere after the card asked where it had got to.
         server.setStatus(3, ofRequest: 3)
 
-        review.approve()
+        await approving(review)
         await waitUntil { review.decision == nil }
 
         #expect(review.request.status == .declined)
@@ -475,7 +726,7 @@ struct MediaRequestsViewModelTests {
         let review = section.openReview(of: section.requests[0])
         server.permissions = ["alex": MockSeerrServer.requestPermission]
 
-        review.approve()
+        await approving(review)
         await waitUntil { review.decision == nil }
 
         #expect(review.request.status == .requested)

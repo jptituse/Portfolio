@@ -305,6 +305,106 @@ struct SeerrClientRequestsTests {
         await #expect(throws: SeerrError.signedOut) { try await client.declineRequest("1", session: session) }
     }
 
+    // MARK: Changing where one goes
+
+    /// Sam's pending request for `title`, as listed.
+    func pending(_ title: String, on seerr: MockSeerrServer, session: SeerrSession) async throws -> MediaRequest {
+        let (requests, _) = try await client.requests(withStatus: .requested, region: "US", session: session)
+        return try #require(requests.first { $0.title == title })
+    }
+
+    @Test func changesWhereAPendingMovieRequestGoesKeepingItsTags() async throws {
+        let seerr = makeSeerr()
+        seerr.addRequest(forMovie: 438_631, by: "sam", serverID: 0, profileID: 4, rootFolder: "/movies", tags: [3, 7], at: start)
+        let session = try await signIn(to: seerr)
+        let dune = try await pending("Dune", on: seerr, session: session)
+        #expect(dune.destination.tags == [3, 7])
+
+        let changed = try await client.editRequest(
+            dune,
+            isShow: false,
+            options: MovieRequestOptions(serverID: 1, profileID: 2, rootFolder: "/archive", languageProfileID: 9),
+            session: session
+        )
+
+        #expect(changed)
+        let edit = try #require(seerr.requests.last { $0.httpMethod == "PUT" })
+        #expect(edit.url?.path == "/api/v1/request/1")
+        let body = try #require(seerr.requestEdits.first)
+        #expect(body["mediaType"] as? String == "movie")
+        #expect(body["serverId"] as? Int == 1)
+        #expect(body["profileId"] as? Int == 2)
+        #expect(body["rootFolder"] as? String == "/archive")
+        #expect(body["tags"] as? [Int] == [3, 7])
+        // A movie has no language profile or seasons.
+        #expect(body["languageProfileId"] == nil)
+        #expect(body["seasons"] == nil)
+        let stored = try #require(seerr.movieRequests.first { $0.id == 1 })
+        #expect(stored.serverID == 1)
+        #expect(stored.profileID == 2)
+        #expect(stored.rootFolder == "/archive")
+        #expect(stored.status == 1)
+    }
+
+    @Test func changesWhereAPendingShowRequestGoesWithItsSeasonsAsTheyAre() async throws {
+        let seerr = makeSeerr()
+        addRequests(to: seerr)
+        let session = try await signIn(to: seerr)
+        let severance = try await pending("Severance", on: seerr, session: session)
+
+        let changed = try await client.editRequest(
+            severance,
+            isShow: true,
+            options: MovieRequestOptions(serverID: 0, profileID: 6, rootFolder: "/anime", languageProfileID: 2),
+            session: session
+        )
+
+        #expect(changed)
+        let body = try #require(seerr.requestEdits.first)
+        #expect(body["mediaType"] as? String == "tv")
+        #expect(body["seasons"] as? [Int] == severance.seasons)
+        #expect(body["languageProfileId"] as? Int == 2)
+        #expect(seerr.movieRequests.first { $0.id == 2 }?.languageProfileID == 2)
+    }
+
+    @Test func changesWhereOneGoesWithSeerrsCSRFProtectionOn() async throws {
+        let jellyfin = MockJellyfinServer()
+        let seerr = MockSeerrServer(jellyfin: jellyfin, csrfProtection: true, movies: [.init(id: 1, title: "Dune")])
+        seerr.permissions = ["alex": MockSeerrServer.adminPermission]
+        seerr.addRequest(forMovie: 1, by: "sam", at: start)
+        let session = try await signIn(to: seerr)
+        let dune = try await pending("Dune", on: seerr, session: session)
+
+        #expect(try await client.editRequest(dune, isShow: false, options: MovieRequestOptions(profileID: 2), session: session))
+        #expect(seerr.movieRequests.first?.profileID == 2)
+    }
+
+    @Test func leavesOneSomeoneElseDecidedFirstAsItIs() async throws {
+        let seerr = makeSeerr()
+        addRequests(to: seerr)
+        let session = try await signIn(to: seerr)
+        let dune = try await pending("Dune", on: seerr, session: session)
+        seerr.setStatus(2, ofRequest: 1)
+
+        let changed = try await client.editRequest(dune, isShow: false, options: MovieRequestOptions(profileID: 2), session: session)
+
+        #expect(!changed)
+        #expect(seerr.movieRequests.first { $0.id == 1 }?.profileID == nil)
+    }
+
+    @Test func saysSeerrDoesntAllowChangingSomeoneElsesWithoutManageRequests() async throws {
+        let seerr = makeSeerr(permissions: MockSeerrServer.requestPermission)
+        seerr.addRequest(forMovie: 438_631, by: "sam", at: start)
+        let session = try await signIn(to: seerr, as: "alex")
+        // Without Manage Requests, Seerr lists only their own, so sam's is made here.
+        let sams = MediaRequest(id: "1", status: .requested, requestedBy: "sam", requestedAt: start)
+
+        await #expect(throws: SeerrError.self) {
+            try await client.editRequest(sams, isShow: false, options: MovieRequestOptions(profileID: 2), session: session)
+        }
+        #expect(seerr.movieRequests.first?.profileID == nil)
+    }
+
     @Test func saysWhenSeerrDoesntHaveTheRequest() async throws {
         let seerr = makeSeerr()
         let session = try await signIn(to: seerr)

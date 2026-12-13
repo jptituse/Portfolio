@@ -39,6 +39,9 @@ struct MediaDetailPageView: View {
     /// For a movie beyond the server whose page this is, its full-screen card's Request, which the page
     /// offers in place of a card's actions, else nil.
     var request: MovieRequestViewModel?
+    /// For a request in Requests whose page this is, its review, whose Approve and Decline the page
+    /// offers in place of a card's actions, else nil.
+    var review: MediaRequestReviewViewModel?
     /// Plays an item, from the beginning or resuming.
     let onPlay: PlayAction
     /// Back at the top, where it looks just like the full-screen card under it, with the action that
@@ -230,7 +233,17 @@ struct MediaDetailPageView: View {
 
     /// The card's actions, or for a movie beyond the server, Request and Information in their place.
     @ViewBuilder private var actions: some View {
-        if let request {
+        if let review {
+            MediaRequestReviewActionsView(
+                review: review,
+                focus: $focus,
+                focusValue: .actions,
+                isActive: isRevealed,
+                onInformation: { focus = factsFocus ?? firstSection },
+                onFocusChange: { focusedAction = $0 },
+                initialFocus: openedFrom
+            )
+        } else if let request {
             MovieRequestActionsView(
                 card: viewModel.card,
                 request: request,

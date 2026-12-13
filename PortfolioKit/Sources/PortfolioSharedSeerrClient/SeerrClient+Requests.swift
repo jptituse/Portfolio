@@ -74,6 +74,40 @@ extension SeerrClient {
         try await decide(id, "approve", session: session)
     }
 
+    /// Changes where a pending request goes once it's approved (`PUT /request/{id}`, as Seerr's own
+    /// request window does as a manager approves it): the server, quality profile, root folder and, for a
+    /// show, language profile in `options`. Seerr sets each of those, and the tags, to what's sent, so the
+    /// request's tags go back as they are, and a show's seasons too, since Seerr wants them. Approve it
+    /// afterwards: this doesn't. One someone else approved or declined meanwhile, which Seerr no longer
+    /// lets be changed (409), is left as it is, for approving to find.
+    ///
+    /// - Returns: whether Seerr changed it: not if it wasn't pending any more.
+    /// - Throws: `SeerrError.notAllowed` for someone who can't manage requests; `.signedOut`,
+    ///   `.unreachable` or `.serverError`, which is 404 for one Seerr doesn't have; `CancellationError`
+    ///   if the task is cancelled.
+    @discardableResult
+    public func editRequest(_ request: MediaRequest, isShow: Bool, options: MovieRequestOptions, session: SeerrSession) async throws -> Bool {
+        let edit = SeerrAPI.RequestEdit(
+            mediaType: isShow ? "tv" : "movie",
+            serverId: options.serverID,
+            profileId: options.profileID,
+            rootFolder: options.rootFolder,
+            languageProfileId: isShow ? options.languageProfileID : nil,
+            tags: request.destination.tags,
+            seasons: isShow ? request.seasons : nil
+        )
+        do {
+            _ = try await answer(to: put("request/\(request.id)", on: session.server.url, body: try JSONEncoder().encode(edit)), session: session)
+            return true
+        } catch SeerrError.alreadyRequested {
+            return false
+        } catch SeerrError.signedOut {
+            // Throws `.signedOut` itself if Seerr doesn't take the session.
+            _ = try await user(of: session)
+            throw SeerrError.notAllowed(nil)
+        }
+    }
+
     /// Declines a pending request (`POST /request/{id}/decline`). Whoever asked can ask again. One someone
     /// else approved or declined meanwhile stays as it is.
     ///
@@ -254,7 +288,15 @@ extension MediaRequest {
             requestedBy: request.requestedBy?.name,
             requestedAt: request.createdAt.flatMap(seerrDate),
             seasons: (request.seasons ?? []).map(\.seasonNumber).sorted(),
-            is4K: request.is4k ?? false
+            is4K: request.is4k ?? false,
+            decidedBy: request.modifiedBy?.name,
+            destination: Destination(
+                serverID: request.serverId,
+                qualityProfileID: request.profileId,
+                rootFolder: request.rootFolder.flatMap { $0.isEmpty ? nil : $0 },
+                languageProfileID: request.languageProfileId,
+                tags: request.tags
+            )
         )
     }
 }

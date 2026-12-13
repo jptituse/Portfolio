@@ -120,6 +120,8 @@ public final class MockSeerrServer: Sendable {
         public var rootFolder: String?
         /// For a show, the Sonarr language profile asked for, as Seerr kept it.
         public var languageProfileID: Int?
+        /// The Radarr or Sonarr tags it carries.
+        public var tags: [Int]?
         /// "movie" or "tv".
         public var mediaType = "movie"
         /// For a show, the seasons asked for.
@@ -200,6 +202,7 @@ public final class MockSeerrServer: Sendable {
     let seasonSettingsStore = Mutex((partialRequests: true, specialEpisodes: false))
     let failsToListServersStore = Mutex(false)
     let requestBodyStore = Mutex<[Data]>([])
+    let requestEditStore = Mutex<[Data]>([])
     /// Seerr's users, by Jellyfin username, or by email address for its own accounts: their Seerr IDs.
     let users: Mutex<[String: Int]>
     /// TMDb's shows: see `MockSeerrServer+Requests.swift`.
@@ -329,7 +332,7 @@ public final class MockSeerrServer: Sendable {
         guard path.hasPrefix("/api/v1/") else { return Response(status: 404, html: "Not found") }
         let route = String(path.dropFirst("/api/v1/".count))
         let method = request.httpMethod ?? "GET"
-        if method == "POST", csrfProtection, !hasCSRFToken(request) {
+        if method != "GET", csrfProtection, !hasCSRFToken(request) {
             return Response(status: 403, json: ["message": "invalid csrf token"])
         }
 
@@ -428,6 +431,8 @@ public final class MockSeerrServer: Sendable {
             return listRequests(request, for: user)
         case ("POST", "request", 3):
             return decide(parts[1], parts[2], by: user)
+        case ("PUT", "request", 2):
+            return editRequest(parts[1], request, by: user)
         case ("GET", "tv", 2):
             return showDetails(parts[1])
         case ("GET", "tv", 3) where ["recommendations", "similar"].contains(parts[2]):
@@ -676,6 +681,11 @@ public final class MockSeerrServer: Sendable {
             "updatedAt": createdAt,
         ]
         json["modifiedBy"] = request.modifiedBy.map(userJSON) ?? NSNull()
+        json["serverId"] = request.serverID ?? NSNull()
+        json["profileId"] = request.profileID ?? NSNull()
+        json["rootFolder"] = request.rootFolder ?? NSNull()
+        json["languageProfileId"] = request.languageProfileID ?? NSNull()
+        json["tags"] = request.tags ?? NSNull()
         return json
     }
 

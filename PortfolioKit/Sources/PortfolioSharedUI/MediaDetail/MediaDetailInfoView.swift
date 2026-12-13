@@ -52,9 +52,29 @@ public struct MediaDetailInfoView: View {
                     .lineLimit(Metrics.descriptionLineLimit)
             }
             info
+            if !viewModel.requestLines.isEmpty {
+                requestLines
+            }
         }
         // They arrive with the item's details, after the card has grown.
         .animation(Metrics.detailsFade, value: viewModel.badges)
+        .animation(Metrics.detailsFade, value: viewModel.requestLines)
+    }
+
+    /// For a request's card, who asked and when, what for, and where it goes once approved, as the
+    /// credits beside a full-screen card are drawn: labels dimmest.
+    private var requestLines: some View {
+        VStack(alignment: .leading, spacing: Metrics.requestLineSpacing) {
+            ForEach(viewModel.requestLines, id: \.self) { line in
+                Text("\(Text(line.label).foregroundStyle(.white.opacity(MediaDetailCreditsView.Metrics.labelOpacity))) \(line.names)")
+            }
+        }
+        .font(Metrics.infoFont)
+        .foregroundStyle(.white.opacity(MediaDetailCreditsView.Metrics.namesOpacity))
+        .lineLimit(1)
+        .padding(.top, Metrics.requestLinesTopPadding)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("detail.request")
     }
 
     @ViewBuilder private var logo: some View {
@@ -159,6 +179,9 @@ extension MediaDetailInfoView {
         /// The description dimmed, the info line less so, as the TV app's.
         static let descriptionOpacity = 0.55
         static let infoOpacity = 0.8
+        /// A request's lines, a part of their own, a little apart from the info line.
+        static let requestLineSpacing: CGFloat = 4
+        static let requestLinesTopPadding: CGFloat = 4
         static var detailsFade: Animation { .easeOut(duration: 0.3) }
     }
 
