@@ -26,11 +26,19 @@ import SwiftUI
 ///
 /// While playback is in a segment the server marked, such as an intro, whose kind Settings has offer a
 /// button, the skip button (`PlayerSkipButtonView`) shows while the controls are hidden, as the system
-/// player's contextual actions do, with focus: Select skips, Play/Pause pauses and the controls come
-/// back over it, Menu puts it away until the controls next hide, Down opens the info panel, and any
-/// other move brings up the controls, focus going to the transport bar. With the controls up, it waits
-/// at the trailing end of the info panel's tabs (the owner's call: the system player hides it then):
+/// player's contextual actions do, with focus, and goes after `PlayerViewModel.skipButtonTimeout`
+/// without a press, coming back for as long each time the controls hide: Select skips, Play/Pause
+/// pauses and the controls come back over it, Menu puts it away until the controls next hide, Down
+/// opens the info panel, and any other move brings up the controls, focus going to the transport bar. With the controls up, it waits at the trailing end of
+/// the info panel's tabs for the whole segment (the owner's call: the system player hides it then):
 /// Down from the transport bar moves to it, Up from it goes back, and Down from it opens the panel.
+///
+/// As an episode ends, the next episode's thumbnail (`PlayerUpNextView`) shows where the skip button
+/// does, and as it does, with focus while the controls are hidden, counting down: Select plays the next
+/// episode, and the rest of the remote does what it does on the skip button, but Menu, which leaves it
+/// up and goes on to what Menu otherwise does (the owner's call). Moving on, the thumbnail and the
+/// picture fade away, and the next episode's player takes this one's place, its picture fading in
+/// (`fadesIn`).
 struct PlayerView: View {
     let viewModel: PlayerViewModel
     /// Closes the player.
@@ -57,8 +65,8 @@ struct PlayerView: View {
     @State private var isInPanel = false
     /// How many times the panel has opened or closed, so only the last move's end moves focus.
     @State private var panelMoves = 0
-    /// Whether all of the overview shows, over everything.
-    @State private var showsOverview = false
+    /// The overview showing whole, over everything, if one is: the Info tab's, or the Up Next tab's.
+    @State private var overviewShown: String?
     /// How tall the chosen tab's content is, as the panel rises for it, and which tab that is.
     @State private var contentHeight = PanelMetrics.defaultContentHeight
     @State private var contentHeightTab: PlayerInfoViewModel.Tab?
@@ -66,8 +74,19 @@ struct PlayerView: View {
     @State private var openStatsColumn: String?
     /// The TV's mode, read while the Stats tab or one of its columns shows.
     @State private var display = DisplayModeObserver()
+    /// Whether the picture shows: it fades away as the next episode is chosen, and the next one's fades
+    /// in.
+    @State private var showsPicture: Bool
     @FocusState private var focus: Focus?
     @Environment(\.scenePhase) private var scenePhase
+
+    /// - Parameter fadesIn: whether the picture fades in, as the next episode's does once Up Next has
+    ///   moved on to it.
+    init(viewModel: PlayerViewModel, fadesIn: Bool = false, onClose: @escaping () -> Void) {
+        self.viewModel = viewModel
+        self.onClose = onClose
+        _showsPicture = State(initialValue: !fadesIn)
+    }
 
     var body: some View {
         ZStack {
@@ -77,12 +96,13 @@ struct PlayerView: View {
                 Color.black
             }
             .buttonStyle(ScreenButtonStyle())
-            // Nor while the skip button has focus, which nothing else can take then.
-            .disabled(isOnMenus || isInPanel || viewModel.showsSkipButton || isOnSkip)
+            // Nor while the skip button or the next episode's thumbnail has focus, which nothing else
+            // can take then.
+            .disabled(isOnMenus || isInPanel || viewModel.showsSkipButton || isOnSkip || viewModel.showsUpNext)
             .focused($focus, equals: .screen)
             .onMoveCommand(perform: moved)
             Group {
-                viewModel.surface
+                fadingPicture(viewModel.surface)
                 if viewModel.isWaiting {
                     ProgressView()
                 }
@@ -98,7 +118,7 @@ struct PlayerView: View {
                 .animation(chromeFade) { $0.opacity(viewModel.showsControls ? 1 : 0) }
                 .allowsHitTesting(false)
             // Above the darkened bottom, and rising above the controls as they show.
-            viewModel.subtitles
+            fadingPicture(viewModel.subtitles)
                 .environment(\.subtitlesBottomInset, subtitlesBottomInset)
                 .environment(\.drawsOriginalSubtitles, viewModel.showsOriginalSubtitles)
                 .animation(Metrics.controlsFade, value: viewModel.showsControls)
@@ -136,7 +156,7 @@ struct PlayerView: View {
             .animation(PlayerInfoPanelView.Metrics.arriving, value: contentHeight)
             // The times, kept out of animations, come along.
             .transaction(value: viewModel.showsInfo) { $0.movesInfoPanel = true }
-            if showsOverview, let overview = viewModel.info?.overview {
+            if let overview = overviewShown {
                 PlayerInfoOverviewView(text: overview, focus: $focus, onClose: closeOverview)
                     .transition(.opacity.animation(PlayerInfoOverviewView.Metrics.fade))
                     .zIndex(1)
@@ -151,12 +171,17 @@ struct PlayerView: View {
             .animation(MediaDetailPageView.Metrics.panelMotion, value: openStatsColumn)
             .zIndex(1)
             skipButton
+            if let upNext = viewModel.upNext {
+                PlayerUpNextView(viewModel: upNext, isShown: viewModel.showsUpNext, focus: $focus, onPlay: viewModel.playUpNextNow)
+                    .onMoveCommand(perform: cornerMoveCommand)
+            }
         }
         .animation(Metrics.previewFade, value: previewStyle)
         .background {
             RemoteReader(
-                // With focus on the skip button among the tabs, clicks and swipes are its moves.
-                reads: !isOnMenus && !isInPanel && !viewModel.showsInfo && !isOnSkip,
+                // With focus on the skip button among the tabs, clicks and swipes are its moves. Moving on
+                // to the next episode, they do nothing.
+                reads: !isOnMenus && !isInPanel && !viewModel.showsInfo && !isOnSkip && viewModel.upNext?.stage != .leaving,
                 scrubs: viewModel.isScrubbing,
                 marker: { viewModel.playbackProgress },
                 onBegan: swipeBegan,
@@ -175,7 +200,7 @@ struct PlayerView: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("player")
         .accessibilityValue(viewModel.statusName)
-        .onAppear { viewModel.start() }
+        .onAppear(perform: appeared)
         .onDisappear { viewModel.close() }
         .onChange(of: isOnMenus) { _, isOnMenus in
             viewModel.holdControls(isOnMenus)
@@ -195,13 +220,42 @@ struct PlayerView: View {
             if stops { close() }
         }
         .onChange(of: viewModel.showsSkipButton) { _, shows in
-            skipButtonMoved(shows: shows)
+            cornerMoved(shows: shows, focusing: .skipButton)
+        }
+        .onChange(of: viewModel.showsUpNext) { _, shows in
+            cornerMoved(shows: shows, focusing: .upNext)
         }
         .onChange(of: viewModel.showsSkipInControls) { _, shows in
             if !shows { skipLeftControls() }
         }
+        .onChange(of: viewModel.upNext?.stage) { _, stage in
+            if stage == .leaving { leaveForNextEpisode() }
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { viewModel.enteredBackground() }
+        }
+    }
+
+    /// Starts playing, the picture fading in if it follows another episode.
+    private func appeared() {
+        viewModel.start()
+        if !showsPicture {
+            withAnimation(PlayerUpNextView.Metrics.pictureArrives) { showsPicture = true }
+        }
+    }
+
+    /// `content`, the picture or its subtitles, faded away as the next episode is chosen.
+    private func fadingPicture(_ content: some View) -> some View {
+        content.opacity(showsPicture ? 1 : 0)
+    }
+
+    /// Moving on to the next episode: the thumbnail and the picture fade away, and once they've gone,
+    /// the next episode's player takes over.
+    private func leaveForNextEpisode() {
+        withAnimation(PlayerUpNextView.Metrics.pictureLeaves) { showsPicture = false }
+        Task {
+            try? await Task.sleep(for: PlayerUpNextView.Metrics.pictureGone)
+            viewModel.playNextEpisode()
         }
     }
 
@@ -219,7 +273,8 @@ struct PlayerView: View {
             onClose: viewModel.hideInfo,
             onReopen: viewModel.showInfo,
             onStartOver: viewModel.startOver,
-            onShowOverview: showOverview,
+            onPlayNext: viewModel.playNextEpisodeNow,
+            onShowOverview: showOverview(_:),
             display: display,
             onOpenStatsColumn: showStatsColumn(_:),
             onInput: viewModel.touchInfo,
@@ -247,14 +302,14 @@ struct PlayerView: View {
                 .padding(.bottom, PlayerSkipButtonView.Metrics.bottomInset)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
                 .transition(.asymmetric(insertion: .identity, removal: .opacity.animation(PlayerSkipButtonView.Metrics.fade)))
-                .onMoveCommand(perform: skipButtonMoveCommand)
+                .onMoveCommand(perform: cornerMoveCommand)
         }
     }
 
-    /// A move on the skip button at the corner: Down opens the info panel, as it does from anywhere, and
-    /// any other move brings up the controls, focus going to the transport bar as the button goes to
-    /// wait among the tabs.
-    private func skipButtonMoveCommand(_ direction: MoveCommandDirection) {
+    /// A move on the skip button or the next episode's thumbnail at the corner: Down opens the info
+    /// panel, as it does from anywhere, and any other move brings up the controls, focus going to the
+    /// transport bar as the skip button goes to wait among the tabs, or the thumbnail until they've gone.
+    private func cornerMoveCommand(_ direction: MoveCommandDirection) {
         if direction == .down, viewModel.info != nil {
             openInfo()
         } else {
@@ -291,13 +346,13 @@ struct PlayerView: View {
         }
     }
 
-    /// The skip button has come or gone, with the controls or on its own. Focus goes to it as it comes,
-    /// as the system's does, once it can take it, and back to the screen-sized button as it goes, once
-    /// that can take it again.
-    private func skipButtonMoved(shows: Bool) {
+    /// The skip button or the next episode's thumbnail, `corner`, has come or gone at the corner, with
+    /// the controls or on its own. Focus goes to it as it comes, as the system's does, once it can take
+    /// it, and back to the screen-sized button as it goes, once that can take it again.
+    private func cornerMoved(shows: Bool, focusing corner: Focus) {
         if shows {
-            Task { focus = .skipButton }
-        } else if focus == .skipButton || focus == nil {
+            Task { focus = corner }
+        } else if focus == corner || focus == nil {
             Task { focus = .screen }
         }
     }
@@ -358,7 +413,7 @@ struct PlayerView: View {
                 isOnSkip = false
                 await settleFocus(on: .tab(viewModel.info?.selectedTab ?? .info), after: move)
             } else {
-                showsOverview = false
+                overviewShown = nil
                 openStatsColumn = nil
                 isInPanel = false
                 await settleFocus(on: .screen, after: move)
@@ -397,9 +452,9 @@ struct PlayerView: View {
         Task { await settleFocus(on: .statsColumn(title), after: move) }
     }
 
-    private func showOverview() {
+    private func showOverview(_ text: String) {
         viewModel.touchInfo()
-        showsOverview = true
+        overviewShown = text
         Task { focus = .overviewText }
     }
 
@@ -409,7 +464,7 @@ struct PlayerView: View {
         viewModel.touchInfo()
         focus = .overview
         Task {
-            showsOverview = false
+            overviewShown = nil
             let move = panelMoves
             await settleFocus(on: .overview, after: move)
         }
@@ -423,19 +478,19 @@ struct PlayerView: View {
     }
 
     /// A click skips, or moves the spot, as `PlayerViewModel.click(_:)` says, except on the skip button
-    /// at the corner, where it only brings up the controls: SwiftUI's move commands don't hear clicks on
-    /// an Apple TV, so the button's own can't.
+    /// or the next episode's thumbnail at the corner, where it only brings up the controls: SwiftUI's
+    /// move commands don't hear clicks on an Apple TV, so their own can't.
     private func clicked(_ direction: PlayerViewModel.Direction) {
-        if viewModel.showsSkipButton {
+        if viewModel.showsSkipButton || viewModel.showsUpNext {
             viewModel.showControls()
         } else {
             viewModel.click(direction)
         }
     }
 
-    /// Holding a click drives the needle, except on the skip button at the corner, as `clicked(_:)`.
+    /// Holding a click drives the needle, except at the corner, as `clicked(_:)`.
     private func held(_ direction: PlayerViewModel.Direction) {
-        if viewModel.showsSkipButton {
+        if viewModel.showsSkipButton || viewModel.showsUpNext {
             viewModel.showControls()
         } else {
             viewModel.hold(direction)
@@ -443,7 +498,8 @@ struct PlayerView: View {
     }
 
     /// A swipe picks a spot while paused, and otherwise shows the controls, the skip button at the corner
-    /// going to wait among the tabs. Gives where the spot is, if it's picking one.
+    /// going to wait among the tabs, and the next episode's thumbnail until they've gone. Gives where
+    /// the spot is, if it's picking one.
     private func swipeBegan() -> Double? {
         if viewModel.isPaused {
             viewModel.beginScrubbing()
@@ -454,12 +510,16 @@ struct PlayerView: View {
     }
 
     private func back() {
-        if viewModel.showsSkipButton {
-            // It goes, until the controls next hide, playback and the controls as they are.
+        if viewModel.upNext?.stage == .leaving {
+            // Moving on to the next episode, Menu waits.
+            return
+        } else if viewModel.showsSkipButton {
+            // It goes until the controls next hide, playback and the controls as they are. The next
+            // episode's thumbnail stays (the owner's call), and Menu goes on as it would without it.
             viewModel.putAwaySkipButton()
         } else if let openStatsColumn {
             closeStatsColumn(openStatsColumn)
-        } else if showsOverview {
+        } else if overviewShown != nil {
             closeOverview()
         } else if viewModel.showsInfo {
             viewModel.hideInfo()
@@ -502,7 +562,7 @@ extension PlayerView {
         case tab(PlayerInfoViewModel.Tab)
         /// An action on the info panel's Info tab.
         case infoAction(InfoAction)
-        /// The Info tab's overview, and all of it, shown over everything.
+        /// The Info or Up Next tab's overview, and all of it, shown over everything.
         case overview
         case overviewText
         /// Someone on the Cast tab, by their identifier.
@@ -513,11 +573,14 @@ extension PlayerView {
         case skipButton
         /// The skip button at the end of the info panel's tabs, with the controls.
         case skipInControls
+        /// The next episode's thumbnail, at the corner with the controls hidden.
+        case upNext
     }
 
-    /// An action on the info panel's Info tab.
+    /// An action on the info panel's Info or Up Next tab.
     enum InfoAction: Hashable {
         case startOver
+        case playNext
     }
 
     /// What the caption style preview says, as the system player's does.

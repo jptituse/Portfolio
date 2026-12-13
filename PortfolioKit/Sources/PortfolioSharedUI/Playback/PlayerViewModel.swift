@@ -17,6 +17,11 @@ import SwiftUI
 /// make in the stream playing, it makes; one that needs another stream asks the server for it and plays
 /// it from where playback is, then has the server stop making the stream it left.
 ///
+/// As an episode ends, it offers the next one, as Settings' Credits says (`PlaybackDefaults.credits`,
+/// with `UpNext`): a thumbnail at the corner counting down to it (`upNext`), or playing it at once.
+/// Moving on, it hands its engine to a player for the next episode (`successor`), which takes its place
+/// on screen, so the next episode plays in the same player.
+///
 /// The load belongs to the view model, not to the view's task: SwiftUI can cancel and restart a view's
 /// task while the server is still answering.
 @MainActor
@@ -134,13 +139,15 @@ public final class PlayerViewModel: Identifiable {
     private var knownDuration = Duration.zero
     /// Keeps `shownTime` as the media plays, from `start()` until it closes.
     @ObservationIgnored private var followingPlayback: Task<Void, Never>?
+    /// Follows the engine to the end, which offers the next episode, from `start()` until it closes.
+    @ObservationIgnored private var followingEnd: Task<Void, Never>?
     /// Why it can't play, found before the engine had anything to play.
     private var failure: String?
     /// Whether it's still starting: from `start()` until it's asked to play.
     private var isStarting = false
     /// The parts of the media its server has marked, such as its intro, once it's said, in the order
     /// they play.
-    @ObservationIgnored private var segments: [MediaSegment] = []
+    @ObservationIgnored private(set) var segments: [MediaSegment] = []
     @ObservationIgnored private let findSegments: ((PlaybackSource) async -> [MediaSegment])?
     @ObservationIgnored private var loadingSegments: Task<Void, Never>?
     /// Where playback had got to by playing, as last followed, or where a seek took it: playback moving
@@ -152,8 +159,40 @@ public final class PlayerViewModel: Identifiable {
     @ObservationIgnored private var automaticSkip: (segment: MediaSegment, attempts: Int)?
     /// The segment playback is in whose kind offers a button to skip it, while it is.
     private var skippableSegment: MediaSegment?
-    /// Whether Menu has put the skip button away, until the controls next hide.
+    /// Whether the skip button at the corner has gone: Menu put it away, or it showed
+    /// `skipButtonTimeout` without a press. It comes back as the controls next hide, and still waits
+    /// among the info panel's tabs meanwhile.
     private var isSkipButtonPutAway = false
+    /// How many times the controls have hidden, which brings back what they hid at the corner: part of
+    /// what shows there (`Corner`), so it comes back as a change even if the controls showed and hid
+    /// again before `followCorner()` saw them go.
+    private var controlsHidings = 0
+    @ObservationIgnored private let skipButtonTimeout: Duration
+    /// Follows what shows at the bottom trailing corner, from `start()` until it closes: the skip
+    /// button, timed out after `skipButtonTimeout`, or the next episode's thumbnail, counting down.
+    @ObservationIgnored private var followingCorner: Task<Void, Never>?
+    @ObservationIgnored private var timingOutSkipButton: Task<Void, Never>?
+    /// How it moves on to the next episode as this one ends, for an episode; nil for anything else.
+    @ObservationIgnored private let upNextSource: UpNext?
+    /// The episode after this one, and where it plays from, once found: asked once playback has started.
+    private(set) var nextEpisode: (episode: MediaItem, start: PlaybackStart)?
+    @ObservationIgnored private var findingNextEpisode: Task<Void, Never>?
+    /// The next episode's thumbnail, from when it's offered until playback goes back before where it's
+    /// offered, or the next episode plays.
+    public private(set) var upNext: UpNextViewModel?
+    /// Where playback had got to as last followed, or where a seek took it: playback moving on from
+    /// there past where the thumbnail shows plays into it, rather than landing past it.
+    @ObservationIgnored private var upNextCursor: Duration?
+    /// Whether anything was pressed while this episode played, which keeps it from asking whether
+    /// anyone's still watching.
+    @ObservationIgnored private var wasPressed = false
+    /// Whether a press moved on to the next episode, rather than its countdown: Select on the thumbnail,
+    /// or Play on the info panel's Up Next tab.
+    @ObservationIgnored private var movedOnByPress = false
+    /// Whether it moved on before the next episode was offered, from the info panel's Up Next tab.
+    @ObservationIgnored private var movesOnEarly = false
+    /// The player for the next episode, once this one has handed it its engine.
+    public private(set) var successor: Successor?
 
     /// - Parameters:
     ///   - makeEngine: the engine to play it in.
@@ -179,8 +218,10 @@ public final class PlayerViewModel: Identifiable {
     ///   - pipeline: loads those pictures.
     ///   - info: what the info panel shows of it.
     ///   - infoTimeout: how long the info panel stays open without a press.
+    ///   - skipButtonTimeout: how long the skip button shows at the corner without a press.
     ///   - segments: finds the parts of what a source plays that its server has marked, such as its
     ///     intro, to skip as `playbackDefaults` says, once it plays.
+    ///   - upNext: how it moves on to the next episode as this one ends, for an episode.
     init(
         title: String,
         subtitle: String? = nil,
@@ -203,10 +244,14 @@ public final class PlayerViewModel: Identifiable {
         pipeline: ImagePipeline = .shared,
         info: PlayerInfoViewModel? = nil,
         infoTimeout: Duration = PlayerViewModel.infoTimeout,
-        segments: ((PlaybackSource) async -> [MediaSegment])? = nil
+        skipButtonTimeout: Duration = PlayerViewModel.skipButtonTimeout,
+        segments: ((PlaybackSource) async -> [MediaSegment])? = nil,
+        upNext: UpNext? = nil
     ) {
+        upNextSource = upNext
         self.info = info
         self.infoTimeout = infoTimeout
+        self.skipButtonTimeout = skipButtonTimeout
         self.findSegments = segments
         self.findTrickplay = trickplay
         self.pipeline = pipeline
@@ -245,25 +290,32 @@ public final class PlayerViewModel: Identifiable {
     static let originalStyleID = "original"
 
     /// Plays `source` as it is from the beginning, such as a test video, with nothing to ask a server
-    /// first: `segments` are its marked parts, skipped as `playbackDefaults` says.
+    /// first: `segments` are its marked parts, skipped as `playbackDefaults` says, and `upNext` how it
+    /// moves on to what follows it, if anything does.
     public convenience init(
         title: String,
+        subtitle: String? = nil,
         source: PlaybackSource,
         info: PlayerInfoViewModel? = nil,
         infoTimeout: Duration = PlayerViewModel.infoTimeout,
+        skipButtonTimeout: Duration = PlayerViewModel.skipButtonTimeout,
         playbackDefaults: PlaybackDefaults = PlaybackDefaults(),
         segments: [MediaSegment] = [],
+        upNext: UpNext? = nil,
         makeEngine: () throws -> any PlaybackEngine
     ) {
         self.init(
             title: title,
+            subtitle: subtitle,
             makeEngine: makeEngine,
             source: { _ in source },
             describe: { _ in "Couldn't open \(title)." },
             playbackDefaults: playbackDefaults,
             info: info,
             infoTimeout: infoTimeout,
-            segments: { _ in segments }
+            skipButtonTimeout: skipButtonTimeout,
+            segments: { _ in segments },
+            upNext: upNext
         )
     }
 
@@ -284,9 +336,10 @@ public final class PlayerViewModel: Identifiable {
         }
     }
 
-    /// Whether it has played to the end.
+    /// Whether it has played to the end, with nothing to move on to: an episode followed by another, as
+    /// Credits says, moves on to it instead.
     public var hasEnded: Bool {
-        status == .ended
+        status == .ended && !movesOnAtEnd
     }
 
     /// Why it can't play, in words, or nil while it can.
@@ -325,6 +378,7 @@ public final class PlayerViewModel: Identifiable {
         guard loading == nil, let engine else { return }
         isStarting = true
         followPlayback()
+        followCorner()
         var playbackDefaults = playbackDefaults
         playbackDefaults.showsOriginalSubtitles = showsOriginalSubtitles
         loading = Task { [weak self, source, stopTranscoding, startPosition, reportStarted, playbackDefaults] in
@@ -350,6 +404,8 @@ public final class PlayerViewModel: Identifiable {
                 if let reportStarted { send { await reportStarted(found, position) } }
                 startReportingProgress()
                 loadSegments(of: found, playingFrom: position)
+                upNextCursor = position
+                findNextEpisode()
                 info?.load()
                 if let findTrickplay {
                     trickplay = await findTrickplay(found)
@@ -454,7 +510,9 @@ public final class PlayerViewModel: Identifiable {
     nonisolated static let barSteps = 2_000
 
     /// Keeps `shownTime` and `lastPosition` as the engine plays, and follows playback through the
-    /// segments the server has marked.
+    /// segments the server has marked, and on to where the next episode is offered. Its end is followed
+    /// apart, as the engine's time can stand still as it ends: following what the engine does along with
+    /// its time followed the segments more often too, and a skip by itself ran out of tries.
     private func followPlayback() {
         let times = Observations { @MainActor [weak self] in
             self?.engine?.currentTime
@@ -466,7 +524,19 @@ public final class PlayerViewModel: Identifiable {
                 if let length = engine?.duration, length > .zero, length != knownDuration { knownDuration = length }
                 if Self.shows(time, otherwiseThan: shownTime, in: duration) { shownTime = time }
                 // Not on the way somewhere: a seek says where it's going itself.
-                if let status = engine?.status, Self.saysWherePlaybackIs(status), seekTarget == nil { followSegments(playingTo: time) }
+                if let status = engine?.status, Self.saysWherePlaybackIs(status), seekTarget == nil {
+                    followSegments(playingTo: time)
+                    followUpNext(to: time, status: status)
+                }
+            }
+        }
+        let ends = Observations { @MainActor [weak self] in
+            self?.engine?.status == .ended
+        }
+        followingEnd = Task { [weak self] in
+            for await hasEnded in ends {
+                guard let self else { return }
+                if hasEnded, seekTarget == nil, let time = engine?.currentTime { followUpNext(to: time, status: .ended) }
             }
         }
     }
@@ -511,17 +581,24 @@ public final class PlayerViewModel: Identifiable {
         scrubPosition != nil
     }
 
-    /// Shows the controls, and counts down to hiding them again while it plays.
+    /// Shows the controls, and counts down to hiding them again while it plays. Not as it moves on to
+    /// the next episode.
     public func showControls() {
+        wasPressed = true
+        guard !isMovingOnToNextEpisode else { return }
         if !showsControls { showsControls = true }
         scheduleHidingControls()
         if showsInfo { scheduleClosingInfo() }
     }
 
-    /// Hides the controls. A skip button put away comes back with them gone.
+    /// Hides the controls. A skip button gone for its segment comes back at the corner as they go, for
+    /// another `skipButtonTimeout` (the owner's call), as the system player's contextual actions come
+    /// back once its controls hide.
     public func hideControls() {
         hidingControls?.cancel()
-        if showsControls { showsControls = false }
+        guard showsControls else { return }
+        showsControls = false
+        controlsHidings += 1
         if isSkipButtonPutAway { isSkipButtonPutAway = false }
     }
 
@@ -540,7 +617,8 @@ public final class PlayerViewModel: Identifiable {
     /// scrubbing, the needle moves by itself, or a menu is open. The controls go as it opens, and stay
     /// gone while it's open; it closes by itself after `infoTimeout` without a press.
     public func showInfo() {
-        guard info != nil, !showsInfo, !isScrubbing, drive == nil, openMenuRoot == nil else { return }
+        wasPressed = true
+        guard info != nil, !showsInfo, !isScrubbing, drive == nil, openMenuRoot == nil, !isMovingOnToNextEpisode else { return }
         isPausedUntouched = false
         hidingControls?.cancel()
         showsInfo = true
@@ -600,9 +678,10 @@ public final class PlayerViewModel: Identifiable {
     /// How long the info panel stays open without a press, playing or paused: the system player's.
     public nonisolated static let infoTimeout = Duration.seconds(8)
 
-    /// Select or Play/Pause: plays from the spot picked while scrubbing, or else pauses or plays.
+    /// Select or Play/Pause: plays from the spot picked while scrubbing, or else pauses or plays. Not as
+    /// it moves on to the next episode.
     public func togglePlayPause() {
-        guard let engine else { return }
+        guard let engine, !isMovingOnToNextEpisode else { return }
         if let target = scrubPosition {
             stopDriving()
             moveSpot(to: nil)
@@ -627,6 +706,7 @@ public final class PlayerViewModel: Identifiable {
         guard let engine else { return Task {} }
         seekTarget = target
         landInSegments(at: target)
+        upNextCursor = target
         return Task { [weak self] in
             await engine.seek(to: target)
             guard let self, self.seekTarget == target else { return }
@@ -744,6 +824,8 @@ public final class PlayerViewModel: Identifiable {
     /// waiting where it was on the way back, with its controls up. AetherEngine lets go of the video
     /// there on tvOS, and opens it again on the way back.
     public func enteredBackground() {
+        // Nobody can watch the countdown there: the thumbnail asks instead.
+        upNext?.askInstead()
         guard let engine, !isPaused, duration > .zero else { return }
         isPaused = true
         isPausedUntouched = true
@@ -938,10 +1020,12 @@ public final class PlayerViewModel: Identifiable {
 
     /// Whether the skip button shows on its own, at the bottom trailing corner with focus: while there's
     /// a segment to skip, and only while the controls are hidden, as the system player shows its
-    /// contextual actions, unless Menu has put it away. With the controls up, it waits among the info
-    /// panel's tabs instead (`showsSkipInControls`).
+    /// contextual actions, until it has shown `skipButtonTimeout` without a press or Menu has put it
+    /// away (the owner's call: the system's stays for the whole segment), then again for as long each
+    /// time the controls hide. With the controls up, it waits among the info panel's tabs instead
+    /// (`showsSkipInControls`), for the whole segment.
     public var showsSkipButton: Bool {
-        skippableSegment != nil && !showsControls && !isSkipButtonPutAway
+        skippableSegment != nil && !showsControls && !isSkipButtonPutAway && upNext == nil
     }
 
     /// Whether the skip button waits at the trailing end of the info panel's tabs, with the controls:
@@ -949,21 +1033,24 @@ public final class PlayerViewModel: Identifiable {
     /// the panel open, put away by Menu or not. The owner's call: the system player hides its contextual
     /// actions while its controls show.
     public var showsSkipInControls: Bool {
-        skippableSegment != nil && (showsInfo || showsControls && !isScrubbing)
+        skippableSegment != nil && (showsInfo || showsControls && !isScrubbing) && upNext == nil
     }
 
     /// The skip button: plays from the end of the segment playback is in, telling the server, as Start
     /// Over does.
     public func skipSegment() {
+        wasPressed = true
         guard let segment = skippableSegment else { return }
         isPausedUntouched = false
         seek(to: duration > .zero ? min(segment.end, duration) : segment.end)
         sendProgress()
     }
 
-    /// Menu on the skip button: it goes, until the controls next hide, as the system player's contextual
-    /// actions do.
+    /// Menu on the skip button: it goes, as it does once it has shown `skipButtonTimeout`, until the
+    /// controls next hide, as the system player's contextual actions do. It still waits among the info
+    /// panel's tabs.
     public func putAwaySkipButton() {
+        wasPressed = true
         guard showsSkipButton else { return }
         isSkipButtonPutAway = true
     }
@@ -1002,7 +1089,7 @@ public final class PlayerViewModel: Identifiable {
             }
         }
         if isPlaying, let cursor = segmentCursor, let entered = segments.first(where: { segment in
-            playbackDefaults.skipping(segment.kind) == .automatic && !skippedSegments.contains(segment)
+            skipping(segment) == .automatic && !skippedSegments.contains(segment)
                 && cursor <= segment.start && segment.contains(time)
         }) {
             skippedSegments.insert(entered)
@@ -1024,6 +1111,65 @@ public final class PlayerViewModel: Identifiable {
     /// started playing, but took the next.
     nonisolated static let automaticSkipAttempts = 3
 
+    /// How long the skip button shows at the corner without a press before it goes for the rest of its
+    /// segment (the owner's call).
+    public nonisolated static let skipButtonTimeout = Duration.seconds(5)
+
+    /// What shows at the bottom trailing corner, with focus, since the controls last hid (`showing`,
+    /// `controlsHidings`): each time they hide, it comes back afresh, so it counts as a change even where
+    /// `Observations` only sees it before and after, and missed it going.
+    private enum Corner: Equatable {
+        /// The skip button, for a segment.
+        case skip(MediaSegment, showing: Int)
+        /// The next episode's thumbnail, offered and not yet moving on.
+        case upNext(ObjectIdentifier, showing: Int)
+    }
+
+    /// What shows at the corner now, if anything.
+    private var corner: Corner? {
+        if let upNext, showsUpNext { return .upNext(ObjectIdentifier(upNext), showing: controlsHidings) }
+        if showsSkipButton, let skippableSegment { return .skip(skippableSegment, showing: controlsHidings) }
+        return nil
+    }
+
+    /// Follows what shows at the corner, as the controls come and go and playback moves through
+    /// segments: the skip button goes once it has shown `skipButtonTimeout`, and the next episode's
+    /// thumbnail counts down only while it shows. Each time either comes back, it starts again.
+    private func followCorner() {
+        let corners = Observations { @MainActor [weak self] in
+            self?.corner
+        }
+        followingCorner = Task { [weak self] in
+            var shown: Corner?
+            for await corner in corners {
+                guard let self else { return }
+                guard corner != shown else { continue }
+                shown = corner
+                cornerChanged(to: corner)
+            }
+        }
+    }
+
+    private func cornerChanged(to corner: Corner?) {
+        timingOutSkipButton?.cancel()
+        timingOutSkipButton = nil
+        if upNext?.stage == .shown { upNext?.stopCounting() }
+        switch corner {
+        case .skip(let segment, let showing):
+            timingOutSkipButton = Task { [weak self, skipButtonTimeout] in
+                try? await Task.sleep(for: skipButtonTimeout)
+                // Only the showing it timed: the controls may have hidden again, bringing it back afresh,
+                // before this follower has heard of it, as it can be late to.
+                guard !Task.isCancelled, let self, showsSkipButton, skippableSegment == segment, controlsHidings == showing else { return }
+                isSkipButtonPutAway = true
+            }
+        case .upNext:
+            upNext?.startCountingDown(from: upNextCountdown, outOf: upNextSource?.countdown ?? UpNextViewModel.countdown)
+        case nil:
+            break
+        }
+    }
+
     /// A seek is taking playback to `target`: landing there isn't playing into a segment, so nothing is
     /// skipped by itself, and a skip by itself on its way is overtaken; the skip button follows it at
     /// once. So it is before the segments have come.
@@ -1034,12 +1180,26 @@ public final class PlayerViewModel: Identifiable {
     }
 
     /// The skip button for the segment playback at `time` is in, whose kind offers one, if any. Each new
-    /// one shows even if Menu put the last away.
+    /// one shows at the corner, even if the last went.
     private func showSkipButton(at time: Duration) {
-        let skippable = segments.first { playbackDefaults.skipping($0.kind) == .button && $0.contains(time) }
+        let skippable = segments.first { skipping($0) == .button && $0.contains(time) }
         guard skippable != skippableSegment else { return }
         skippableSegment = skippable
         if isSkipButtonPutAway { isSkipButtonPutAway = false }
+    }
+
+    /// What happens at `segment`: as Settings' Skip Buttons say, and at an episode's credits, as Credits
+    /// says where a scene follows them: "Skip Credits" for Up Next, skipped for Automatic. Credits that
+    /// run to the end offer the next episode instead (`followUpNext(to:status:)`), and nothing happens at
+    /// anything else's.
+    private func skipping(_ segment: MediaSegment) -> SegmentSkipping {
+        guard segment.kind == .credits else { return playbackDefaults.skipping(segment.kind) }
+        guard upNextSource != nil, isFollowedByScene(segment) else { return .off }
+        return switch playbackDefaults.credits {
+        case .off: .off
+        case .upNext: .button
+        case .automatic: .automatic
+        }
     }
 
     /// "Skip Intro", and the like.
@@ -1051,6 +1211,232 @@ public final class PlayerViewModel: Identifiable {
         case .commercial: "Skip Commercial"
         case .credits: "Skip Credits"
         }
+    }
+
+    // MARK: Up Next
+
+    /// How a player of an episode moves on to the next one as it ends (Up Next), as Settings' Credits says.
+    public struct UpNext {
+        /// How many episodes in a row Up Next or Automatic played, with nothing pressed, up to this one.
+        let autoplays: Int
+        /// How long the thumbnail counts down, at most.
+        let countdown: Duration
+        /// Where the next episode's still comes from.
+        let images: (any MediaImageResolver)?
+        /// Finds the episode after this one, and where it plays from, or nil after the last.
+        let find: @MainActor () async -> (episode: MediaItem, start: PlaybackStart)?
+        /// Asks ahead where an episode plays from, as it's offered.
+        let prepare: @MainActor (MediaItem) -> Void
+        /// A player for an episode, from where it starts, in the engine handed to it, after so many played
+        /// in a row with nothing pressed; nil if it can't be made, such as with the profile closed.
+        let makePlayer: @MainActor (_ episode: MediaItem, _ start: PlaybackStart, _ engine: any PlaybackEngine, _ autoplays: Int) -> PlayerViewModel?
+
+        public init(
+            autoplays: Int = 0,
+            countdown: Duration = UpNextViewModel.countdown,
+            images: (any MediaImageResolver)?,
+            find: @escaping @MainActor () async -> (episode: MediaItem, start: PlaybackStart)?,
+            prepare: @escaping @MainActor (MediaItem) -> Void = { _ in },
+            makePlayer: @escaping @MainActor (_ episode: MediaItem, _ start: PlaybackStart, _ engine: any PlaybackEngine, _ autoplays: Int) -> PlayerViewModel?
+        ) {
+            self.autoplays = autoplays
+            self.countdown = countdown
+            self.images = images
+            self.find = find
+            self.prepare = prepare
+            self.makePlayer = makePlayer
+        }
+    }
+
+    /// A player for the episode after this one, which this one has handed its engine to: it takes this
+    /// one's place on screen.
+    public struct Successor {
+        public let player: PlayerViewModel
+        /// The episode it plays.
+        public let episode: MediaItem
+    }
+
+    /// How long before the end the next episode's thumbnail shows, where the credits don't run to the
+    /// end: unmarked, or with a scene after them (the owner's call, 10 s after 5 at first), as long as
+    /// its countdown, so a thumbnail shown there counts down whole to the end.
+    nonisolated static let upNextLead = Duration.seconds(10)
+    /// How long before the end the credits must end for a scene to follow them: less is a fade to black.
+    nonisolated static let sceneAfterCredits = Duration.seconds(5)
+    /// How close after the credits' end a segment must start to follow straight on from them.
+    nonisolated static let segmentGap = Duration.seconds(1)
+    /// How many episodes in a row Up Next or Automatic plays, with nothing pressed, before asking whether
+    /// anyone's still watching.
+    nonisolated static let autoplaysBeforeAsking = 3
+
+    /// Asks for the episode after this one once playback has started, in the background, so its
+    /// thumbnail shows it the moment it's offered. With Credits off, or after the last episode, nothing's
+    /// offered.
+    private func findNextEpisode() {
+        guard let upNextSource, playbackDefaults.credits != .off else { return }
+        findingNextEpisode = Task { [weak self] in
+            let found = await upNextSource.find()
+            guard let self, !Task.isCancelled, let found else { return }
+            nextEpisode = found
+            info?.offer(nextEpisode: found.episode)
+        }
+    }
+
+    /// The credits at the end, if the server has marked them.
+    private var credits: MediaSegment? {
+        segments.last { $0.kind == .credits }
+    }
+
+    /// Whether a scene follows `credits`: whether they, and anything marked straight after them, such as
+    /// a preview of the next episode, end more than `sceneAfterCredits` before the media does.
+    private func isFollowedByScene(_ credits: MediaSegment) -> Bool {
+        guard duration > .zero else { return false }
+        var end = credits.end
+        for segment in segments where segment.start > credits.start && segment.start <= end + Self.segmentGap {
+            end = max(end, segment.end)
+        }
+        return duration - end > Self.sceneAfterCredits
+    }
+
+    /// Whether the credits run to the end, so skipping them would end the episode: the next episode is
+    /// offered as they start, in place of "Skip Credits".
+    private var creditsRunToTheEnd: Bool {
+        credits.map { !isFollowedByScene($0) } ?? false
+    }
+
+    /// Where the next episode is offered from: as the credits start, where they run to the end; else
+    /// `upNextLead` before the end. Nil while the media's length isn't known.
+    private var upNextStart: Duration? {
+        guard duration > .zero else { return nil }
+        if creditsRunToTheEnd, let credits { return credits.start }
+        return max(.zero, duration - Self.upNextLead)
+    }
+
+    /// Whether the next episode's thumbnail shows, at the bottom trailing corner with focus: once it's
+    /// offered, while the controls are hidden, as the skip button does, until it moves on.
+    public var showsUpNext: Bool {
+        upNext?.stage == .shown && !showsControls
+    }
+
+    /// Whether it's moving on to the next episode: presses do nothing then.
+    private var isMovingOnToNextEpisode: Bool {
+        upNext?.stage == .leaving || successor != nil
+    }
+
+    /// How long the thumbnail counts down as it shows: `UpNext.countdown`, or to the end of the media if
+    /// that's sooner, so it never waits past the end; once the media has ended, the whole countdown.
+    private var upNextCountdown: Duration {
+        guard let upNextSource else { return .zero }
+        let left = duration - playbackPosition
+        guard engine?.status != .ended, left > .zero else { return upNextSource.countdown }
+        return min(upNextSource.countdown, left)
+    }
+
+    /// Whether the end moves on to the next episode rather than closing: while its thumbnail is up or
+    /// it's playing, or with one to move on to, as Credits says.
+    private var movesOnAtEnd: Bool {
+        upNext != nil || successor != nil
+            || upNextSource != nil && playbackDefaults.credits != .off && nextEpisode != nil
+    }
+
+    /// Playback has moved on to `time`, the engine saying `status`: playing past where the next episode
+    /// is offered from (`upNextStart`), or reaching the end, offers it. Landing past it by a seek
+    /// doesn't, until the end, and going back before it takes the offer back, until playback plays past
+    /// it again.
+    private func followUpNext(to time: Duration, status: PlaybackStatus) {
+        let cursor = upNextCursor
+        upNextCursor = time
+        let start = upNextStart
+        if let upNext, upNext.stage == .shown, status != .ended, let start, time < start {
+            upNext.stopCounting()
+            self.upNext = nil
+        }
+        guard upNext == nil, successor == nil, nextEpisode != nil, playbackDefaults.credits != .off else { return }
+        if status == .ended {
+            offerNextEpisode()
+        } else if status == .playing, let start, let cursor, cursor < start, time >= start {
+            offerNextEpisode()
+        }
+    }
+
+    /// Offers the next episode, asking ahead where it plays from: Automatic plays it at once as credits
+    /// that run to the end start, the controls, menus and info panel going; otherwise its thumbnail
+    /// shows at the corner whenever the controls are hidden, counting down as it shows, or, after
+    /// `autoplaysBeforeAsking` played in a row with nothing pressed, asking first. Without the credits
+    /// marked, Automatic shows the thumbnail too, since where they start is only a guess.
+    private func offerNextEpisode() {
+        guard let upNextSource, let next = nextEpisode else { return }
+        let inARow = wasPressed ? 0 : upNextSource.autoplays
+        let asksFirst = inARow >= Self.autoplaysBeforeAsking
+        upNextSource.prepare(next.episode)
+        let playsAtOnce = playbackDefaults.credits == .automatic && creditsRunToTheEnd && !asksFirst
+        if playsAtOnce { clearForNextEpisode() }
+        upNext = UpNextViewModel(
+            episode: next.episode,
+            images: upNextSource.images,
+            asksFirst: asksFirst,
+            stage: playsAtOnce ? .leaving : .shown
+        ) { [weak self] in
+            self?.moveOnToNextEpisode(pressed: false)
+        }
+    }
+
+    /// The menus, the info panel and the controls go, as it moves on to the next episode at once.
+    private func clearForNextEpisode() {
+        closeMenu()
+        if showsInfo {
+            closingInfo?.cancel()
+            holdsInfo = false
+            showsInfo = false
+        }
+        hideControls()
+    }
+
+    /// Play on the info panel's Up Next tab: the next episode plays now, as Select on its thumbnail
+    /// plays it, the panel and the controls going. Played before it's offered, this episode is reported
+    /// stopped where playback is, rather than at its end, since it hasn't played that far.
+    public func playNextEpisodeNow() {
+        wasPressed = true
+        guard !isMovingOnToNextEpisode, let upNextSource, let next = nextEpisode else { return }
+        clearForNextEpisode()
+        // Offered already: it moves on, as Select on the thumbnail does.
+        if upNext != nil {
+            moveOnToNextEpisode(pressed: true)
+            return
+        }
+        upNextSource.prepare(next.episode)
+        movedOnByPress = true
+        movesOnEarly = true
+        upNext = UpNextViewModel(episode: next.episode, images: upNextSource.images, asksFirst: false, stage: .leaving) {}
+    }
+
+    /// Select on the thumbnail: the next episode plays now.
+    public func playUpNextNow() {
+        guard upNext?.stage == .shown else { return }
+        wasPressed = true
+        moveOnToNextEpisode(pressed: true)
+    }
+
+    /// The thumbnail goes, and the picture fades away, for the next episode: by `pressed` Select, or the
+    /// countdown.
+    private func moveOnToNextEpisode(pressed: Bool) {
+        guard let upNext, upNext.stage == .shown else { return }
+        movedOnByPress = pressed
+        upNext.leave()
+    }
+
+    /// The thumbnail and the picture have gone: this player tells the server it stopped at the end, so the
+    /// episode is watched, and hands its engine to a player for the next episode (`successor`), which
+    /// starts a play session of its own. Its view says, once they've gone.
+    public func playNextEpisode() {
+        guard upNext?.stage == .leaving, successor == nil, !isClosed, let engine, let upNextSource, let next = nextEpisode else { return }
+        // Select starts the count over; the countdown or Automatic adds to it, unless something else
+        // was pressed.
+        let autoplays = movedOnByPress ? 0 : (wasPressed ? 0 : upNextSource.autoplays) + 1
+        guard let player = upNextSource.makePlayer(next.episode, next.start, engine, autoplays) else { return }
+        let end = duration > .zero && !movesOnEarly ? duration : playbackPosition
+        letGo()
+        reportStopped(at: end)
+        successor = Successor(player: player, episode: next.episode)
     }
 
     // MARK: Tracks and quality
@@ -1292,6 +1678,7 @@ public final class PlayerViewModel: Identifiable {
 
     /// Opens menu `id`, with focus on its first item.
     public func openMenu(_ id: PlayerMenu.ID) {
+        wasPressed = true
         guard let menu = menus.first(where: { $0.id == id }) else { return }
         openMenuIDs = [id]
         setOpenMenuRoot()
@@ -1517,7 +1904,7 @@ public final class PlayerViewModel: Identifiable {
     /// hears where at once, as with Start Over. A spot picked while scrubbing, or the needle moving by
     /// itself, gives way to it. Only once it plays.
     public func seek(toPosition position: Duration) {
-        guard engine != nil, playing != nil else { return }
+        guard engine != nil, playing != nil, !isMovingOnToNextEpisode else { return }
         isPausedUntouched = false
         stopDriving()
         if isScrubbing { moveSpot(to: nil) }
@@ -1569,22 +1956,37 @@ public final class PlayerViewModel: Identifiable {
     /// the end, if it played to the end. Closing again does nothing.
     public func close() {
         guard !isClosed else { return }
+        let position = hasEnded ? duration : playbackPosition
+        letGo()
+        engine?.stop()
+        reportStopped(at: position)
+    }
+
+    /// Stops everything it does as playback goes on, as it closes or hands its engine over. Its engine
+    /// is left as it is.
+    private func letGo() {
         isClosed = true
         hidingControls?.cancel()
         driving?.cancel()
         clearingSkipHint?.cancel()
         loadingPreview?.cancel()
         loadingSegments?.cancel()
+        followingCorner?.cancel()
+        timingOutSkipButton?.cancel()
+        findingNextEpisode?.cancel()
+        upNext?.stopCounting()
         followingPlayback?.cancel()
+        followingEnd?.cancel()
         loading?.cancel()
         changingStream?.cancel()
         reportingProgress?.cancel()
-        let position = hasEnded ? duration : playbackPosition
-        engine?.stop()
-        if let playing, let reportStopped {
-            self.playing = nil
-            send { await reportStopped(playing, position) }
-        }
+    }
+
+    /// Tells the server playback stopped at `position`, if it had started.
+    private func reportStopped(at position: Duration) {
+        guard let playing, let reportStopped else { return }
+        self.playing = nil
+        send { await reportStopped(playing, position) }
     }
 
     /// "Severance · S1E5" for an episode, else nil.

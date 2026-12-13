@@ -3,8 +3,8 @@ import PortfolioShared
 /// What a player starts on, from the profile's Settings: how fast Auto streams at most, and the languages
 /// to play audio and show subtitles in, in place of what the server would pick for the account; and
 /// whether Style is Original, as the item, or its show, played last, without which picture subtitles
-/// don't show. Also how far clicking Left and Right skips, and what happens at the parts the server has
-/// marked, such as an intro.
+/// don't show. Also how far clicking Left and Right skips, what happens at the parts the server has
+/// marked, such as an intro, and at an episode's credits.
 public struct PlaybackDefaults: Hashable, Sendable {
     /// The most Auto streams at, in bits per second, or nil to play the file as it is wherever it can.
     public var autoMaxBitrate: Int?
@@ -22,6 +22,9 @@ public struct PlaybackDefaults: Hashable, Sendable {
     /// What happens at each kind of segment, as Settings' Skip Buttons has it. A kind left out plays as
     /// it is.
     public var segmentSkipping: [MediaSegmentKind: SegmentSkipping]
+    /// What happens at an episode's credits, as Settings' Credits has it: nothing, the next episode
+    /// offered (Up Next), or played (Automatic).
+    public var credits: CreditsSkipping
 
     public init(
         autoMaxBitrate: Int? = nil,
@@ -30,7 +33,8 @@ public struct PlaybackDefaults: Hashable, Sendable {
         showsOriginalSubtitles: Bool = false,
         skipBack: Duration = ProfilePreferences.defaultSkip,
         skipForward: Duration = ProfilePreferences.defaultSkip,
-        segmentSkipping: [MediaSegmentKind: SegmentSkipping] = [:]
+        segmentSkipping: [MediaSegmentKind: SegmentSkipping] = [:],
+        credits: CreditsSkipping = .upNext
     ) {
         self.autoMaxBitrate = autoMaxBitrate
         self.audioLanguage = audioLanguage
@@ -39,6 +43,7 @@ public struct PlaybackDefaults: Hashable, Sendable {
         self.skipBack = skipBack
         self.skipForward = skipForward
         self.segmentSkipping = segmentSkipping
+        self.credits = credits
     }
 
     /// From the profile's Settings, for `item`.
@@ -53,13 +58,13 @@ public struct PlaybackDefaults: Hashable, Sendable {
             skipForward: preferences?.skipForward ?? ProfilePreferences.defaultSkip,
             segmentSkipping: preferences.map { preferences in
                 Dictionary(uniqueKeysWithValues: MediaSegmentKind.allCases.map { ($0, preferences.skipping($0)) })
-            } ?? [:]
+            } ?? [:],
+            credits: preferences?.credits ?? .upNext
         )
     }
 
-    /// What happens at `kind` of segment: nothing, unless Settings says otherwise. Nothing happens at the
-    /// credits yet, which Settings' Credits will have count down to the next episode.
-    // FIXME: Credits and Up Next (roadmap 3.8, no issue yet).
+    /// What happens at `kind` of segment: nothing, unless Settings says otherwise. The credits follow
+    /// `credits` instead, which the player reads as Up Next.
     func skipping(_ kind: MediaSegmentKind) -> SegmentSkipping {
         guard kind != .credits else { return .off }
         return segmentSkipping[kind] ?? .off

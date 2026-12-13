@@ -17,6 +17,9 @@ import UIKit
 /// Other apps and the server's dashboard can control it as well (`RemoteControlViewModel`), from when
 /// it shows: what they ask to play plays the same way, in place of whatever's playing, and their
 /// messages show over everything, the player included.
+///
+/// As an episode ends and Up Next moves on to the next, the next episode's player takes the place of the
+/// one before in the same full-screen cover (`PlayerPresentation`), which stays up.
 struct MainNavigationView: View {
     let currentProfile: CurrentProfileViewModel
     /// Makes the engine each player plays in, of the app's choosing.
@@ -29,7 +32,7 @@ struct MainNavigationView: View {
     /// Discover, kept while the profile is open, even while the sidebar doesn't list it.
     @State private var discover: LibraryViewModel
     /// What's playing, while something is.
-    @State private var player: PlayerViewModel?
+    @State private var player: PlayerPresentation?
     /// Shows what's playing's detail view behind the player as it closes, when it didn't open from there.
     @State private var showDetailsOnClose: (() -> Void)?
     /// Whether Play on a show is waiting for the server to say which episode is next, so a second press
@@ -169,8 +172,13 @@ struct MainNavigationView: View {
         .environment(\.detailPages, DetailPagesAction(navigation: viewModel, profile: currentProfile))
         .environment(\.prepareDetails, PrepareDetailsAction(currentProfile))
         .environment(\.profilePreferences, currentProfile.preferences)
-        .fullScreenCover(item: $player, onDismiss: playerDidClose) { player in
-            PlayerView(viewModel: player, onClose: closePlayer)
+        .fullScreenCover(item: $player, onDismiss: playerDidClose) { presentation in
+            PlayerView(viewModel: presentation.player, fadesIn: presentation.fadesIn, onClose: closePlayer)
+                // A player of its own for each episode, from the start.
+                .id(ObjectIdentifier(presentation.player))
+                .onChange(of: presentation.player.successor?.player.id) {
+                    if let successor = presentation.player.successor { playNext(successor) }
+                }
                 // Messages from other apps show over the player too, which covers what's under it.
                 .overlay { RemoteControlMessageView(viewModel: currentProfile.remoteControl) }
         }
@@ -215,16 +223,49 @@ struct MainNavigationView: View {
         isPlayerUp = true
         // UI tests can shorten how long the info panel stays open without a press.
         let infoTimeout = ProcessInfo.processInfo.environment["PORTFOLIO_INFO_TIMEOUT"].flatMap(Double.init).map(Duration.seconds) ?? PlayerViewModel.infoTimeout
+        // And how long the skip button shows at the corner without a press.
+        let skipButtonTimeout = ProcessInfo.processInfo.environment["PORTFOLIO_SKIP_BUTTON_TIMEOUT"].flatMap(Double.init).map(Duration.seconds) ?? PlayerViewModel.skipButtonTimeout
         let segments = Self.testSegments(ProcessInfo.processInfo.environment["PORTFOLIO_PLAYBACK_TEST_SEGMENTS"])
-        player = PlayerViewModel(
+        // UI tests can name what Settings' Credits says, and media to play next, with Up Next.
+        let credits = ProcessInfo.processInfo.environment["PORTFOLIO_PLAYBACK_TEST_CREDITS"].flatMap(CreditsSkipping.init(rawValue:)) ?? .upNext
+        let next = ProcessInfo.processInfo.environment["PORTFOLIO_PLAYBACK_TEST_NEXT_URL"].flatMap(URL.init(string:))
+        player = PlayerPresentation(player: PlayerViewModel(
             title: title,
             source: PlaybackSource(url: url),
             info: Self.testVideoInfo(title: title),
             infoTimeout: infoTimeout,
-            playbackDefaults: PlaybackDefaults(segmentSkipping: Dictionary(segments.map { ($0.segment.kind, $0.skipping) }) { first, _ in first }),
+            skipButtonTimeout: skipButtonTimeout,
+            playbackDefaults: PlaybackDefaults(
+                segmentSkipping: Dictionary(segments.map { ($0.segment.kind, $0.skipping) }) { first, _ in first },
+                credits: credits
+            ),
             segments: segments.map(\.segment),
+            upNext: next.map(Self.testUpNext(playing:)),
             makeEngine: makePlaybackEngine
+        ))
+    }
+
+    /// Up Next for the test media, offering `url` as the next episode, played with nothing after it. UI
+    /// tests can shorten its countdown.
+    private static func testUpNext(playing url: URL) -> PlayerViewModel.UpNext {
+        let countdown = ProcessInfo.processInfo.environment["PORTFOLIO_UP_NEXT_COUNTDOWN"].flatMap(Double.init).map(Duration.seconds) ?? UpNextViewModel.countdown
+        let episode = MediaItem(
+            id: "test-next-episode",
+            name: url.deletingPathExtension().lastPathComponent,
+            kind: .episode,
+            overview: "The test media's next episode, which the Up Next tab describes.",
+            runtime: .seconds(52 * 60),
+            episode: EpisodeInfo(seriesName: "Test Show", seriesID: "test-show", seasonNumber: 1, episodeNumber: 2)
         )
+        return PlayerViewModel.UpNext(countdown: countdown, images: nil, find: { (episode, .beginning) }) { episode, _, engine, _ in
+            PlayerViewModel(
+                title: episode.name,
+                subtitle: "Test Show · S1E2",
+                source: PlaybackSource(url: url),
+                info: testVideoInfo(title: episode.name),
+                makeEngine: { engine }
+            )
+        }
     }
 
     /// The segments UI tests give the test media, and what happens at each, from a list such as
@@ -297,7 +338,16 @@ struct MainNavigationView: View {
         let player = currentProfile.makePlayer(for: item, from: start, makeEngine: makePlaybackEngine)
         // Other apps' playback commands go to it.
         currentProfile.remoteControl.follow(player, playing: item)
-        self.player = player
+        self.player = PlayerPresentation(player: player)
+    }
+
+    /// Up Next has moved on to the next episode: its player takes the place of the one before, in the
+    /// same cover, its picture fading in, and other apps' playback commands go to it. What played first
+    /// still shows its detail view as the player closes.
+    private func playNext(_ successor: PlayerViewModel.Successor) {
+        guard let presentation = player, presentation.player !== successor.player else { return }
+        currentProfile.remoteControl.follow(successor.player, playing: successor.episode)
+        player = PlayerPresentation(id: presentation.id, player: successor.player, fadesIn: true)
     }
 
     /// Plays what another app asked for, in place of whatever's playing: that closes as Back closes it,
@@ -309,8 +359,8 @@ struct MainNavigationView: View {
             play(request.item, from: request.start, showDetails: nil)
         case .playOnceThePlayerHasGone:
             // Through its fade, it's going already.
-            if let player {
-                player.close()
+            if let presentation = player {
+                presentation.player.close()
                 closePlayer()
             }
         case .ignore:
@@ -377,6 +427,15 @@ struct MainNavigationView: View {
 }
 
 extension MainNavigationView {
+    /// The player on screen, as the full-screen cover presents it: one presentation for an episode and
+    /// each one Up Next moves on to after it, so the cover stays up as the next one plays in it.
+    struct PlayerPresentation: Identifiable {
+        var id = UUID()
+        let player: PlayerViewModel
+        /// Whether its picture fades in, as the next episode's does once Up Next has moved on to it.
+        var fadesIn = false
+    }
+
     struct Metrics {
         /// Room between the rows' highlights, as in the Apple TV app's sidebar.
         static let rowSpacing: CGFloat = 10

@@ -9,12 +9,35 @@ import SwiftUI
 @Observable
 final class FakePlaybackEngine: PlaybackEngine {
     var status: PlaybackStatus = .idle
-    var currentTime: Duration = .zero
+    /// Where playback is. Reading it notes that it has been read since it was last set, as a player
+    /// following it does (`waitUntilTimeIsRead(for:)`).
+    var currentTime: Duration {
+        get {
+            isTimeRead = true
+            return time
+        }
+        set {
+            isTimeRead = false
+            time = newValue
+        }
+    }
+    private var time: Duration = .zero
+    @ObservationIgnored private var isTimeRead = true
     var duration: Duration = .zero
     var surface: AnyView { AnyView(EmptyView()) }
     var subtitles: AnyView { AnyView(EmptyView()) }
     var statistics = PlaybackStatistics.none
     var liveStatistics: PlaybackStatistics.Live?
+
+    /// Waits until something has read `currentTime` since it was last set, as a player following it
+    /// does once it hears it has changed, for up to `timeout`. On a busy machine that can take longer
+    /// than a few turns of the main actor.
+    func waitUntilTimeIsRead(for timeout: Duration = .milliseconds(500)) async {
+        let deadline = ContinuousClock.now + timeout
+        while !isTimeRead, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(1))
+        }
+    }
 
     /// What it was asked to open, and from where.
     private(set) var loads: [(source: PlaybackSource, position: Duration)] = []

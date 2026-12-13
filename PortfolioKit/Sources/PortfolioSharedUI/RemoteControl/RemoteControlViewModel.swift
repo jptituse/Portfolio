@@ -296,11 +296,24 @@ public final class RemoteControlViewModel {
         finding = Task { [weak self, findEpisodes] in
             guard let episodes = try? await findEpisodes(show), !Task.isCancelled, let self,
                   openPlayer === player,
-                  let index = episodes.firstIndex(where: { $0.id == item.id }),
-                  episodes.indices.contains(index + offset) else { return }
-            let episode = episodes[index + offset]
-            playRequest = PlayRequest(item: episode, start: userData(episode).canResume ? .resuming : .beginning)
+                  let next = Self.episode(offset, from: item, in: episodes, userData: userData) else { return }
+            playRequest = PlayRequest(item: next.episode, start: next.start)
         }
+    }
+
+    /// The episode `offset` from `item` in its show's `episodes`, in the order the server lists them, and
+    /// where it plays from: resuming it if the profile is partway through (`userData`), else from the
+    /// beginning. Nil past either end, or if `item` isn't among them. Up Next finds the next episode so
+    /// too.
+    static func episode(
+        _ offset: Int,
+        from item: MediaItem,
+        in episodes: [MediaItem],
+        userData: (MediaItem) -> UserData
+    ) -> (episode: MediaItem, start: PlaybackStart)? {
+        guard let index = episodes.firstIndex(where: { $0.id == item.id }), episodes.indices.contains(index + offset) else { return nil }
+        let episode = episodes[index + offset]
+        return (episode, userData(episode).canResume ? .resuming : .beginning)
     }
 
     /// Shows `message` for `duration`, in place of any showing, and has VoiceOver read it.

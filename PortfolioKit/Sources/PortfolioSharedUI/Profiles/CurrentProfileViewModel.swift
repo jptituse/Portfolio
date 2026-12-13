@@ -385,13 +385,24 @@ public final class CurrentProfileViewModel {
     /// Where it plays from was found already if it was prepared; if that failed, it's asked again.
     /// Its info panel shows the item, and its cast and format once the server has said, asked once
     /// playback has started, and shared with the item's page.
+    /// An episode's player offers the next episode as it ends, as the profile's Settings' Credits says
+    /// (Up Next): the one after it, as remote control's Next finds it (`episode(after:)`), asked once
+    /// playback has started, its source prepared as it's offered, and played in a player made here, in
+    /// this one's engine.
     /// Auto streams no faster than the profile's Settings say, and it starts in their audio and subtitle
     /// languages, on Style's Original if the item, or its show, played last with it, which it keeps for
     /// the item, or for the whole show (`PlaybackDefaults`). Its More menu changes this device's video and
     /// audio settings, as Settings does.
     ///
-    /// - Parameter makeEngine: the engine to play it in, of the app's choosing.
-    public func makePlayer(for item: MediaItem, from start: PlaybackStart = .beginning, makeEngine: () throws -> any PlaybackEngine) -> PlayerViewModel {
+    /// - Parameters:
+    ///   - autoplays: how many episodes in a row Up Next has played up to this one, with nothing pressed.
+    ///   - makeEngine: the engine to play it in, of the app's choosing.
+    public func makePlayer(
+        for item: MediaItem,
+        from start: PlaybackStart = .beginning,
+        autoplays: Int = 0,
+        makeEngine: () throws -> any PlaybackEngine
+    ) -> PlayerViewModel {
         let session = sessionManager.state.session
         let prepared = takePreparedSource(for: item.id)
         let defaults = PlaybackDefaults(preferences, item: item)
@@ -454,8 +465,31 @@ public final class CurrentProfileViewModel {
             segments: { [client] _ in
                 guard let session else { return [] }
                 return (try? await client.segments(of: item, session: session)) ?? []
+            },
+            upNext: item.kind == .episode ? upNext(after: item, autoplays: autoplays, session: session) : nil
+        )
+    }
+
+    /// How a player of `episode` moves on to the next one, the `autoplays`th in a row.
+    private func upNext(after episode: MediaItem, autoplays: Int, session: UserSession?) -> PlayerViewModel.UpNext {
+        PlayerViewModel.UpNext(
+            autoplays: autoplays,
+            images: session.map { JellyfinImageResolver(server: $0.server) },
+            find: { [weak self] in await self?.episode(after: episode) },
+            prepare: { [weak self] in self?.preparePlayback(of: $0) },
+            makePlayer: { [weak self] next, start, engine, autoplays in
+                self?.makePlayer(for: next, from: start, autoplays: autoplays) { engine }
             }
         )
+    }
+
+    /// The episode after `episode`, and where it plays from, as remote control's Next finds it: in the
+    /// order the server lists its show's episodes now, resuming it if the profile is partway through.
+    /// Nil after the last, or if the server couldn't say.
+    func episode(after episode: MediaItem) async -> (episode: MediaItem, start: PlaybackStart)? {
+        guard let show = episode.episode?.seriesID, let session = sessionManager.state.session,
+              let episodes = try? await client.episodes(ofShow: show, session: session) else { return nil }
+        return RemoteControlViewModel.episode(1, from: episode, in: episodes) { [userDataUpdates] in userDataUpdates.userData(for: $0) }
     }
 
     /// How wide, in pixels, the server's pictures for the player's scrubbing preview are best: as the
