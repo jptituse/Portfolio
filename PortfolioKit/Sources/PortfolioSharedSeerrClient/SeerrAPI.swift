@@ -17,6 +17,10 @@ enum SeerrAPI {
         let displayName: String?
         let username: String?
         let jellyfinUsername: String?
+        /// The Jellyfin account they are on Seerr's Jellyfin server, which a sign-in with Jellyfin
+        /// answers with (`User.filter()` keeps it, though the spec leaves it out). Seerr's own accounts
+        /// signing in by email answer without it: `/auth/local` reads only their identifier and email.
+        let jellyfinUserId: String?
         let plexUsername: String?
         /// What they may do, as bits of Seerr's `Permission` (`server/lib/permissions.ts`).
         let permissions: Int?

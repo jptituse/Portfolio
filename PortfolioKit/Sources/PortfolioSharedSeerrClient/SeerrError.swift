@@ -11,8 +11,14 @@ public enum SeerrError: Error, Hashable, Sendable {
     /// Seerr can't sign in with Jellyfin's Quick Connect: it's older than 3.4, it isn't set up with
     /// Jellyfin, its Jellyfin server has Quick Connect turned off, or the code went unauthorized.
     case quickConnectUnavailable
-    /// Seerr turned down the Jellyfin username and password.
+    /// Seerr turned down the username or email address and password.
     case wrongPassword
+    /// Seerr takes no Jellyfin passwords: someone who runs it turned Jellyfin sign-in off. Quick Connect
+    /// still works.
+    case jellyfinSignInOff
+    /// Seerr takes no email addresses and passwords: someone who runs it turned its own accounts'
+    /// sign-in off.
+    case localSignInOff
     /// Seerr doesn't let the account sign in: it hasn't been imported from Jellyfin, and Seerr takes no
     /// new sign-ins.
     case accessDenied

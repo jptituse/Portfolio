@@ -7,9 +7,9 @@ import PortfolioSharedSeerrClient
 /// profile's own sign-in to the Seerr connected for their server (`SeerrAccounts`), while Seerr is on for
 /// them (`ProfilePreferences.usesSeerr`). Without that, it suggests nothing.
 ///
-/// Seerr keeps a sign-in for 30 days. One it has let go of is signed in again with the profile's Jellyfin
-/// account, through Quick Connect, once; if that's turned down too, it's forgotten, and Settings offers
-/// to sign in.
+/// Seerr keeps a sign-in for 30 days. One it has let go of is signed in again as the account it is
+/// (`SeerrSession.account`), through Quick Connect, once, while that Jellyfin account is signed in on this
+/// device; otherwise, or if that's turned down too, it's forgotten, and Settings offers to sign in.
 @MainActor
 public final class MovieRequests {
     /// Where the movies it suggests have their images: TMDb's image server.
@@ -311,8 +311,9 @@ public final class MovieRequests {
         updates.update(status, for: movie.id)
     }
 
-    /// Runs `operation` with the profile's sign-in to Seerr, signing in again once, through Quick Connect,
-    /// if Seerr has let it go. One that can't be renewed is forgotten, unless Seerr couldn't be reached.
+    /// Runs `operation` with the profile's sign-in to Seerr, signing in again once, through Quick Connect
+    /// as the same account, if Seerr has let it go. One that can't be renewed is forgotten, unless Seerr
+    /// or Jellyfin couldn't be reached.
     func signedIn<Value: Sendable>(_ operation: (SeerrSession) async throws -> Value) async throws -> Value {
         guard let profile, let session = accounts.session(for: profile) else { throw SeerrError.notConnected }
         do {
@@ -323,17 +324,21 @@ public final class MovieRequests {
     }
 
     /// A sign-in in place of `expired`, which Seerr has let go of: one made meanwhile, else one made
-    /// now, shared by whoever else asks while it's made. Waiting for it stops at a cancel, while it goes
-    /// on for the others.
+    /// now as the account it was, shared by whoever else asks while it's made. Waiting for it stops at a
+    /// cancel, while it goes on for the others. One that's Seerr's own account, or a Jellyfin account
+    /// no longer signed in here, needs a password, so it's forgotten.
     private func renewed(_ expired: SeerrSession, for profile: ProfileID) async throws -> SeerrSession {
         if let current = accounts.session(for: profile), current != expired { return current }
         if let renewing { return try await renewing.valueUnlessCancelled }
-        guard let jellyfin = sessionManager.state.session else { throw SeerrError.signedOut }
+        guard let account = renewingAccount(of: expired, for: profile) else {
+            accounts.forget(profile)
+            throw SeerrError.signedOut
+        }
         let renewal = Task { [weak self, accounts, client] in
             // Shared until it's made, whoever stops waiting for it.
             defer { self?.renewing = nil }
             do {
-                return try await accounts.signIn(as: jellyfin, jellyfin: client)
+                return try await accounts.signIn(profile, as: account, jellyfin: client)
             } catch is CancellationError {
                 throw CancellationError()
             } catch SeerrError.unreachable, JellyfinError.unreachable {
@@ -345,6 +350,16 @@ public final class MovieRequests {
         }
         renewing = renewal
         return try await renewal.valueUnlessCancelled
+    }
+
+    /// The Jellyfin account a sign-in is, as signed in on this device, to sign in again as through Quick
+    /// Connect: none for Seerr's own account, or one signed out here.
+    private func renewingAccount(of session: SeerrSession, for profile: ProfileID) -> UserSession? {
+        guard let server = sessionManager.servers.first(where: { $0.id == profile.serverID }),
+            let user = session.account.user(on: server) else {
+            return nil
+        }
+        return server.session(for: user.id)
     }
 
     /// The TMDb IDs of the movies the profile can see on their server, by each movie's identifier there:

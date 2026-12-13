@@ -146,6 +146,58 @@ struct SeerrClientTests {
         }
     }
 
+    @Test func remembersWhichJellyfinAccountSignedIn() async throws {
+        let jellyfin = MockJellyfinServer(accounts: [.init(name: "alex", password: "hunter2"), .init(name: "sam", password: "swordfish")])
+        let seerr = MockSeerrServer(jellyfin: jellyfin)
+        let profile = try await profile(on: jellyfin)
+
+        // Through Quick Connect, as whoever entered the code, and with a password, as whoever's it is.
+        let quickConnected = try await signIn(profile, to: seerr)
+        let server = try await client.validateServer(at: seerr.url)
+        let withPassword = try await client.signIn(to: server, username: "sam", password: "swordfish")
+
+        #expect(quickConnected.account == .jellyfin(userID: profile.user.id))
+        #expect(withPassword.account == .jellyfin(userID: jellyfin.accounts[1].id))
+    }
+
+    @Test func signsInWithOneOfSeerrsOwnAccountsByItsEmailAddress() async throws {
+        let seerr = MockSeerrServer(jellyfin: MockJellyfinServer(), localAccounts: [.init(email: "kim@example.com", password: "letmein")])
+        let server = try await client.validateServer(at: seerr.url)
+
+        // Seerr reads the address in lowercase.
+        let session = try await client.signIn(to: server, email: "Kim@Example.com", password: "letmein")
+
+        #expect(session.account == .local)
+        #expect(session.user.name == "kim@example.com")
+        #expect(seerr.activeSessions == [session.cookie])
+        #expect(seerr.requests.contains { $0.url?.path == "/api/v1/auth/local" })
+        #expect(try await client.user(of: session).name == "kim@example.com")
+        // An address Seerr doesn't know is turned away as a wrong password is.
+        await #expect(throws: SeerrError.wrongPassword) {
+            try await client.signIn(to: server, email: "kim@example.com", password: "wrong")
+        }
+        await #expect(throws: SeerrError.wrongPassword) {
+            try await client.signIn(to: server, email: "nobody@example.com", password: "letmein")
+        }
+    }
+
+    @Test func saysWhenSeerrTakesNoPasswordsOfAKind() async throws {
+        let seerr = MockSeerrServer(
+            jellyfin: MockJellyfinServer(),
+            localAccounts: [.init(email: "kim@example.com", password: "letmein")],
+            allowsJellyfinSignIn: false,
+            allowsLocalSignIn: false
+        )
+        let server = try await client.validateServer(at: seerr.url)
+
+        await #expect(throws: SeerrError.jellyfinSignInOff) {
+            try await client.signIn(to: server, username: "alex", password: "hunter2")
+        }
+        await #expect(throws: SeerrError.localSignInOff) {
+            try await client.signIn(to: server, email: "kim@example.com", password: "letmein")
+        }
+    }
+
     @Test func signsOutOnSeerr() async throws {
         let jellyfin = MockJellyfinServer()
         let seerr = MockSeerrServer(jellyfin: jellyfin)
@@ -196,7 +248,12 @@ struct SeerrClientTests {
     }
 
     @Test func neverLogsTheSessionCookie() {
-        let session = SeerrSession(server: SeerrServer(url: URL(string: "http://seerr.local:5055")!, version: "3.5.2"), user: SeerrUser(id: 1, name: "alex"), cookie: "s%3Asecret")
+        let session = SeerrSession(
+            server: SeerrServer(url: URL(string: "http://seerr.local:5055")!, version: "3.5.2"),
+            user: SeerrUser(id: 1, name: "alex"),
+            account: .local,
+            cookie: "s%3Asecret"
+        )
 
         #expect(!String(describing: session).contains("secret"))
         #expect(!String(reflecting: session).contains("secret"))

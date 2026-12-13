@@ -26,6 +26,8 @@ public final class SettingsViewModel {
     public var confirmation: SettingsConfirmation?
     /// Adding a server or an account, while that's under way.
     public var adding: ProfilesViewModel?
+    /// Picking the account to sign the open profile in to Seerr with, while that's under way.
+    public var seerrSignIn: SeerrAccountPickerViewModel?
     /// A value being typed, such as a server's address, while it is. A password typed is let go of as
     /// soon as it's done with.
     public var textEdit: SettingsTextEdit? {
@@ -49,8 +51,12 @@ public final class SettingsViewModel {
     private(set) var movingServer: MediaServer.ID?
     /// The profile whose name or picture is being saved, while it is.
     private(set) var savingProfile: ProfileID?
-    /// What Seerr is doing for the open profile, while it is.
-    var seerrActivity: SeerrActivity?
+    /// Whether Seerr is being found at an address typed, to connect it.
+    var isConnectingSeerr = false
+    #if DEBUG
+    /// Whether Seerr is made believe, for UI tests: the sample session has no Seerr.
+    @ObservationIgnored var usesSampleSeerr = false
+    #endif
 
     @ObservationIgnored let devicePreferences: DevicePreferences
     @ObservationIgnored let profilePreferences: ProfilePreferences?

@@ -634,7 +634,7 @@ extension SettingsViewModel {
         let address = connected.map { Self.address(of: $0.url) } ?? ""
         var sections = [
             SettingsMenu.Section(id: "seerr", rows: [
-                SettingsMenu.Row(id: "address", title: "Address", value: seerrActivity == .connecting ? "Connecting…" : connected == nil ? "Not Set" : address,
+                SettingsMenu.Row(id: "address", title: "Address", value: isConnectingSeerr ? "Connecting…" : connected == nil ? "Not Set" : address,
                                  description: Self.seerrAddressDescription(server: session.server.name), kind: .text) { [weak self] in
                     self?.edit("Seerr’s Address", message: Self.seerrAddressDescription(server: session.server.name), text: address) { typed in
                         Task { await self?.connectSeerr(at: typed) }
@@ -652,15 +652,16 @@ extension SettingsViewModel {
             ])),
         ]
         if let connected {
+            // Its title changes as the profile signs in and out, so focus stays on it.
             let account = signedIn.map { signedIn in
                 SettingsMenu.Row(id: "account", title: "Sign Out", value: signedIn.user.name,
-                                 description: "Signed in to Seerr as \(signedIn.user.name). Signs out on this Apple TV; signing in again needs no password.",
+                                 description: seerrAccountDescription(of: signedIn, on: session.server.id),
                                  kind: .destructive) { [weak self] in
                     Task { await self?.signOutOfSeerr() }
                 }
-            } ?? SettingsMenu.Row(id: "account", title: "Sign In", value: seerrActivity == .signingIn ? "Signing In…" : nil,
-                                  description: "Signs in to Seerr as \(session.user.name), with your account on \(session.server.name). No password is needed.") { [weak self] in
-                Task { await self?.signInToSeerr() }
+            } ?? SettingsMenu.Row(id: "account", title: "Sign In",
+                                  description: "Picks the account to sign in to Seerr with: yours on \(session.server.name), with no password, or another.") { [weak self] in
+                self?.signInToSeerr()
             }
             sections.append(SettingsMenu.Section(id: "account", header: "Account", rows: [account]))
             sections.append(SettingsMenu.Section(id: "disconnect", rows: [
@@ -673,7 +674,7 @@ extension SettingsViewModel {
             id: .seerr,
             title: "Seerr",
             tile: connected.map { .image($0.iconURL, placeholder: Self.symbol(of: .seerr)) } ?? tile,
-            summary: connected.map { "Seerr \($0.version), for everyone on \(session.server.name), each signed in as themselves." }
+            summary: connected.map { "Seerr \($0.version), for everyone on \(session.server.name), each with a sign-in of their own." }
                 ?? "Seerr suggests movies that aren’t on \(session.server.name), and requests them for you. Connect it by its address.",
             sections: sections
         )
@@ -686,7 +687,7 @@ extension SettingsViewModel {
     }
 
     static func seerrAddressDescription(server: String) -> String {
-        "Where this Apple TV reaches Seerr, such as 192.168.1.10:\(SeerrClient.defaultHTTPPort). Everyone on \(server) uses the same Seerr, each signed in as themselves."
+        "Where this Apple TV reaches Seerr, such as 192.168.1.10:\(SeerrClient.defaultHTTPPort). Everyone on \(server) uses the same Seerr, each with a sign-in of their own."
     }
 
     private var about: SettingsMenu {

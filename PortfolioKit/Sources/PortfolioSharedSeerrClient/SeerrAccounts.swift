@@ -4,9 +4,10 @@ import PortfolioShared
 
 /// The Seerr each media server added on this device goes with, and each profile's own sign-in to it,
 /// kept in `SecureStorage` (the Keychain) as the servers and their sessions are. Profiles on the same
-/// server share its Seerr, each signed in as themselves. Settings connects a Seerr by its address and
-/// signs profiles in and out of it; what Seerr suggests and requests goes through the open profile's
-/// sign-in.
+/// server share its Seerr, each with a sign-in of their own: as their own Jellyfin account, another one
+/// on the server, or one of Seerr's own accounts, which each sign-in remembers (`SeerrSession.account`).
+/// Settings connects a Seerr by its address and signs profiles in and out of it; what Seerr suggests
+/// and requests goes through the open profile's sign-in.
 ///
 /// It also holds the key to The Movie Database the app ships with (`tmdbKey`), for the logos Seerr's
 /// answers leave out, and says whether to use it (`tmdbCredential`).
@@ -84,8 +85,9 @@ public final class SeerrAccounts {
 
     // MARK: Signing in and out
 
-    /// Signs a profile in to its server's Seerr with their Jellyfin account through Quick Connect, with
-    /// no password (`SeerrClient.signIn(to:authorizingWith:)`), and keeps the session.
+    /// Signs a profile in to its server's Seerr with a Jellyfin account through Quick Connect, with no
+    /// password (`SeerrClient.signIn(to:authorizingWith:)`), and keeps the session: Seerr signs in as
+    /// whoever `authorize` enters its code as, the profile's own account or another signed in here.
     ///
     /// - Throws: `SeerrError.notConnected` without a Seerr for the profile's server; what signing in
     ///   throws; the storage error if the session couldn't be saved.
@@ -97,7 +99,7 @@ public final class SeerrAccounts {
         return session
     }
 
-    /// Signs a profile in to its server's Seerr with their Jellyfin username and password, which aren't
+    /// Signs a profile in to its server's Seerr with a Jellyfin username and password, which aren't
     /// kept, and keeps the session.
     ///
     /// - Throws: as `signIn(_:authorizingWith:)`.
@@ -108,6 +110,30 @@ public final class SeerrAccounts {
         try keep(session, for: profile)
         return session
     }
+
+    /// Signs a profile in to its server's Seerr with one of Seerr's own accounts, by its email address
+    /// and password, which aren't kept, and keeps the session.
+    ///
+    /// - Throws: as `signIn(_:authorizingWith:)`.
+    @discardableResult
+    public func signIn(_ profile: ProfileID, email: String, password: String) async throws -> SeerrSession {
+        guard let server = servers[profile.serverID] else { throw SeerrError.notConnected }
+        let session = try await client.signIn(to: server, email: email, password: password)
+        try keep(session, for: profile)
+        return session
+    }
+
+    #if DEBUG
+    /// Keeps a sign-in to a Seerr made believe, without asking it, for UI tests: the sample session has
+    /// no Seerr.
+    ///
+    /// - Throws: `SeerrError.notConnected` without a Seerr for the profile's server; the storage error if
+    ///   it couldn't be saved.
+    package func signInToSample(_ profile: ProfileID, as name: String, account: SeerrSession.Account) throws {
+        guard let server = servers[profile.serverID] else { throw SeerrError.notConnected }
+        try keep(SeerrSession(server: server, user: SeerrUser(id: 1, name: name), account: account, cookie: "sample"), for: profile)
+    }
+    #endif
 
     /// Signs a profile out of Seerr: it's forgotten here, then ended on Seerr, best effort, so signing
     /// out works offline too.
@@ -234,6 +260,33 @@ struct SeerrStore: Sendable {
         struct Session: Codable {
             let profile: ProfileID
             let session: SeerrSession
+
+            init(profile: ProfileID, session: SeerrSession) {
+                self.profile = profile
+                self.session = session
+            }
+
+            /// A session saved before sessions said which account they are is the profile's own Jellyfin
+            /// account, the only one that could sign in then.
+            init(from decoder: any Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                profile = try container.decode(ProfileID.self, forKey: .profile)
+                let saved = try container.decode(Saved.self, forKey: .session)
+                session = SeerrSession(
+                    server: saved.server,
+                    user: saved.user,
+                    account: saved.account ?? .jellyfin(userID: profile.userID),
+                    cookie: saved.cookie
+                )
+            }
+
+            /// A session as saved, with or without its account.
+            private struct Saved: Decodable {
+                let server: SeerrServer
+                let user: SeerrUser
+                let account: SeerrSession.Account?
+                let cookie: String
+            }
         }
     }
 }

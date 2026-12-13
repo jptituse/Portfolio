@@ -86,7 +86,26 @@ struct SettingsView: View {
                     .presentationBackground(.background)
             }
         }
+        // tvOS puts focus back on the row it opened from, Address or Sign In, once it has gone.
+        .fullScreenCover(isPresented: Binding { viewModel.seerrSignIn != nil } set: { if !$0 { viewModel.seerrSignIn = nil } }) {
+            if let seerrSignIn = viewModel.seerrSignIn {
+                SeerrAccountPickerView(viewModel: seerrSignIn)
+                    .presentationBackground(.background)
+            }
+        }
+        #if DEBUG
+        .onAppear(perform: useSampleSeerrIfAsked)
+        #endif
     }
+
+    #if DEBUG
+    /// UI tests of signing in to Seerr ask for a Seerr made believe: the sample session has no Seerr.
+    private func useSampleSeerrIfAsked() {
+        if ProcessInfo.processInfo.environment["PORTFOLIO_SAMPLE_SEERR_SIGN_IN"] != nil {
+            viewModel.useSampleSeerr()
+        }
+    }
+    #endif
 
     /// The open menu, as it is now.
     private var openMenu: SettingsMenu {
