@@ -76,7 +76,11 @@ final class MediaBrowsingViewModel {
         guard groups != self.groups.map(\.group) else { return }
         let kept = Dictionary(self.groups.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         self.groups = groups.map { group in
-            if let viewModel = kept[group.id], viewModel.group == group { return viewModel }
+            // A row showing is brought up to date in place, so it keeps its place, its posters and focus.
+            if let viewModel = kept[group.id] {
+                viewModel.update(to: group)
+                return viewModel
+            }
             return makeViewModel(for: group)
         }
     }

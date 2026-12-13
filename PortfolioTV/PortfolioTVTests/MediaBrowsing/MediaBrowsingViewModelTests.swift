@@ -52,17 +52,29 @@ struct MediaBrowsingViewModelTests {
         #expect(viewModel.posterToComeBack(to: viewModel.groups[0]) == .poster(group.items[2].id, group: group.id))
     }
 
-    @Test func aRowThatChangedGetsANewViewModel() {
+    @Test func aRowThatChangedIsBroughtUpToDateInPlace() {
         let viewModel = MediaBrowsingViewModel(groups: [group, other])
         let first = viewModel.groups[0]
         let second = viewModel.groups[1]
-        let changed = RelatedMediaGroup(id: other.id, title: other.title, items: Array(MediaItem.samples.prefix(1)))
+        let kept = other.items[0]
+        let card = second.card(for: kept)
+        let gone = second.card(for: other.items[1])
+        second.posterFocused(other.items[1].id)
+        // Its first item loaded again, with a new name, and a new item after it.
+        let renamed = MediaItem(id: kept.id, name: "Renamed", kind: kept.kind)
+        let changed = RelatedMediaGroup(id: other.id, title: other.title, items: [renamed, MediaItem.samples[5]])
 
         viewModel.setGroups([group, changed])
 
+        // The same row, keeping its card for the item still there, given the item as loaded.
         #expect(viewModel.groups[0] === first)
-        #expect(viewModel.groups[1] !== second)
-        #expect(viewModel.groups[1].group == changed)
+        #expect(viewModel.groups[1] === second)
+        #expect(second.group == changed)
+        #expect(second.card(for: renamed) === card)
+        #expect(card.item.name == "Renamed")
+        // The poster focus was on has gone, and so has its card.
+        #expect(second.highlightedItem == nil)
+        #expect(second.card(for: other.items[1]) !== gone)
     }
 
     @Test func tellsTheRowFocusCameInto() {

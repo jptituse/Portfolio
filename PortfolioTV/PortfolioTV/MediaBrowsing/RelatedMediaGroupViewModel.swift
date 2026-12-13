@@ -14,7 +14,7 @@ import SwiftUI
 @MainActor
 @Observable
 final class RelatedMediaGroupViewModel: Identifiable {
-    let group: RelatedMediaGroup
+    private(set) var group: RelatedMediaGroup
 
     /// The card the row is on: its focused poster, or its open platter.
     private(set) var highlightedItem: MediaItem.ID?
@@ -84,6 +84,30 @@ final class RelatedMediaGroupViewModel: Identifiable {
     }
 
     var id: RelatedMediaGroup.ID { group.id }
+
+    /// Brings the row up to date with `group`, the same row loaded again, in place, so it keeps its
+    /// place, focus and the posters still in it: each card is kept by item and given the item as loaded
+    /// (`MediaCardViewModel.item`), a ranking's places follow the new order, and the cards of items gone
+    /// go. Home holds what it loads while anything is open over it (`HomeViewModel.holdsRows`), so this
+    /// comes at rest.
+    func update(to group: RelatedMediaGroup) {
+        guard group.id == id, group != self.group else { return }
+        self.group = group
+        let items = Set(group.items.map(\.id))
+        cards = cards.filter { items.contains($0.key) }
+        globalPosterFrames = globalPosterFrames.filter { items.contains($0.key) }
+        for (index, item) in group.items.enumerated() {
+            guard let card = cards[item.id] else { continue }
+            if card.item != item { card.item = item }
+            if isRanked, card.rank != index + 1 { card.rank = index + 1 }
+        }
+        // The poster focus was on has gone: it no longer widens, and nothing is pushed along for it.
+        if let highlightedItem, !items.contains(highlightedItem) {
+            idleTimer?.cancel()
+            self.highlightedItem = nil
+            if widenShift != 0 { widenShift = 0 }
+        }
+    }
 
     /// Whether this is a row of items in progress, whose cards are wide from the start.
     var isInProgress: Bool { group.style == .inProgress }

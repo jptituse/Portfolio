@@ -32,9 +32,6 @@ public final class HomeViewModel {
     /// recommendations, then the latest of each library, as many as have loaded. Empty until they've
     /// loaded, or if there's nothing to show.
     public private(set) var groups: [RelatedMediaGroup] = []
-    /// The rows' identity, which changes only when rows showing are replaced, not as rows are added
-    /// after them: the browsing view is built again only then.
-    public private(set) var rowsIdentity = 0
 
     /// Whether the first row is a ranking (`RelatedMediaGroup.Style.ranked`), one of today's Top 10s,
     /// whose posters are bigger: as when the profile has nothing in progress and Tailored for You has
@@ -84,6 +81,9 @@ public final class HomeViewModel {
             showLoaded()
         }
     }
+    /// The row focus is in, or was in last, while it's in the rows; nil while it's in the banner, at
+    /// Home's top. Rows loaded again keep the places of those on screen around it.
+    @ObservationIgnored private var focusedRowID: RelatedMediaGroup.ID?
     /// Whether the load under way loads Home again, rather than only rows ahead of focus.
     @ObservationIgnored private var loadUnderWayLoadsAgain = false
     /// What Home has loaded, its banner and rows: what it shows, unless it's held (`holdsRows`).
@@ -182,10 +182,16 @@ public final class HomeViewModel {
     /// they've loaded, or there are no more.
     public func focusEntered(row id: RelatedMediaGroup.ID) async {
         guard let index = groups.firstIndex(where: { $0.id == id }) else { return }
+        focusedRowID = id
         wantedRowCount = max(wantedRowCount, index + Self.rowsAhead + 1)
         loadSourcesAsWanted()
         guard loading != nil || !sourcesLoading.isEmpty else { return }
         await startLoading(again: false).value
+    }
+
+    /// Focus came up into the banner, at Home's top: rows loaded again from here on show as they loaded.
+    public func focusEnteredBanner() {
+        focusedRowID = nil
     }
 
     /// Something was played: as Home next loads, the rows kept that follow what the profile watches
@@ -294,16 +300,16 @@ public final class HomeViewModel {
     }
 
     /// Shows what has loaded, unless Home is held with something showing: then it waits until Home is
-    /// free. Rows added after the ones showing join them; anything else replaces them, which builds the
-    /// browsing view again.
+    /// free. Each row showing is brought up to date in place, and with focus in the rows, those on
+    /// screen keep their places (`rows(_:keepingPlacesOf:through:)`), so the page never moves under
+    /// focus: rebuilt whenever a row showing changed, the browsing view went back to Home's top.
     private func showLoaded() {
         guard !holdsRows || (bannerItems.isEmpty && groups.isEmpty) else { return }
         // Unchanged rows stay as they are, so the browsing view keeps its place.
         if loaded.bannerItems != bannerItems { bannerItems = loaded.bannerItems }
-        if loaded.groups != groups {
-            if !loaded.groups.starts(with: groups) { rowsIdentity += 1 }
-            groups = loaded.groups
-        }
+        let onScreen = focusedRowID.flatMap { id in groups.firstIndex { $0.id == id } }.map { $0 + Self.rowsOnScreenBelowFocus }
+        let groups = Self.rows(loaded.groups, keepingPlacesOf: self.groups, through: onScreen)
+        if groups != self.groups { self.groups = groups }
         if !(bannerItems.isEmpty && groups.isEmpty) {
             isLoading = false
             message = nil
@@ -811,6 +817,22 @@ public final class HomeViewModel {
     /// How many rows Home keeps loaded past the row focus is in, so the rows below are there before
     /// focus reaches them.
     static let rowsAhead = 3
+    /// How many rows below the one focus is in can be on screen, whose places stay as Home loads again
+    /// (mine: the row after it shows below it, and one more allows for a short one).
+    static let rowsOnScreenBelowFocus = 2
+
+    /// The rows to show once Home has loaded `loaded`, while it shows `showing`, the rows through
+    /// `last` on screen. Those keep their places, each brought up to date in place if it loaded again,
+    /// else as it was, so nothing on screen moves; the rest follow as they loaded, leaving out those
+    /// kept. A row gone from above focus stays until Home loads again with focus at its top. With no
+    /// rows on screen to keep (focus in the banner, at the top), they're as loaded.
+    static func rows(_ loaded: [RelatedMediaGroup], keepingPlacesOf showing: [RelatedMediaGroup], through last: Int?) -> [RelatedMediaGroup] {
+        guard let last, last >= 0, !showing.isEmpty else { return loaded }
+        let loadedByID = Dictionary(loaded.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let kept = showing.prefix(last + 1).map { loadedByID[$0.id] ?? $0 }
+        let keptIDs = Set(kept.map(\.id))
+        return kept + loaded.filter { !keptIDs.contains($0.id) }
+    }
     /// How many items each Latest row has.
     static let latestCount = 16
     static let tailoredForYouID = "tailored-for-you"
