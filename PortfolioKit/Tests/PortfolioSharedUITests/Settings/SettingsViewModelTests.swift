@@ -57,7 +57,7 @@ struct SettingsViewModelTests {
         let settings = try await settings()
 
         #expect(settings.menu(.root).rows.map(\.title) == [
-            "Appearance", "Video", "Audio", "Playback", "Servers", "Accounts & Profiles", "Services", "About",
+            "Appearance", "Video", "Audio", "Playback", "Servers", "Accounts & Profiles", "Services", "Developer", "About",
         ])
         #expect(settings.menu(.root).title == "Settings")
     }
@@ -104,6 +104,20 @@ struct SettingsViewModelTests {
         #expect(!devicePreferences.showsProfilePickerOnLaunch)
         #expect(row("profilePicker", in: settings)?.value == "Off")
         #expect(settings.path == [.appearance])
+    }
+
+    @Test func developersSearchRankingIsOffUnlessChosenAndSearchFollowsIt() async throws {
+        let settings = try await settings()
+        let search = SearchViewModel(client: client, session: sessionManager.state.session, devicePreferences: devicePreferences)
+        try select("Developer", in: settings)
+        #expect(row("searchRanking", in: settings)?.value == "Off")
+        #expect(!search.showsRanking)
+
+        try select("searchRanking", in: settings)
+
+        #expect(devicePreferences.showsSearchRanking)
+        #expect(row("searchRanking", in: settings)?.value == "On")
+        #expect(search.showsRanking)
     }
 
     @Test func aChoiceGoesBackWithItMadeAndIsCheckedNextTime() async throws {

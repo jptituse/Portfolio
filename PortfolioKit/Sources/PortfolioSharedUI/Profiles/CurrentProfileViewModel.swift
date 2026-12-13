@@ -143,7 +143,13 @@ public final class CurrentProfileViewModel {
     }
 
     func makeSearchViewModel(requests: MovieRequestSearch) -> SearchViewModel {
-        SearchViewModel(client: client, session: sessionManager.state.session, userDataUpdates: userDataUpdates, requests: requests)
+        SearchViewModel(
+            client: client,
+            session: sessionManager.state.session,
+            userDataUpdates: userDataUpdates,
+            requests: requests,
+            devicePreferences: devicePreferences
+        )
     }
 
     /// The profile's libraries, loading from their server.

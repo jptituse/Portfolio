@@ -46,6 +46,11 @@ public final class DevicePreferences {
     public var topShelf: TopShelfContent {
         didSet { defaults.setEncoded(topShelf, forKey: Key.topShelf) }
     }
+    /// Developer: whether Search shows, over each title beyond the server, how it ranked it and why it
+    /// made the cut. Off unless chosen.
+    public var showsSearchRanking: Bool {
+        didSet { defaults.setEncoded(showsSearchRanking, forKey: Key.showsSearchRanking) }
+    }
 
     /// Where they're kept, as are the profiles' own: UI tests give each launch a fresh store.
     @ObservationIgnored public let defaults: UserDefaults
@@ -63,6 +68,7 @@ public final class DevicePreferences {
         audioDelay = defaults.decoded(forKey: Key.audioDelay, or: playback.audioDelay)
         mutesPreviews = defaults.decoded(forKey: Key.mutesPreviews, or: false)
         topShelf = defaults.decoded(forKey: Key.topShelf, or: .continueWatching)
+        showsSearchRanking = defaults.decoded(forKey: Key.showsSearchRanking, or: false)
     }
 
     /// How to play, as these settings say now.
@@ -89,6 +95,7 @@ public final class DevicePreferences {
         static let audioDelay = "device.audioDelay"
         static let mutesPreviews = "device.mutesPreviews"
         static let topShelf = "device.topShelf"
+        static let showsSearchRanking = "device.developer.showsSearchRanking"
     }
 }
 

@@ -36,6 +36,7 @@ extension SettingsViewModel {
         case .picture(let id): picture(id)
         case .services: services
         case .seerr: seerrMenu
+        case .developer: developer
         case .about: about
         }
     }
@@ -51,7 +52,7 @@ extension SettingsViewModel {
     }
 
     /// The menus the first one lists.
-    static let topLevel: [SettingsMenu.ID] = [.appearance, .video, .audio, .playback, .servers, .accounts, .services, .about]
+    static let topLevel: [SettingsMenu.ID] = [.appearance, .video, .audio, .playback, .servers, .accounts, .services, .developer, .about]
 
     static func title(of menu: SettingsMenu.ID) -> String {
         switch menu {
@@ -62,6 +63,7 @@ extension SettingsViewModel {
         case .servers: "Servers"
         case .accounts: "Accounts & Profiles"
         case .services: "Services"
+        case .developer: "Developer"
         case .about: "About"
         default: "Settings"
         }
@@ -78,6 +80,7 @@ extension SettingsViewModel {
         case .accounts, .profile, .account, .picture: "person.2"
         case .services: "puzzlepiece.extension"
         case .seerr: "film.stack"
+        case .developer: "hammer"
         case .about: "info.circle"
         case .root: "gearshape"
         }
@@ -92,6 +95,7 @@ extension SettingsViewModel {
         case .servers: "The servers added to this Apple TV, and how fast they are."
         case .accounts: "The accounts signed in on this Apple TV."
         case .services: "Services that work with your server, such as Seerr."
+        case .developer: "What Portfolio shows to help work on it."
         case .about: "Portfolio, its playback engine, and your servers."
         default: nil
         }
@@ -688,6 +692,19 @@ extension SettingsViewModel {
 
     static func seerrAddressDescription(server: String) -> String {
         "Where this Apple TV reaches Seerr, such as 192.168.1.10:\(SeerrClient.defaultHTTPPort). Everyone on \(server) uses the same Seerr, each with a sign-in of their own."
+    }
+
+    // MARK: Developer
+
+    private var developer: SettingsMenu {
+        SettingsMenu(id: .developer, title: "Developer", tile: .symbol(Self.symbol(of: .developer)), summary: Self.summary(of: .developer), sections: [
+            SettingsMenu.Section(id: "developer", rows: [
+                setting(
+                    "searchRanking", "Search Ranking", isOn: devicePreferences.showsSearchRanking,
+                    description: "Shows, over each title Search finds beyond your server, how well it matches what’s typed, its rating weighed by how many rated it, and why it shows."
+                ) { [devicePreferences] in devicePreferences.showsSearchRanking = $0 },
+            ]),
+        ])
     }
 
     private var about: SettingsMenu {
