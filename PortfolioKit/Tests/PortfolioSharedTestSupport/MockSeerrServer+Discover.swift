@@ -1,8 +1,8 @@
 import Foundation
 
 /// Seerr's lists of movies to discover, as `server/routes/discover.ts` and `server/routes/index.ts` answer
-/// them, from TMDb's: the most popular (`/discover/movies`, by `popularity`, only a `genre`'s if asked),
-/// the movies or the shows trending today (`/discover/trending` with `mediaType`, by `trendingRank`, or
+/// them, from TMDb's: the most popular movies (`/discover/movies`, by `popularity`, only a `genre`'s if
+/// asked), the most popular shows (`/discover/tv`, the same way, by TV genre), the movies or the shows trending today (`/discover/trending` with `mediaType`, by `trendingRank`, or
 /// every kind mixed by it for an older Seerr), and TMDb's movie and TV genres (`/genres/movie`,
 /// `/genres/tv`). Each lists 20 to a page, as TMDb does, and Seerr adds what it knows of each title, as it
 /// does to any list.
@@ -49,6 +49,13 @@ extension MockSeerrServer {
                 listed = listed.filter { movie in name.map(movie.genres.contains) ?? false }
             }
             return page(of: listed.sorted { $0.popularity > $1.popularity }.map(resultJSON), query)
+        case "tv" where parts.first == "discover":
+            var listed = shows
+            if let genre = query["genre"] {
+                let name = Self.showGenres.first { String($0.id) == genre }?.name
+                listed = listed.filter { show in name.map(show.genres.contains) ?? false }
+            }
+            return page(of: listed.sorted { $0.popularity > $1.popularity }.map(showListJSON), query)
         case "trending":
             let trendingMovies = movies.filter { $0.trendingRank != nil }.sorted { ($0.trendingRank ?? 0) < ($1.trendingRank ?? 0) }
             let trendingShows = shows.filter { $0.trendingRank != nil }.sorted { ($0.trendingRank ?? 0) < ($1.trendingRank ?? 0) }

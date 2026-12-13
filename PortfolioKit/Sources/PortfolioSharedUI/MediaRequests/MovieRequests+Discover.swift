@@ -8,7 +8,8 @@ import PortfolioSharedSeerrClient
 /// what Seerr has on its own server, has blocklisted, or marks adult, adult content while the profile
 /// hides it (`withoutAdultContent(_:)`), and what isn't out to watch at home (`released(_:limit:now:)`).
 /// `updates` takes on where asking for each movie listed has got to, as Home's suggestions do. Home's Top
-/// 10s, of the movies and the shows trending today, are here too.
+/// 10s, of the movies and the shows trending today, and its rows of popular movies and shows to request,
+/// are here too.
 extension MovieRequests {
     /// Seerr's movie genres, by name.
     ///
@@ -230,6 +231,82 @@ extension MovieRequests {
         }
     }
 
+    // MARK: Home's rows to request
+
+    /// The most popular movies, only `genre`'s if given, as Discover's Popular lists them
+    /// (`popularMovies(in:from:limit:)`), for Home's rows of movies to request: leaving out what's on the
+    /// server, adult content while the profile hides it, and what isn't out to watch at home: up to
+    /// `limit`, from the first of Seerr's pages, reading on, up to `pagesAhead` past it, only while it has
+    /// fewer than `minimum`, as each page asks Seerr about the movies on it out lately and Home waits only
+    /// `suggestionsTimeout`.
+    ///
+    /// - Throws: a `SeerrError`, a `JellyfinError` if the server can't say what it has, or
+    ///   `CancellationError` if the task is cancelled.
+    public func popularMoviesToRequest(in genre: Genre? = nil, limit: Int, minimum: Int) async throws -> [MediaItem] {
+        guard isAvailable else { throw SeerrError.notConnected }
+        let found = try await movies(from: 0, limit: limit, filling: minimum) { client, page, session in
+            try await client.popularMovies(in: genre, page: page, session: session)
+        }
+        return Array(found.items.prefix(limit))
+    }
+
+    /// The most popular shows (`SeerrClient.popularShows(page:session:)`), for Home's row of shows to
+    /// request, as the Top 10 Shows keeps them (`topShows(limit:)`): those Seerr would offer, that have
+    /// started airing (`aired(_:now:)`), leaving out those the profile can see on the server, matched by
+    /// TMDb ID among its shows, and adult content while the profile hides it: up to `limit`, from the first
+    /// of Seerr's pages, reading on, up to `pagesAhead` past it, only while it has fewer than `minimum`.
+    ///
+    /// - Throws: a `SeerrError`, a `JellyfinError` if the server can't say what it has, or
+    ///   `CancellationError` if the task is cancelled.
+    public func popularShowsToRequest(limit: Int, minimum: Int, now: Date = .now) async throws -> [MediaItem] {
+        guard isAvailable else { throw SeerrError.notConnected }
+        let listing: @Sendable (SeerrClient, Int, SeerrSession) async throws -> (shows: [MediaItem], pageCount: Int) = { client, page, session in
+            try await client.popularShows(page: page, session: session)
+        }
+        async let serverIDs = serverShowIDs()
+        var page = 1
+        var listed = try await listPage(page, listing)
+        let onServer = Set(try await serverIDs.values)
+        var listedIDs: Set<MediaItem.ID> = []
+        var shows: [MediaItem] = []
+        while true {
+            // A list can shift between one page and the next, as what's popular does.
+            let fresh = Self.leavingOut(onServer, from: listed.shows, limit: .max).filter { show in
+                listedIDs.insert(show.id).inserted && !hidesWithoutAsking(show)
+            }
+            shows += await withoutAdultContentAsking(about: aired(fresh, now: now))
+            guard shows.count < minimum, page < listed.pageCount, page <= Self.pagesAhead else { break }
+            page += 1
+            listed = try await listPage(page, listing)
+        }
+        return recorded(Array(shows.prefix(limit)))
+    }
+
+    /// Seerr's movie genres named as `names` are, ignoring case, accents and width, in the order of
+    /// `names`, each once, leaving out a name Seerr has no genre for: for Home's rows of a genre's popular
+    /// movies to request, from the genres the profile watches most on the server, which names them as
+    /// TMDb does where its metadata comes from TMDb. Seerr's genres are asked once and kept, as Search
+    /// keeps them (`searchGenres`).
+    ///
+    /// - Throws: a `SeerrError`, or `CancellationError` if the task is cancelled.
+    public func movieGenres(named names: [String]) async throws -> [Genre] {
+        let genres: [Genre]
+        if let searchGenres {
+            genres = searchGenres
+        } else {
+            genres = try await movieGenres()
+            searchGenres = genres
+        }
+        let byName = Dictionary(genres.map { (Self.genreKey($0.name), $0) }, uniquingKeysWith: { first, _ in first })
+        var found: Set<Genre.ID> = []
+        return names.compactMap { byName[Self.genreKey($0)] }.filter { found.insert($0.id).inserted }
+    }
+
+    /// A genre's name as `movieGenres(named:)` matches it: whatever its case, accents and width.
+    nonisolated static func genreKey(_ name: String) -> String {
+        name.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
+    }
+
     /// Part of the most popular movies, only `genre`'s if given, as `movies(from:limit:listing:)` finds
     /// them.
     func popularMovies(in genre: Genre? = nil, from startIndex: Int, limit: Int) async throws -> MediaItemPage {
@@ -244,9 +321,10 @@ extension MovieRequests {
     /// what isn't out to watch at home (`released(_:limit:now:)`, which asks about each movie on the page
     /// out lately).
     ///
-    /// It asks for the pages `limit` covers, one after another, then, while none of them has anything left,
-    /// up to `pagesAhead` more: so a list that's mostly there, mostly still in theaters, or mostly left out
-    /// as adult content, still shows something, without asking for all of it. The next part starts past
+    /// It asks for the pages `limit` covers, one after another, then, while they have fewer than `minimum`
+    /// left (Discover's lists: none), up to `pagesAhead` more: so a list that's mostly there, mostly still
+    /// in theaters, or mostly left out as adult content, still shows something, without asking for all of
+    /// it. The next part starts past
     /// the last page asked for (`MediaItemPage.nextIndex`), and the list has as many as its pages hold, up
     /// to the last that Seerr gives.
     ///
@@ -255,6 +333,7 @@ extension MovieRequests {
     private func movies(
         from startIndex: Int,
         limit: Int,
+        filling minimum: Int = 1,
         listing: @escaping @Sendable (SeerrClient, Int, SeerrSession) async throws -> (movies: [MediaItem], pageCount: Int)
     ) async throws -> MediaItemPage {
         let perPage = SeerrClient.moviesPerPage
@@ -265,7 +344,7 @@ extension MovieRequests {
         let onServer = Set(try await serverIDs.values)
         var movies = await released(Self.leavingOut(onServer, from: listed.movies, limit: .max))
         var asked = 1
-        while page < listed.pageCount, asked < covered || (movies.isEmpty && asked < covered + Self.pagesAhead) {
+        while page < listed.pageCount, asked < covered || (movies.count < minimum && asked < covered + Self.pagesAhead) {
             page += 1
             asked += 1
             listed = try await listPage(page, listing)

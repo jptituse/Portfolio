@@ -101,6 +101,76 @@ extension JellyfinServerClient {
         return (result.items ?? []).compactMap(MediaItem.init)
     }
 
+    /// The movies and shows the user marked as favorites, the most recently added first, up to `limit`,
+    /// as cards show them.
+    ///
+    /// - Throws: as `recentlyAdded(for:in:limit:)`.
+    public func favorites(for session: UserSession, limit: Int) async throws -> [MediaItem] {
+        var parameters = Paths.GetItemsParameters()
+        parameters.userID = session.user.id
+        parameters.includeItemTypes = [.movie, .series]
+        parameters.isRecursive = true
+        parameters.isFavorite = true
+        parameters.sortBy = [.dateCreated, .sortName]
+        parameters.sortOrder = [.descending, .ascending]
+        parameters.limit = limit
+        parameters.fields = Self.cardFields
+        parameters.enableImages = true
+        parameters.imageTypeLimit = 1
+        parameters.enableImageTypes = Self.cardImageTypes
+        parameters.enableUserData = true
+        let result = try await perform(.request) {
+            try await makeClient(url: session.server.url, accessToken: session.accessToken)
+                .send(Paths.getItems(parameters: parameters)).value
+        }
+        return (result.items ?? []).compactMap(MediaItem.init)
+    }
+
+    /// The user's collections, the most recently added first, up to `limit`: which, and their names,
+    /// without their artwork. Each collection's items are `itemsInReleaseOrder(ofCollection:for:limit:)`.
+    ///
+    /// - Throws: as `recentlyAdded(for:in:limit:)`.
+    public func collections(for session: UserSession, limit: Int) async throws -> [MediaItem] {
+        var parameters = Paths.GetItemsParameters()
+        parameters.userID = session.user.id
+        parameters.includeItemTypes = [.boxSet]
+        parameters.isRecursive = true
+        parameters.sortBy = [.dateCreated, .sortName]
+        parameters.sortOrder = [.descending, .ascending]
+        parameters.limit = limit
+        parameters.enableImages = false
+        parameters.enableUserData = false
+        parameters.enableTotalRecordCount = false
+        let result = try await perform(.request) {
+            try await makeClient(url: session.server.url, accessToken: session.accessToken)
+                .send(Paths.getItems(parameters: parameters)).value
+        }
+        return (result.items ?? []).compactMap(MediaItem.init)
+    }
+
+    /// The items in a collection the user can see, in the order they came out (by premiere date, then
+    /// year, then name), up to `limit`, as cards show them.
+    ///
+    /// - Throws: as `recentlyAdded(for:in:limit:)`.
+    public func itemsInReleaseOrder(ofCollection collectionID: MediaItem.ID, for session: UserSession, limit: Int) async throws -> [MediaItem] {
+        var parameters = Paths.GetItemsParameters()
+        parameters.userID = session.user.id
+        parameters.parentID = collectionID
+        parameters.sortBy = [.premiereDate, .productionYear, .sortName]
+        parameters.sortOrder = [.ascending, .ascending, .ascending]
+        parameters.limit = limit
+        parameters.fields = Self.cardFields
+        parameters.enableImages = true
+        parameters.imageTypeLimit = 1
+        parameters.enableImageTypes = Self.cardImageTypes
+        parameters.enableUserData = true
+        let result = try await perform(.request) {
+            try await makeClient(url: session.server.url, accessToken: session.accessToken)
+                .send(Paths.getItems(parameters: parameters)).value
+        }
+        return (result.items ?? []).compactMap(MediaItem.init)
+    }
+
     /// Items a user groups others in.
     public enum Grouping: Sendable {
         case collections

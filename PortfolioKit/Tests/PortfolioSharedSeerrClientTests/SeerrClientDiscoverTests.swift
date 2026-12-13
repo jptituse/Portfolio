@@ -160,6 +160,30 @@ struct SeerrClientDiscoverTests {
         #expect(query(of: try request(to: seerr, at: "discover/movies")) == ["page": "3", "sortBy": "popularity.desc"])
     }
 
+    @Test func listsTheMostPopularShowsAPageAtATimeLeavingOutThoseSeerrWouldntOffer() async throws {
+        let seerr = makeSeerr(movies: [movie(1, "Arrival", popularity: 99)])
+        var shows = (1...25).map { index in
+            var show = show(index, "Show \(index)", trendingRank: nil)
+            show.popularity = Double(index)
+            return show
+        }
+        shows[24].mediaStatus = 5
+        shows[23].mediaStatus = 6
+        shows[22].mediaStatus = 4
+        seerr.shows = shows
+        let session = try await signIn(to: seerr)
+
+        let first = try await client.popularShows(page: 1, session: session)
+        let second = try await client.popularShows(page: 2, session: session)
+
+        // Not the one on Seerr's server, nor the one blocklisted; the one partly there is offered.
+        #expect(first.shows.map(\.name) == ["Show 23"] + (6...22).reversed().map { "Show \($0)" })
+        #expect(first.shows.allSatisfy { !$0.isOnServer && $0.kind == .series })
+        #expect(second.shows.map(\.name) == ["Show 5", "Show 4", "Show 3", "Show 2", "Show 1"])
+        #expect(first.pageCount == 2)
+        #expect(query(of: try request(to: seerr, at: "discover/tv")) == ["page": "2", "sortBy": "popularity.desc"])
+    }
+
     @Test func listsAGenresMostPopularMoviesByItsTMDbID() async throws {
         let seerr = makeSeerr(movies: [
             movie(1, "Arrival", popularity: 5, genres: ["Science Fiction", "Drama"]),

@@ -183,9 +183,12 @@ struct HomeViewModelTopMoviesTests {
         let top = try #require(topMovies(in: home))
         #expect(top.items.map(\.name) == ["Arrival", "Heat"] + (1...8).map { "Extra \($0)" })
         // Only Seerr's out lately, all together, up to where those that need nothing asked make up ten
-        // (with Extra 10): Extra 9 too, though Extra 1 is enough, and not Extra 11.
+        // (with Extra 10): Extra 9 too, though Extra 1 is enough, and not Extra 11. Asked by the Top 10
+        // Movies, that is: Popular Movies to Request, further down, starts only once it has loaded, and
+        // asks about the popular movies out lately too.
+        let topMoviesRequests = server.requests.prefix { $0.url?.path != "/api/v1/discover/movies" }
         func detailsAsked(_ id: Int) -> Int {
-            server.requests.count { $0.url?.path == "/api/v1/movie/\(id)" }
+            topMoviesRequests.count { $0.url?.path == "/api/v1/movie/\(id)" }
         }
         #expect(detailsAsked(2) == 1)
         #expect(detailsAsked(100) == 1)

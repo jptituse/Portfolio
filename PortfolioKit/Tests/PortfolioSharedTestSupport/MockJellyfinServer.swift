@@ -41,6 +41,9 @@ public final class MockJellyfinServer: Sendable {
         public var primaryImageAspectRatio: Double?
         /// The library it's in, if any.
         public var libraryID: String?
+        /// The collections it's in (`BoxSet` items), by their identifiers: each lists it among its items,
+        /// as a library does (`parentId`).
+        public var collectionIDs: [String] = []
         public var genres: [String]
         public var runtimeMinutes: Int?
         /// How far the user has watched it, in minutes. Anything above zero puts it among the items to
@@ -729,16 +732,18 @@ public final class MockJellyfinServer: Sendable {
         let term = query.first { $0.name == "searchTerm" }?.value
         let people = query.filter { $0.name == "personIds" }.compactMap(\.value).flatMap { $0.split(separator: ",").map(String.init) }
         let isPlayed = query.first { $0.name == "isPlayed" }?.value.map { $0 == "true" }
+        let isFavorite = query.first { $0.name == "isFavorite" }?.value.map { $0 == "true" }
         let hasTmdbID = query.first { $0.name == "hasTmdbId" }?.value == "true"
         return items.filter { item in
             (ids.isEmpty || ids.contains(item.id))
                 && (!hasTmdbID || item.tmdbID != nil)
                 && (people.isEmpty || item.people.contains { people.contains($0.id) })
-                && (parent == nil || item.libraryID == parent)
+                && (parent.map { item.libraryID == $0 || item.collectionIDs.contains($0) } ?? true)
                 && (types.isEmpty || types.contains(item.type))
                 && (genres.isEmpty || item.genres.contains { genres.contains(Self.genreID($0)) })
                 && (genreNames.isEmpty || item.genres.contains { genreNames.contains($0) })
                 && (isPlayed.map { item.isPlayed == $0 } ?? true)
+                && (isFavorite.map { item.isFavorite == $0 } ?? true)
                 && (term.map { item.name.localizedCaseInsensitiveContains($0) } ?? true)
         }
     }
@@ -820,9 +825,11 @@ public final class MockJellyfinServer: Sendable {
     }
 
     /// A page of `/Items`: sorted by name, by when the user last played each (`DatePlayed`, most recent
-    /// first, then by name), by audience score (`CommunityRating`, highest first, then by name), or with
-    /// `DateCreated` (or `DateLastContentAdded`) first, in the order items were added, most recent first.
-    /// With the people, studios and files of each, if its fields ask for them.
+    /// first, then by name), by audience score (`CommunityRating`, highest first, then by name), by when
+    /// each came out (`PremiereDate`, earliest first, those without one first, as SQLite sorts nothing
+    /// first, then by year and name), or with `DateCreated` (or `DateLastContentAdded`) first, in the order
+    /// items were added, most recent first. With the people, studios and files of each, and each genre's
+    /// identifier (`GenreItems`), if its fields ask for them.
     private func itemsResponse(for request: URLRequest) -> [String: Any] {
         let query = request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }?.queryItems ?? []
         var matching = matchingItems(for: request)
@@ -834,6 +841,13 @@ public final class MockJellyfinServer: Sendable {
             matching.sort { ($0.lastPlayed ?? .distantPast, $1.name) > ($1.lastPlayed ?? .distantPast, $0.name) }
         case "CommunityRating":
             matching.sort { ($0.communityRating ?? -1, $1.name) > ($1.communityRating ?? -1, $0.name) }
+        case "PremiereDate":
+            matching.sort { first, second in
+                let firstDate = first.premiereDate ?? .distantPast
+                let secondDate = second.premiereDate ?? .distantPast
+                if firstDate != secondDate { return firstDate < secondDate }
+                return (first.productionYear ?? 0, first.name) < (second.productionYear ?? 0, second.name)
+            }
         default:
             break
         }
@@ -846,6 +860,7 @@ public final class MockJellyfinServer: Sendable {
             if fields.contains("People") { json["People"] = peopleJSON(item) }
             if fields.contains("Studios") { json["Studios"] = studiosJSON(item) }
             if fields.contains("MediaSources") { json["MediaSources"] = mediaSourcesJSON(item) }
+            if fields.contains("Genres") { json["GenreItems"] = item.genres.map { ["Name": $0, "Id": Self.genreID($0)] } }
             return json
         }
         return ["Items": json, "TotalRecordCount": matching.count, "StartIndex": start]
