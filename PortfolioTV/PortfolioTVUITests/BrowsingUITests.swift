@@ -193,6 +193,8 @@ final class BrowsingUITests: PortfolioUITestCase {
         press(.down)
         XCTAssertTrue(fullScreenDetail.waitForExistence(timeout: 5), "Down didn't expand the platter")
         XCTAssertTrue(app.staticTexts["Sample Movie 2"].exists)
+        // It can be marked watched, from among its actions.
+        XCTAssertTrue(fullScreenDetail.buttons["Mark as Watched"].exists, "The card can't be marked watched")
 
         // Information opens the item's page below the card. Every platter shows the actions too, so this
         // is the full-screen card's.

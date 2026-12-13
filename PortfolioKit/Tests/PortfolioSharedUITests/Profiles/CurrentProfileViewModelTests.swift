@@ -275,4 +275,94 @@ struct CurrentProfileViewModelTests {
         #expect(after.isFavorite)
         #expect(after.lastPlayed.map { $0 > .distantPast } == true)
     }
+
+    // MARK: Marking watched
+
+    @Test func marksAMovieWatchedAtOnceThenOnTheServer() async throws {
+        var arrival = MockJellyfinServer.Item(name: "Arrival")
+        arrival.runtimeMinutes = 116
+        arrival.watchedMinutes = 30
+        let mock = MockJellyfinServer(items: [arrival])
+        let profile = try await signedIn(to: mock)
+        let card = MediaCardViewModel(item: MediaItem(id: arrival.id, name: "Arrival", kind: .movie, runtime: .seconds(116 * 60), userData: UserData(playbackPosition: .seconds(30 * 60))), userDataUpdates: profile.userDataUpdates)
+        #expect(card.canMarkWatched)
+        #expect(!card.isWatched)
+        #expect(card.canResume)
+        mock.hold("/UserPlayedItems/\(arrival.id)")
+
+        let marking = Task { await profile.setWatched(true, card.item) }
+
+        // Shown at once, before the server has said.
+        await waitUntil { mock.heldRequests(for: "/UserPlayedItems/\(arrival.id)") == 1 }
+        #expect(card.isWatched)
+        #expect(!card.canResume)
+        mock.release("/UserPlayedItems/\(arrival.id)")
+        await marking.value
+        #expect(mock.items.first?.isPlayed == true)
+        #expect(card.isWatched)
+        #expect(profile.watchedMarks == 1)
+
+        await profile.setWatched(false, card.item)
+
+        #expect(mock.items.first?.isPlayed == false)
+        #expect(!card.isWatched)
+        #expect(!card.canResume)
+        #expect(mock.marksWatched.map(\.isWatched) == [true, false])
+        #expect(profile.watchedMarks == 2)
+    }
+
+    @Test func goesBackAsItWasIfTheServerCantMarkIt() async throws {
+        let mock = MockJellyfinServer(items: [MockJellyfinServer.Item(name: "Arrival")])
+        let profile = try await signedIn(to: mock)
+        // Not on the server: it answers 404.
+        let card = MediaCardViewModel(item: MediaItem(id: "gone", name: "Gone", kind: .movie), userDataUpdates: profile.userDataUpdates)
+
+        await profile.setWatched(true, card.item)
+
+        #expect(!card.isWatched)
+        #expect(profile.watchedMarks == 0)
+    }
+
+    @Test func markingAShowWatchedMarksItsEpisodesAndItsCardFollows() async throws {
+        let stick = MockJellyfinServer.Item(name: "Stick", type: "Series")
+        let mock = MockJellyfinServer(items: [
+            stick,
+            episode(1, of: stick, played: true, lastPlayed: 100),
+            episode(2, of: stick),
+            episode(3, of: stick),
+        ])
+        let profile = try await signedIn(to: mock)
+        let card = MediaCardViewModel(item: MediaItem(id: stick.id, name: "Stick", kind: .series), userDataUpdates: profile.userDataUpdates)
+        profile.prepareDetails(for: card)
+        await waitUntil { card.detailInfo.episodeLead != nil }
+        #expect(card.detailInfo.episodeLead == "S1, E2 · Episode 2")
+
+        await profile.setWatched(true, card.item)
+
+        #expect(card.isWatched)
+        let watched = mock.items.filter { $0.type == "Episode" }.map(\.isPlayed)
+        #expect(watched == [true, true, true])
+        // Every episode watched: Play starts the show over from its first.
+        let next = try #require(await profile.nextEpisode(ofShow: card.item))
+        #expect(next.episode.name == "Episode 1")
+
+        await profile.setWatched(false, card.item)
+
+        #expect(!card.isWatched)
+        let unwatched = mock.items.filter { $0.type == "Episode" }.map(\.isPlayed)
+        #expect(unwatched == [false, false, false])
+    }
+
+    @Test func nothingBeyondTheServerCanBeMarked() async throws {
+        let mock = MockJellyfinServer(items: [])
+        let profile = try await signedIn(to: mock)
+        let suggestion = MediaItem(id: "seerr-movie-3", name: "Contact", kind: .movie, tmdbID: 3, isOnServer: false)
+        let card = MediaCardViewModel(item: suggestion)
+
+        await profile.setWatched(true, suggestion)
+
+        #expect(!card.canMarkWatched)
+        #expect(mock.marksWatched.isEmpty)
+        #expect(!MediaCardViewModel(item: MediaItem(id: "c", name: "Collection", kind: .boxSet)).canMarkWatched)
+    }
 }

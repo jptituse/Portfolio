@@ -9,6 +9,30 @@ extension EnvironmentValues {
     @Entry var prepareDetails = PrepareDetailsAction()
     /// The open profile's own settings, such as its ratings.
     @Entry var profilePreferences: ProfilePreferences?
+    /// Marks an item watched or not on the open profile's server.
+    @Entry var markWatched = MarkWatchedAction()
+}
+
+/// Marks an item watched or not on the open profile's server (#84), showing it everywhere at once. It's
+/// equal for the same profile, so the views that read it don't update each time it's set.
+struct MarkWatchedAction: Equatable {
+    private let profile: CurrentProfileViewModel?
+
+    init(_ profile: CurrentProfileViewModel? = nil) {
+        self.profile = profile
+    }
+
+    /// Whether it can mark anything: not without a profile, as in previews and the sample rows.
+    var isAvailable: Bool { profile != nil }
+
+    @MainActor func callAsFunction(_ isWatched: Bool, _ item: MediaItem) {
+        guard let profile else { return }
+        Task { await profile.setWatched(isWatched, item) }
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.profile === rhs.profile
+    }
 }
 
 /// Builds, opens and lets go of full-screen cards' pages and people's, over the section, from the open

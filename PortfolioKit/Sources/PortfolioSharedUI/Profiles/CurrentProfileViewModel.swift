@@ -263,6 +263,52 @@ public final class CurrentProfileViewModel {
         )
     }
 
+    /// How many times the profile has marked something watched or not here: Home loads again as it
+    /// changes, so a movie marked watched leaves Continue Watching, and its rows that follow what's
+    /// watched are asked again.
+    public private(set) var watchedMarks = 0
+
+    /// Marks `item` watched, or not, on the profile's server (#84), and shows it everywhere at once: its
+    /// cards and pages read `userDataUpdates`, filled as it's asked, before the server has said, then
+    /// with the server's own word. Marking a show marks every episode, and an episode or a show moves
+    /// the show's cards on to the episode Play plays now. If the server can't mark it, it goes back to
+    /// as it was. Nothing beyond the server is marked.
+    public func setWatched(_ isWatched: Bool, _ item: MediaItem) async {
+        guard item.isOnServer, let session = sessionManager.state.session else { return }
+        let show = item.kind == .series ? item.id : item.episode?.seriesID
+        // The item, and a show's episodes known here, as they'll be.
+        let marked = [item] + (item.kind == .series ? knownEpisodes[item.id] ?? [] : [])
+        let previous = marked.map { ($0.id, userDataUpdates.userData(for: $0)) }
+        let asOf = Date.now
+        for (id, before) in previous {
+            let after = UserData(
+                isPlayed: isWatched,
+                isFavorite: before.isFavorite,
+                playCount: isWatched ? max(1, before.playCount) : 0,
+                lastPlayed: isWatched ? asOf : nil
+            )
+            userDataUpdates.update(after, for: id, asOf: asOf)
+        }
+        if let show { showNextEpisodes(ofShow: show) }
+        do {
+            let userData = try await client.setWatched(isWatched, item, session: session)
+            userDataUpdates.update(userData, for: item.id, asOf: .now)
+        } catch {
+            for (id, before) in previous { userDataUpdates.update(before, for: id, asOf: .now) }
+            if let show { showNextEpisodes(ofShow: show) }
+            return
+        }
+        // The show's episodes as the server has them now, asked afresh.
+        if let show {
+            episodes[show] = nil
+            if let fresh = try? await episodes(ofShow: show) {
+                for episode in fresh { userDataUpdates.update(episode.userData, for: episode.id, asOf: .now) }
+            }
+            showNextEpisodes(ofShow: show)
+        }
+        watchedMarks += 1
+    }
+
     /// Describes the next of a show's `episodes` on its `card`, with what's been played here since.
     private func showNextEpisode(on card: MediaCardViewModel, of episodes: [MediaItem]) {
         guard card.item.kind == .series,

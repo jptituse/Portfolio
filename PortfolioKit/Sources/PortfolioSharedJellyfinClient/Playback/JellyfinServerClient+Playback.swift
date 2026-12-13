@@ -139,6 +139,21 @@ extension JellyfinServerClient {
         return UserData(data)
     }
 
+    /// Marks `item` watched, or not, for the user, as Jellyfin's own apps do: `POST /UserPlayedItems/{id}`
+    /// with the date played, or `DELETE` it, which also clears where they got to. For a show or a season,
+    /// the server marks every episode in it. Returns the user's state for it as the server has it now.
+    ///
+    /// - Throws: as `userData(for:session:)`.
+    public func setWatched(_ isWatched: Bool, _ item: MediaItem, session: UserSession) async throws -> UserData {
+        let data = try await perform(.request) {
+            let client = makeClient(url: session.server.url, accessToken: session.accessToken)
+            return isWatched
+                ? try await client.send(Paths.markPlayedItem(itemID: item.id, userID: session.user.id, datePlayed: .now)).value
+                : try await client.send(Paths.markUnplayedItem(itemID: item.id, userID: session.user.id)).value
+        }
+        return UserData(data)
+    }
+
     /// Tells the server `item` stopped playing at `position`, so it saves where the user got to, and
     /// marks it watched if that's near enough the end. It also stops any stream it was making.
     ///

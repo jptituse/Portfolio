@@ -244,7 +244,8 @@ public final class MediaDetailViewModel: Identifiable {
     public static func startingEpisode(of item: MediaItem, in episodes: [MediaItem], userData: (MediaItem) -> UserData) -> MediaItem? {
         if item.kind == .episode, let own = episodes.first(where: { $0.id == item.id }) { return own }
         let played = episodes.indices.compactMap { index in userData(episodes[index]).lastPlayed.map { (index, $0) } }
-        if let (last, _) = played.max(by: { $0.1 < $1.1 }) {
+        // Ties go to the later episode: marking a show watched stamps every episode alike.
+        if let (last, _) = played.max(by: { ($0.1, $0.0) < ($1.1, $1.0) }) {
             if !userData(episodes[last]).isPlayed { return episodes[last] }
             if last + 1 < episodes.count { return episodes[last + 1] }
         }
