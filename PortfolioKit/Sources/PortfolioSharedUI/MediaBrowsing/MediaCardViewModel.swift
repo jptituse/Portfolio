@@ -12,8 +12,14 @@ public final class MediaCardViewModel {
         didSet {
             detailInfo.update(with: item)
             detailInfo.logoURL = logoArtworkURL
+            // Given the show as loaded again, as Home does as the player closes, its card still describes
+            // its next episode: the show's own overview took its place.
+            if let nextEpisode { describe(nextEpisode) }
         }
     }
+    /// A show's next episode, the one Play plays, once it's known (`show(nextEpisode:)`): its card
+    /// describes it, and Play says how far into it the user is and how much is left.
+    public private(set) var nextEpisode: MediaItem?
     /// The card's own layer while its hierarchy is in `.preview`. Setting a previewed card to `.root`
     /// expands it to fill the screen. A card that's `.root` already while its hierarchy enters
     /// `.preview` goes straight from poster to full screen, skipping the platter.
@@ -284,18 +290,43 @@ public final class MediaCardViewModel {
     }
 
     var userData: UserData {
+        userData(of: item)
+    }
+
+    private func userData(of item: MediaItem) -> UserData {
         userDataUpdates?.userData(for: item) ?? item.userData
     }
 
-    /// How far into the item the user is, from 0 to 1, or nil if they haven't started it.
+    /// What Play plays: the item, or a show's next episode, once it's known.
+    private var played: MediaItem {
+        nextEpisode ?? item
+    }
+
+    /// Describes `episode`, its show's next, on a show's card, the one Play plays, and has Play say how far
+    /// into it the user is. It stays as the card is given the show again.
+    func show(nextEpisode episode: MediaItem) {
+        guard item.kind == .series else { return }
+        nextEpisode = episode
+        describe(episode)
+    }
+
+    private func describe(_ nextEpisode: MediaItem) {
+        detailInfo.update(nextEpisode: nextEpisode, isWatched: userData(of: nextEpisode).isPlayed)
+    }
+
+    /// How far into the item, or a show's next episode, the user is, from 0 to 1, or nil if they haven't
+    /// started it.
     public var progress: Double? {
-        guard let runtime = item.runtime, runtime > .zero, userData.canResume else { return nil }
+        let played = played
+        let userData = userData(of: played)
+        guard let runtime = played.runtime, runtime > .zero, userData.canResume else { return nil }
         return min(1, userData.playbackPosition / runtime)
     }
 
-    /// Whether Play resumes where the user left off, with a separate way to start from the beginning.
+    /// Whether Play resumes where the user left off, in the item or a show's next episode, with a separate
+    /// way to start from the beginning.
     public var canResume: Bool {
-        userData.canResume
+        userData(of: played).canResume
     }
 
     /// "Resume" while there's somewhere to resume from, else "Play".
@@ -322,11 +353,12 @@ public final class MediaCardViewModel {
         timeRemainingLabel.map { String(localized: "\($0) left") }
     }
 
-    /// "23m", or "1h 12m": the time left on its own, as the resume button shows it, or nil if the
-    /// item's length isn't known.
+    /// "23m", or "1h 12m": the time left on its own, in the item or a show's next episode, as the resume
+    /// button shows it, or nil if its length isn't known.
     public var timeRemainingLabel: String? {
-        guard let runtime = item.runtime, runtime > .zero else { return nil }
-        let left = max(.zero, runtime - userData.playbackPosition)
+        let played = played
+        guard let runtime = played.runtime, runtime > .zero else { return nil }
+        let left = max(.zero, runtime - userData(of: played).playbackPosition)
         // Rounded up, so nearly done still reads as a minute left rather than none.
         let minutes = Int((left / .seconds(60)).rounded(.up))
         return Duration.seconds(minutes * 60).formatted(.units(allowed: [.hours, .minutes], width: .narrow))

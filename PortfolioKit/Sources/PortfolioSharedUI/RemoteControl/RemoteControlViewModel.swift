@@ -277,13 +277,14 @@ public final class RemoteControlViewModel {
     }
 
     /// Asks to play the first of `itemIDs` from `position`, or the beginning, once the server has said
-    /// what it is. One the server doesn't have, or won't show the profile, plays nothing.
+    /// what it is: a show, its next episode, resuming it if the profile is partway through, as Play on its
+    /// card does. One the server doesn't have, or won't show the profile, plays nothing.
     private func play(_ itemIDs: [MediaItem.ID], from position: Duration?) {
         guard let first = itemIDs.first else { return }
         finding?.cancel()
         finding = Task { [weak self, findItems] in
             guard let item = try? await findItems([first]).first, !Task.isCancelled, let self, !hasEnded else { return }
-            playRequest = PlayRequest(item: item, start: position.map(PlaybackStart.at) ?? .beginning)
+            playRequest = PlayRequest(item: item, start: position.map(PlaybackStart.at) ?? (item.kind == .series ? .resuming : .beginning))
         }
     }
 

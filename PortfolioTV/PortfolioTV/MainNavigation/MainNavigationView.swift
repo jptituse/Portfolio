@@ -315,7 +315,8 @@ struct MainNavigationView: View {
 
     /// Plays `item` full screen, from the profile's server, from the beginning or resuming. A show plays
     /// its next episode (`CurrentProfileViewModel.nextEpisode(ofShow:)`), once the server has said which,
-    /// resuming it if the user is partway through. `showDetails`, if given, shows its detail view behind
+    /// resuming it if the user is partway through, unless it's to start from the beginning, as its card's
+    /// Start from the Beginning does while that episode is partway through. `showDetails`, if given, shows its detail view behind
     /// the player as it closes. A movie beyond the server, which Seerr suggested, doesn't play from it,
     /// and nothing offers to play one.
     private func play(_ item: MediaItem, from start: PlaybackStart, showDetails: (() -> Void)?) {
@@ -329,7 +330,7 @@ struct MainNavigationView: View {
         Task {
             let next = await currentProfile.nextEpisode(ofShow: item)
             isFindingEpisode = false
-            if let next { present(next.episode, from: next.start, showDetails: showDetails) }
+            if let next { present(next.episode, from: start == .beginning ? .beginning : next.start, showDetails: showDetails) }
         }
     }
 

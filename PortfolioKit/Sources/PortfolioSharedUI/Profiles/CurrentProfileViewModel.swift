@@ -267,7 +267,7 @@ public final class CurrentProfileViewModel {
     private func showNextEpisode(on card: MediaCardViewModel, of episodes: [MediaItem]) {
         guard card.item.kind == .series,
               let next = MediaDetailViewModel.startingEpisode(of: card.item, in: episodes, userData: userDataUpdates.userData(for:)) else { return }
-        card.detailInfo.update(nextEpisode: next, isWatched: userDataUpdates.userData(for: next).isPlayed)
+        card.show(nextEpisode: next)
     }
 
     /// Once an episode of `show` has played, its show's cards describe the next one.
@@ -387,6 +387,21 @@ public final class CurrentProfileViewModel {
     /// Resuming starts where the server says the user got to when Play is pressed, wherever they
     /// played it, or else where this app last knew. The server hears when it starts, where it is as it
     /// plays and where it stops; a report that fails changes nothing on screen. Once it has stopped,
+    /// The user's state for `item` once they stopped playing it at `position`, as a Jellyfin server
+    /// saves it (`MinResumePct`, `MaxResumePct`): nothing to resume in its first 5%, and watched past
+    /// 90%, played just now. It stands until the server's own word comes.
+    nonisolated static func userData(of item: MediaItem, stoppedAt position: Duration, after previous: UserData) -> UserData {
+        let share = item.runtime.map { $0 > .zero ? position / $0 : 0 } ?? 0
+        let isFinished = share > 0.9
+        return UserData(
+            isPlayed: previous.isPlayed || isFinished,
+            isFavorite: previous.isFavorite,
+            playbackPosition: isFinished || share < 0.05 ? .zero : position,
+            playCount: previous.playCount + (isFinished ? 1 : 0),
+            lastPlayed: .now
+        )
+    }
+
     /// `userDataUpdates` has the server's word on where the user got to.
     /// Where it plays from was found already if it was prepared; if that failed, it's asked again.
     /// Its info panel shows the item, and its cast and format once the server has said, asked once
@@ -447,6 +462,12 @@ public final class CurrentProfileViewModel {
             },
             reportStopped: { [weak self, client, userDataUpdates] source, position in
                 guard let session else { return }
+                // Where it stopped, at once, so the detail view Back lands on shows it as the player
+                // fades, rather than once the server has answered twice.
+                userDataUpdates.update(Self.userData(of: item, stoppedAt: position, after: userDataUpdates.userData(for: item)), for: item.id)
+                // Its show's cards describe the episode Play plays now, and how much of it is left, at
+                // once too.
+                if let show = item.episode?.seriesID { self?.showNextEpisodes(ofShow: show) }
                 try? await client.reportPlaybackStopped(of: item, from: source, at: position, session: session)
                 // What the server made of it, such as whether it's watched now, for the cards to show.
                 if let userData = try? await client.userData(for: item, session: session) {
