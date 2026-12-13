@@ -204,8 +204,9 @@ struct MediaDetailActionsView<Focus: Hashable, Trailing: View>: View {
         case .information: true
         case .rating: profilePreferences != nil
         case .startFromBeginning: onPlay != nil && card.canResume
-        // Only a movie beyond the server has it (`MovieRequestActionsView`).
-        case .request: false
+        // Only a movie beyond the server has it (`MovieRequestActionsView`), and only a request in
+        // Requests these (`MediaRequestReviewActionsView`).
+        case .request, .approve, .decline: false
         }
     }
 
@@ -303,6 +304,10 @@ enum MediaDetailAction: Hashable {
     /// Request, in Play's place, on the full-screen card and page of a movie beyond the server
     /// (`MovieRequestActionsView`).
     case request
+    /// Approve and Decline, in Play's place, on a request's full-screen card and page
+    /// (`MediaRequestReviewActionsView`).
+    case approve
+    case decline
 }
 
 extension MediaDetailActionsView where Trailing == EmptyView {

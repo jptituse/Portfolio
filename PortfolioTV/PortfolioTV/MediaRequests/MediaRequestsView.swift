@@ -7,7 +7,8 @@ import SwiftUI
 /// first, each a poster with what it asks for, the seasons of a show, who asked and when, and, where the
 /// filter doesn't say, where it has got to. The grid follows focus once it rests on a filter, and loads
 /// more as it's scrolled. Selecting a poster grows it straight into the request's card, as a library's
-/// does, with Approve and Decline (`MediaRequestReviewView`), and Back shrinks it back onto the poster;
+/// does, with Approve and Decline (`MediaRequestReviewView`), the page a title beyond the server has
+/// below it, and Back shrinks it back onto the poster;
 /// one that has left the filter then goes from it, focus moving to the poster that took its place. Back
 /// from a poster goes to the filters. Requests loads again each time it's shown, and as the app comes
 /// back from the background, the grid waiting while a card is open over it.
@@ -56,7 +57,7 @@ struct MediaRequestsView: View {
                         .onAppear {
                             expansion.grow { [focus = $focus] in
                                 // Once the actions are on screen: Approve, or Decline once it's declined.
-                                Task { @MainActor in focus.wrappedValue = review.showsApprove ? .approve : .decline }
+                                Task { @MainActor in focus.wrappedValue = .actions }
                             }
                         }
                 }
@@ -85,7 +86,7 @@ struct MediaRequestsView: View {
                 // Once focus rests there, the backdrop follows, with the art the poster has loaded to grow
                 // into.
                 backdrop.focusMoved(toArtworkAt: viewModel.card(for: request).landscapeArtworkURL)
-            case .approve, .decline, nil:
+            case .actions, nil:
                 break
             }
         }

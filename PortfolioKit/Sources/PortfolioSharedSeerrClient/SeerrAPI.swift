@@ -270,8 +270,19 @@ enum SeerrAPI {
         /// When it was made, as ISO 8601 with milliseconds: "2020-09-12T10:00:27.000Z".
         let createdAt: String?
         let requestedBy: User?
+        /// Who last approved or declined it, if anyone has.
+        let modifiedBy: User?
         /// For a show, the seasons asked for. The spec leaves it out; Seerr's server sends it.
         let seasons: [SeasonRequest]?
+        /// Where it's sent once approved, as asked: the Radarr or Sonarr server, its quality profile,
+        /// root folder and, for a show, language profile. Nil where the request didn't name them, so
+        /// Seerr uses the server's defaults as it sends it on.
+        let serverId: Int?
+        let profileId: Int?
+        let rootFolder: String?
+        let languageProfileId: Int?
+        /// The Radarr or Sonarr tags it carries, which Seerr sends on with it.
+        let tags: [Int]?
 
         static let pending = 1
         static let approved = 2
@@ -368,6 +379,20 @@ enum SeerrAPI {
             let path: String
             let freeSpace: Int64?
         }
+    }
+
+    /// `PUT /request/{requestId}`'s body, as Seerr's own request window sends it (`updateRequest` in
+    /// `MovieRequestModal.tsx` and `TvRequestModal.tsx`, at v3.5.2): Seerr sets the server, profile,
+    /// folder, tags and, for a show, language profile to what's sent (`server/routes/request.ts`), and a
+    /// show's seasons must be there. What's nil is left out.
+    struct RequestEdit: Encodable {
+        let mediaType: String
+        let serverId: Int?
+        let profileId: Int?
+        let rootFolder: String?
+        let languageProfileId: Int?
+        let tags: [Int]?
+        let seasons: [Int]?
     }
 
     /// What Seerr sends with a failure: `message` from its error handler, or `error` from the check that

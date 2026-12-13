@@ -18,6 +18,12 @@ public struct MediaRequest: Hashable, Sendable, Identifiable {
     public let seasons: [Int]
     /// Whether it asks for a 4K version, which the service keeps apart from the rest.
     public let is4K: Bool
+    /// Who approved or declined it, by their name on the service, if known.
+    public let decidedBy: String?
+    /// Where it's sent once approved, as asked: the downloader's server, quality profile, folder and,
+    /// for a show, language profile, by the service's identifiers. Each nil where it wasn't asked, so the
+    /// service's defaults apply.
+    public let destination: Destination
 
     public init(
         id: String,
@@ -26,7 +32,9 @@ public struct MediaRequest: Hashable, Sendable, Identifiable {
         requestedBy: String? = nil,
         requestedAt: Date? = nil,
         seasons: [Int] = [],
-        is4K: Bool = false
+        is4K: Bool = false,
+        decidedBy: String? = nil,
+        destination: Destination = Destination()
     ) {
         self.id = id
         self.status = status
@@ -35,11 +43,52 @@ public struct MediaRequest: Hashable, Sendable, Identifiable {
         self.requestedAt = requestedAt
         self.seasons = seasons
         self.is4K = is4K
+        self.decidedBy = decidedBy
+        self.destination = destination
     }
 
     /// The same request, now at `status`, such as once someone has approved it.
     public func with(status: Status) -> MediaRequest {
-        MediaRequest(id: id, status: status, item: item, requestedBy: requestedBy, requestedAt: requestedAt, seasons: seasons, is4K: is4K)
+        with(status: status, destination: destination)
+    }
+
+    /// The same request, going to `destination` once approved.
+    public func with(destination: Destination) -> MediaRequest {
+        with(status: status, destination: destination)
+    }
+
+    private func with(status: Status, destination: Destination) -> MediaRequest {
+        MediaRequest(
+            id: id,
+            status: status,
+            item: item,
+            requestedBy: requestedBy,
+            requestedAt: requestedAt,
+            seasons: seasons,
+            is4K: is4K,
+            decidedBy: decidedBy,
+            destination: destination
+        )
+    }
+
+    /// Where a request is sent once approved, by the request service's identifiers: the downloader's
+    /// server (a Radarr or Sonarr, for Seerr), its quality profile, the folder it's saved in, and for a
+    /// show, its language profile. Nil for each the request didn't name, which the service's defaults fill.
+    public struct Destination: Hashable, Sendable {
+        public let serverID: Int?
+        public let qualityProfileID: Int?
+        public let rootFolder: String?
+        public let languageProfileID: Int?
+        /// The downloader's tags it carries, by their identifiers, which editing it keeps as they are.
+        public let tags: [Int]?
+
+        public init(serverID: Int? = nil, qualityProfileID: Int? = nil, rootFolder: String? = nil, languageProfileID: Int? = nil, tags: [Int]? = nil) {
+            self.serverID = serverID
+            self.qualityProfileID = qualityProfileID
+            self.rootFolder = rootFolder
+            self.languageProfileID = languageProfileID
+            self.tags = tags
+        }
     }
 
     /// Where asking for something has got to, as the request service has it.

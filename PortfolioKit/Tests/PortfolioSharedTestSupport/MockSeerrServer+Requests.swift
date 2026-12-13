@@ -81,8 +81,29 @@ extension MockSeerrServer {
     ///
     /// - Returns: its ID.
     @discardableResult
-    public func addRequest(forMovie tmdbID: Int, by user: String, status: Int = 1, is4k: Bool = false, at createdAt: Date) -> Int {
-        add(MovieRequest(id: 0, tmdbID: tmdbID, requestedBy: user, status: status, is4k: is4k, createdAt: createdAt))
+    public func addRequest(
+        forMovie tmdbID: Int,
+        by user: String,
+        status: Int = 1,
+        is4k: Bool = false,
+        serverID: Int? = nil,
+        profileID: Int? = nil,
+        rootFolder: String? = nil,
+        tags: [Int]? = nil,
+        at createdAt: Date
+    ) -> Int {
+        add(MovieRequest(
+            id: 0,
+            tmdbID: tmdbID,
+            requestedBy: user,
+            status: status,
+            is4k: is4k,
+            serverID: serverID,
+            profileID: profileID,
+            rootFolder: rootFolder,
+            tags: tags,
+            createdAt: createdAt
+        ))
     }
 
     /// Adds a request for a show's seasons, as someone asking in Seerr's own app makes one.
@@ -104,9 +125,15 @@ extension MockSeerrServer {
                 requestedBy: request.requestedBy,
                 status: request.status,
                 is4k: request.is4k,
+                serverID: request.serverID,
+                profileID: request.profileID,
+                rootFolder: request.rootFolder,
+                languageProfileID: request.languageProfileID,
+                tags: request.tags,
                 mediaType: request.mediaType,
                 seasons: request.seasons,
-                createdAt: request.createdAt
+                createdAt: request.createdAt,
+                modifiedBy: request.modifiedBy
             )
             requests.append(made)
             return made.id
@@ -184,11 +211,62 @@ extension MockSeerrServer {
             return Response(status: 404, json: ["message": "Request not found."])
         case .failure(.notPending):
             return Response(status: 409, json: ["message": "Only pending requests can be approved or declined."])
+        case .failure(.notAllowed), .failure(.missingSeasons):
+            return Response(status: 400, json: ["message": "Unable to decide."])
+        }
+    }
+
+    /// The bodies of the edits made (`PUT /request/{id}`), in order, as they were sent.
+    public var requestEdits: [[String: Any]] {
+        requestEditStore.withLock { $0 }.compactMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+    }
+
+    /// `PUT /request/{id}`, as Seerr's server takes it: from someone who manages requests, or whoever
+    /// asked (for a movie, only with Advanced Requests), only while it's pending (409 after), setting the
+    /// server, profile, folder and tags, and a show's language profile, to what's sent, nil where it's
+    /// left out, and a show's seasons, which must be there.
+    func editRequest(_ id: String, _ request: URLRequest, by user: String) -> Response {
+        let data = request.bodyData
+        if let data { requestEditStore.withLock { $0.append(data) } }
+        guard let body = data.flatMap({ try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }) else {
+            return Response(status: 500, json: ["message": "Unable to edit."])
+        }
+        let permissions = permissionStore.withLock { $0[user] } ?? Self.requestPermission
+        let outcome: Result<MovieRequest, MovieRequestFailure> = requestStore.withLock { requests in
+            guard let index = requests.firstIndex(where: { String($0.id) == id }) else { return .failure(.notFound) }
+            let mayEdit = canManageRequests(user)
+                || requests[index].requestedBy == user && (requests[index].mediaType == "tv" || permissions & Self.requestAdvancedPermission != 0)
+            guard mayEdit else { return .failure(.notAllowed) }
+            guard requests[index].status == 1 else { return .failure(.notPending) }
+            if requests[index].mediaType == "tv" {
+                guard let seasons = body["seasons"] as? [Int], !seasons.isEmpty else { return .failure(.missingSeasons) }
+                requests[index].seasons = seasons
+                requests[index].languageProfileID = body["languageProfileId"] as? Int
+            }
+            requests[index].serverID = body["serverId"] as? Int
+            requests[index].profileID = body["profileId"] as? Int
+            requests[index].rootFolder = body["rootFolder"] as? String
+            requests[index].tags = body["tags"] as? [Int]
+            return .success(requests[index])
+        }
+        switch outcome {
+        case .success(let edited):
+            return Response(status: 200, json: requestJSON(edited))
+        case .failure(.notFound):
+            return Response(status: 404, json: ["message": "Request not found."])
+        case .failure(.notAllowed):
+            return Response(status: 403, json: ["message": "You do not have permission to modify this request."])
+        case .failure(.notPending):
+            return Response(status: 409, json: ["message": "Only pending requests can be modified."])
+        case .failure(.missingSeasons):
+            return Response(status: 400, json: ["message": "Missing seasons. If you want to cancel a series request, use the DELETE method."])
         }
     }
 
     private enum MovieRequestFailure: Error {
         case notFound
         case notPending
+        case notAllowed
+        case missingSeasons
     }
 }

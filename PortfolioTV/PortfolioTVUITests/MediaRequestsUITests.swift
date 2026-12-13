@@ -56,8 +56,29 @@ final class MediaRequestsUITests: PortfolioUITestCase {
         XCTAssertTrue(waitForFocus(approve), "Approve didn't take focus")
         XCTAssertTrue(decline.exists)
 
+        // Approve opens where it goes, on Approve at the panel's bottom, starting on what it asked for.
         press(.select)
+        XCTAssertTrue(requestOptions.waitForExistence(timeout: 5), "Approve didn't open where it goes")
+        XCTAssertTrue(waitForFocus(optionsRequest), "Focus didn't move into the panel, on Approve")
+        XCTAssertEqual(optionsRequest.label, "Approve")
+        let profile = optionsRow("Quality Profile")
+        XCTAssertTrue(profile.label.contains("Ultra-HD"), "Quality Profile didn't start on the one asked for: \(profile.label)")
+
+        // Another quality profile, then Approve.
+        focus(profile, moving: .up)
+        press(.select)
+        XCTAssertTrue(waitForFocus(optionsRow("Ultra-HD")), "The profiles didn't open on the one chosen")
+        focus(optionsRow("HD-1080p"), moving: .up)
+        press(.select)
+        XCTAssertTrue(waitForFocus(optionsRow("Quality Profile")), "Choosing a profile didn't go back to Quality Profile")
+        XCTAssertTrue(optionsRow("Quality Profile").label.contains("HD-1080p"), "Quality Profile doesn't say what's chosen")
+        focus(optionsRequest, moving: .down)
+        press(.select)
+        XCTAssertTrue(requestOptions.waitForNonExistence(timeout: 5), "Approving didn't close the panel")
         XCTAssertTrue(waitForLabel(of: approve, toBe: "Approved"), "Approve didn't say it was approved")
+        // Its details say the profile it was approved with.
+        let asked = app.descendants(matching: .any).matching(identifier: "detail.request").firstMatch
+        XCTAssertTrue(asked.label.contains("HD-1080p"), "The card's details don't say the profile chosen: \(asked.label)")
         XCTAssertTrue(decline.waitForNonExistence(timeout: 5), "Decline stayed once it was approved")
         XCTAssertTrue(approve.hasFocus, "Approve lost focus")
 
@@ -73,6 +94,45 @@ final class MediaRequestsUITests: PortfolioUITestCase {
         XCTAssertTrue(requestPoster("Sample Requested Movie 1").waitForExistence(timeout: 5), "Approved didn't list it")
         XCTAssertTrue(requestPoster("Sample Approved Movie").exists)
         XCTAssertTrue(filter("Approved").isSelected)
+    }
+
+    @MainActor
+    func testARequestsCardSaysWhoAskedAndGoesOnToItsPageWithApproveAtItsTop() throws {
+        openRequests()
+
+        press(.select)
+        XCTAssertTrue(waitForFocus(approve), "Approve didn't take focus")
+        // Its details say who asked, and the quality profile it gets once approved, not where it's sent.
+        let asked = app.descendants(matching: .any).matching(identifier: "detail.request").firstMatch
+        XCTAssertTrue(asked.waitForExistence(timeout: 5), "The card doesn't say who asked for it")
+        XCTAssertTrue(asked.label.contains("Requested by"), "The card's request details read \(asked.label)")
+        let profile = NSPredicate(format: "label CONTAINS %@", "Quality Profile")
+        XCTAssertTrue(XCTWaiter().wait(for: [expectation(for: profile, evaluatedWith: asked)], timeout: 5) == .completed, "The card doesn't say the quality profile it gets")
+        XCTAssertFalse(asked.label.contains("Sent To"), "The card still says where it's sent")
+
+        // Down goes on to its page, as from a title beyond the server's card, with Approve at its top.
+        XCTAssertFalse(detailPage.exists, "Its page showed with its card")
+        press(.down)
+        XCTAssertTrue(detailPage.waitForExistence(timeout: 5), "Down didn't open its page")
+        XCTAssertFalse(focusedAction("Approve").exists, "Down didn't go on into the page")
+        press(.menu)
+        XCTAssertTrue(detailPage.waitForNonExistence(timeout: 5), "Back didn't go back up to the card")
+        XCTAssertTrue(focusedAction("Approve").waitForExistence(timeout: 5), "Back didn't land on Approve")
+
+        // Information opens it at its facts; Back goes back up to the card, onto its first action, as
+        // from a title beyond the server's page.
+        press(.right)
+        press(.right)
+        XCTAssertTrue(focusedAction("Information").waitForExistence(timeout: 3), "Right didn't reach Information")
+        press(.select)
+        XCTAssertTrue(detailPage.waitForExistence(timeout: 5), "Information didn't open its page")
+        press(.menu)
+        XCTAssertTrue(detailPage.waitForNonExistence(timeout: 5), "Back didn't go back up to the card")
+        XCTAssertTrue(focusedAction("Approve").waitForExistence(timeout: 5), "Back didn't land on Approve")
+
+        press(.menu)
+        XCTAssertTrue(approve.waitForNonExistence(timeout: 5), "Back didn't close the card")
+        XCTAssertTrue(waitForFocus(requestPoster("Sample Requested Movie 1")), "Back didn't land on the request")
     }
 
     @MainActor
