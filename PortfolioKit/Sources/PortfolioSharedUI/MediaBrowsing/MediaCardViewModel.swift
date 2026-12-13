@@ -54,6 +54,9 @@ public final class MediaCardViewModel {
     }
     /// Whether the card shows how far along the item is, as in Continue Watching.
     public var showsProgress = false
+    /// Its place in a ranking, such as today's Top 10, from 1, which its poster shows in its top-leading
+    /// corner. Nil outside one.
+    public var rank: Int?
     /// The logo TMDb has for an item beyond the server, which the request service's answers leave out:
     /// its path, once it's known and the card isn't moving.
     private var foundLogo: String? {
@@ -92,6 +95,24 @@ public final class MediaCardViewModel {
 
     /// The title shown on the poster.
     var title: String { item.name }
+
+    /// What its poster's button says to accessibility: the item's name, after its place in a ranking
+    /// ("Number 3, Dune"), which the poster draws.
+    public var posterLabel: String {
+        guard let rank else { return item.name }
+        return String(localized: "Number \(rank), \(item.name)")
+    }
+
+    /// Its place in a ranking, as its poster draws it.
+    var rankLabel: String? {
+        rank.map { $0.formatted() }
+    }
+
+    /// Whether its place in a ranking shows: on a poster, while the labels are showing, so it stays out
+    /// of the motion as the card grows out of its poster and lands back on it.
+    func showsRank(in layer: ViewState) -> Bool {
+        rank != nil && form(in: layer) == .poster && showsLabels
+    }
 
     /// The poster's shape, width over height: the item's own, so a 16:9 poster is drawn 16:9, else a
     /// movie poster's. Shapes far from any poster's are kept within reason.

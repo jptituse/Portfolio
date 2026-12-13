@@ -213,9 +213,10 @@ final class MediaBrowsingViewModel {
             // from it on every frame, and they'd start from the smaller, resting poster.
             group.startsLifted = false
             // The cards have grown: now focus can move to the open one, and the details can appear.
-            // Only now does the poster under the open card widen, so closing lands on a wide poster.
-            // Widening it first would switch the card to its landscape art at once, with no fade.
-            group.extendHighlightedPoster()
+            // Only now does the poster under the open card widen, so closing lands on a wide poster,
+            // if it fits where it is. Widening it first would switch the card to its landscape art at
+            // once, with no fade.
+            group.extendHighlightedPosterInPlace()
             group.focusIsOnCards = true
             // A card that went straight to full screen gives focus to its actions.
             moveFocus(focus, to: group.highlightedCard?.viewState == .root ? .detail(item) : .platter(item))

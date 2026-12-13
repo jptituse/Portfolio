@@ -57,8 +57,7 @@ struct LibraryGridView: View {
                     } label: {
                         MediaCardView(viewModel: viewModel.card(for: item))
                             .frame(width: size.width, height: size.height)
-                            .contentShape(.hoverEffect, .rect(cornerRadius: MediaCardView.Metrics.posterCornerRadius))
-                            .hoverEffect(.highlight)
+                            .posterLift(size: size)
                             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
                                 expansion.posterMoved(item.id, to: frame)
                             }

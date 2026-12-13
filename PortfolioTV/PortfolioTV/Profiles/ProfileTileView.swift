@@ -74,9 +74,14 @@ extension ProfileTileView {
         static var width: CGFloat { 300 }
         static var spacing: CGFloat { 28 }
         static var textSpacing: CGFloat { 6 }
-        static var focusedScale: CGFloat { 1.12 }
+        /// How much the picture grows with focus: by a quarter, about twice what it grew by before (12%),
+        /// so the profile focus is on stands out more (the owner's ask: "make the selected profile even
+        /// larger"). Within the tile's width, it stays clear of its neighbors.
+        static var focusedScale: CGFloat { 1.25 }
         static var pressedScale: CGFloat { 0.96 }
-        static var focusedTextOffset: CGFloat { 14 }
+        /// How far the name moves down with focus: past the picture's grown bottom edge, as far as it
+        /// grows downward, and a point more.
+        static var focusedTextOffset: CGFloat { pictureSize * (focusedScale - 1) / 2 + 1 }
         static var shadowOpacity: Double { 0.45 }
         static var shadowRadius: CGFloat { 24 }
         static var shadowOffset: CGFloat { 18 }

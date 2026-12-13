@@ -18,6 +18,9 @@ struct HomeBannerView: View {
     let size: CGSize
     /// The screen's safe area, which the text keeps within.
     let safeArea: EdgeInsets
+    /// Where the first row's title goes, from the screen's top, as focus comes down into it
+    /// (`Metrics.firstRowTop(onScreenOfHeight:isRanked:)`): the artwork moves up out of its way by then.
+    let firstRowTop: CGFloat
     var focus: FocusState<HomeFocus?>.Binding
     /// Plays an item, from the beginning or resuming.
     let onPlay: (MediaItem, PlaybackStart) -> Void
@@ -127,18 +130,18 @@ struct HomeBannerView: View {
     }
 
     private var parallax: Parallax {
-        Self.parallax(onScreenOfHeight: size.height)
+        Self.parallax(onScreenOfHeight: size.height, firstRowTop: firstRowTop)
     }
 
     /// How far the artwork moves up beyond the page as Home scrolls down from the banner, on a screen
     /// `height` tall: by the time focus is in the first row, its end is `artworkClearance` above the
     /// row's title, which overlaps the banner by `rowOverlap` less the browsing view's row spacing, and
-    /// Home has scrolled the title up to `firstRowTop`.
-    static func parallax(onScreenOfHeight height: CGFloat) -> Parallax {
+    /// Home has scrolled the title up to `firstRowTop`, by default a row of posters'.
+    static func parallax(onScreenOfHeight height: CGFloat, firstRowTop: CGFloat? = nil) -> Parallax {
         let titleOverlap = Metrics.rowOverlap - MediaBrowsingView<EmptyView>.Metrics.rowSpacing
         return Parallax(
             travel: titleOverlap + Metrics.artworkClearance,
-            distance: height - titleOverlap - Metrics.firstRowTop(onScreenOfHeight: height)
+            distance: height - titleOverlap - (firstRowTop ?? Metrics.firstRowTop(onScreenOfHeight: height))
         )
     }
 
@@ -307,8 +310,11 @@ extension HomeBannerView {
         /// Where the first row's title goes as focus comes down into it from the banner, from the
         /// screen's top: a quarter of the way down (the owner's call; a third was too low), 606 points up
         /// at 1080p, where tvOS's own focus scroll took it only 311, leaving it two thirds of the way down.
-        static func firstRowTop(onScreenOfHeight height: CGFloat) -> CGFloat {
-            height / 4
+        /// A ranking's row (today's Top 10s), whose posters are twice as tall, a sixth of the way down
+        /// (mine): at a quarter they'd run past the screen's bottom, and at a sixth, at 1080p, they end
+        /// about 10 points above the safe area's bottom, and the focused one lifts a little past it.
+        static func firstRowTop(onScreenOfHeight height: CGFloat, isRanked: Bool = false) -> CGFloat {
+            isRanked ? height / 6 : height / 4
         }
         /// How much of the details is left at the screen's top once Home has scrolled to the first row:
         /// their last two and a half lines, the year and length, the overview's last line and half the

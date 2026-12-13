@@ -116,7 +116,7 @@ struct HomeViewModelTopShowsTests {
 
         let top = try #require(topShows(in: home))
         #expect(top.title == "Top 10 Shows Today")
-        #expect(top.style == .posters)
+        #expect(top.style == .ranked)
         #expect(top.items.map(\.name) == ["Pluribus", "Severance", "The Bear", "Partly There"] + (1...6).map { "Extra \($0)" })
         // Today's: only shows, asked once.
         #expect(trendingRequests(to: server).count == 1)

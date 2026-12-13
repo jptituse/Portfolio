@@ -48,6 +48,9 @@ public struct MediaCardView: View {
                 LinearGradient(colors: [.clear, .black.opacity(Metrics.progressScrimOpacity)], startPoint: .center, endPoint: .bottom)
                     .opacity(viewModel.showsProgressIndicator(in: layer) ? 1 : 0)
             }
+            .overlay(alignment: .topLeading) {
+                rank
+            }
             .overlay(alignment: .topTrailing) {
                 requestIndicator
             }
@@ -104,6 +107,34 @@ public struct MediaCardView: View {
             MediaRequestIndicatorView(indicator)
                 .overArtwork()
                 .opacity(viewModel.showsRequestIndicator(in: layer) ? 1 : 0)
+        }
+    }
+
+    /// In the top-leading corner of a poster in a ranking, such as today's Top 10, its place in it: big
+    /// white numerals, sized with the poster, over a dark corner and a shadow, so they read over bright
+    /// art. Like the card's other labels, it stays out of the motion: it's on the poster at rest, and
+    /// fades as the card starts growing out of it and once it has landed back on it. The poster's button
+    /// says it to accessibility (`MediaCardViewModel.posterLabel`).
+    @ViewBuilder private var rank: some View {
+        if let rankLabel = viewModel.rankLabel {
+            GeometryReader { proxy in
+                ZStack(alignment: .topLeading) {
+                    RadialGradient(
+                        colors: [.black.opacity(Metrics.rankCornerOpacity), .clear],
+                        center: .topLeading,
+                        startRadius: 0,
+                        endRadius: proxy.size.height * Metrics.rankCornerReach
+                    )
+                    Text(rankLabel)
+                        .font(.system(size: proxy.size.height * Metrics.rankHeightShare, weight: .bold))
+                        .foregroundStyle(.white)
+                        .shadow(color: .black.opacity(Metrics.rankShadowOpacity), radius: Metrics.rankShadowRadius)
+                        .padding(.leading, proxy.size.height * Metrics.rankInsetShare)
+                }
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .opacity(viewModel.showsRank(in: layer) ? 1 : 0)
         }
     }
 

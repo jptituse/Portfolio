@@ -302,8 +302,7 @@ struct SearchView: View {
                                 .accessibilityHidden(true)
                         }
                     }
-                    .contentShape(.hoverEffect, .rect(cornerRadius: MediaCardView.Metrics.posterCornerRadius))
-                    .hoverEffect(.highlight)
+                    .posterLift(size: size)
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
                         expansion.posterMoved(card.item.id, to: frame)
                     }
@@ -405,7 +404,9 @@ extension SearchView {
         /// edge, and in their own filter's grid, enough for a few rows of it.
         static let placeholderRowCount = 8
         static let placeholderGridCount = 18
-        static let captionSpacing: CGFloat = 16
+        /// Room enough for a focused still to lift clear of its caption: it grows about 17 points below
+        /// its frame (`posterLift`).
+        static let captionSpacing: CGFloat = 22
         static let captionLineSpacing: CGFloat = 2
         /// How far past the results' bounds a focused poster's lift may draw beside the grid keyboard:
         /// short of the keyboard and the divider below the suggestions.

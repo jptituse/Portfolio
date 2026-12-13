@@ -8,7 +8,9 @@ import SwiftUI
 ///
 /// Focus staying on a poster widens it to show its landscape thumbnail. The highlighted poster stays
 /// wide while the row is open, so closing lands on the wide poster. A row of items in progress
-/// (Continue Watching) has wide cards from the start, which show how far along each item is.
+/// (Continue Watching) has wide cards from the start, which show how far along each item is, and
+/// don't widen. A ranking (today's Top 10s) has bigger posters, further apart, each with its place in
+/// the ranking, which widen as a row's do, at their own height.
 @MainActor
 @Observable
 final class RelatedMediaGroupViewModel: Identifiable {
@@ -36,6 +38,20 @@ final class RelatedMediaGroupViewModel: Identifiable {
     /// of them. Not observed: posters report their frames on every scroll, and that shouldn't redraw
     /// anything. They're read when the row opens or closes.
     @ObservationIgnored private var globalPosterFrames: [MediaItem.ID: CGRect] = [:]
+    /// Scrolls the row, at once, so a poster's trailing edge is at the trailing edge of the row's view.
+    /// The row's view sets it, as only a view can scroll its scroll view.
+    @ObservationIgnored var scrollToPosterEnd: ((MediaItem.ID) -> Void)?
+    /// How far the posters are moved toward the leading edge while a poster widening past the row's
+    /// trailing edge pushes them along, in the very animation that widens it; once that has settled, the
+    /// row scrolls that far instead, with nothing moving (`settleShift(after:)`). The row scrolling as
+    /// the poster widened, its scroll and the poster's width kept their own time: a frame apart, at the
+    /// widening's fastest, the poster's edge, which should only move out, went 30 points back and forth.
+    private(set) var widenShift: CGFloat = 0
+    /// How many times a poster has started widening, so a widening that has settled after focus moved
+    /// on, and maybe back, leaves the row be.
+    @ObservationIgnored private var widenings = 0
+    /// How wide the row's view is, inside its insets: what the row shows of its posters.
+    @ObservationIgnored private var visibleWidth: CGFloat = 0
     /// Where the part of the row in view starts, in its content, as it last scrolled. Not observed, like
     /// the poster frames.
     @ObservationIgnored private var scrolledTo: CGFloat = 0
@@ -72,6 +88,19 @@ final class RelatedMediaGroupViewModel: Identifiable {
     /// Whether this is a row of items in progress, whose cards are wide from the start.
     var isInProgress: Bool { group.style == .inProgress }
 
+    /// Whether this is a ranking, such as today's Top 10: its posters twice as big as a row's, and as
+    /// far apart again (the owner's ask), each with its place in the ranking.
+    var isRanked: Bool { group.style == .ranked }
+
+    /// Whether a poster widens once focus has stayed on it: in a row of posters or a ranking (the
+    /// owner's ask). Cards in progress are wide already.
+    private var widens: Bool { group.style != .inProgress }
+
+    /// The space between posters.
+    var posterSpacing: CGFloat {
+        isRanked ? RelatedMediaGroupPosterView.Metrics.rankedPosterSpacing : RelatedMediaGroupPosterView.Metrics.posterSpacing
+    }
+
     /// The item's card. A poster and the card that grows out of it share one, so they always agree.
     func card(for item: MediaItem) -> MediaCardViewModel {
         if let card = cards[item.id] { return card }
@@ -79,6 +108,9 @@ final class RelatedMediaGroupViewModel: Identifiable {
         if isInProgress {
             card.isExtended = true
             card.showsProgress = true
+        }
+        if isRanked, let index = group.items.firstIndex(where: { $0.id == item.id }) {
+            card.rank = index + 1
         }
         cards[item.id] = card
         setArtworkSizes(of: card)
@@ -90,14 +122,20 @@ final class RelatedMediaGroupViewModel: Identifiable {
     func posterSize(of card: MediaCardViewModel) -> CGSize {
         typealias Metrics = RelatedMediaGroupPosterView.Metrics
         if isInProgress { return Metrics.inProgressCardSize }
-        let width = Metrics.posterSize.height * card.posterAspectRatio
-        return CGSize(width: card.isExtended ? max(width, Metrics.extendedPosterWidth) : width, height: Metrics.posterSize.height)
+        let resting = restingSize(of: card)
+        return CGSize(width: card.isExtended ? max(resting.width, extendedPosterWidth) : resting.width, height: resting.height)
+    }
+
+    /// How wide a poster widens to: a 16:9 thumbnail at the row's posters' height, a ranking's too.
+    var extendedPosterWidth: CGFloat {
+        typealias Metrics = RelatedMediaGroupPosterView.Metrics
+        return isRanked ? Metrics.extendedPosterWidth * Metrics.rankedScale : Metrics.extendedPosterWidth
     }
 
     /// The room a row adds at its end before the highlighted poster widens: as much as it grows.
     var extensionRoom: CGFloat {
-        guard !isInProgress, let card = highlightedCard else { return 0 }
-        return max(0, RelatedMediaGroupPosterView.Metrics.extendedPosterWidth - Self.restingWidth(of: card))
+        guard widens, let card = highlightedCard else { return 0 }
+        return max(0, extendedPosterWidth - restingSize(of: card).width)
     }
 
     var highlightedCard: MediaCardViewModel? {
@@ -127,6 +165,9 @@ final class RelatedMediaGroupViewModel: Identifiable {
     /// The row scrolled, or its content changed size.
     func rowScrolled(_ geometry: ScrollGeometry) {
         scrolledTo = geometry.contentOffset.x + geometry.contentInsets.leading
+        // The container: the insets, which tvOS's safe area makes 80 points each side, lie outside it,
+        // and the visible rect reaches over them.
+        visibleWidth = geometry.containerSize.width
     }
 
     /// Where the row scrolls when tvOS scrolls it to show `target`, a part of its content.
@@ -141,8 +182,9 @@ final class RelatedMediaGroupViewModel: Identifiable {
     /// with it, its end staying at the edge. Moving on again while it narrows, tvOS aims from the row
     /// partway there, so the row also never goes past where it ends once it has.
     func scrollTarget(for target: CGRect) -> CGRect {
-        // Only forward: going back, tvOS aims for a poster that doesn't move.
-        guard !isInProgress, target.minX > scrolledTo else { return target }
+        // Only forward: going back, tvOS aims for a poster that doesn't move. Only a row whose posters
+        // widen has one that narrows.
+        guard widens, target.minX > scrolledTo else { return target }
         var aimed = target
         // Past the wide poster, not to it, as it widens.
         if let wide = extendedItem, extensionRoom > 0, target.maxX > contentMaxX(of: wide) + 1 {
@@ -175,7 +217,7 @@ final class RelatedMediaGroupViewModel: Identifiable {
         idleTimer?.cancel()
         drawPosters(beyond: item)
         withAnimation(RelatedMediaGroupPosterView.Metrics.extend) { moveHighlight(to: item) }
-        if !isInProgress, highlightedCard?.isExtended != true { startIdleTimer(for: item) }
+        if widens, highlightedCard?.isExtended != true { startIdleTimer(for: item) }
         warmLandscapeArtwork(around: item)
     }
 
@@ -197,9 +239,7 @@ final class RelatedMediaGroupViewModel: Identifiable {
     /// logo at most: the screen, and the details of a platter or full screen.
     private func setArtworkSizes(of card: MediaCardViewModel) {
         guard let screen else { return }
-        let posterSize = isInProgress
-            ? RelatedMediaGroupPosterView.Metrics.inProgressCardSize
-            : CGSize(width: Self.restingWidth(of: card), height: RelatedMediaGroupPosterView.Metrics.posterSize.height)
+        let posterSize = isInProgress ? RelatedMediaGroupPosterView.Metrics.inProgressCardSize : restingSize(of: card)
         card.posterArtworkSize = RemoteImageViewModel.requestSize(for: posterSize, scale: screen.scale)
         card.landscapeArtworkSize = RemoteImageViewModel.requestSize(for: screen.size, scale: screen.scale)
         // Every card in a row of wide ones shows its landscape art at rest, so it's fetched at the
@@ -208,8 +248,12 @@ final class RelatedMediaGroupViewModel: Identifiable {
         card.logoArtworkSize = RemoteImageViewModel.requestSize(for: MediaCardView.Metrics.detailsLogoSize, scale: screen.scale)
     }
 
-    private static func restingWidth(of card: MediaCardViewModel) -> CGFloat {
-        RelatedMediaGroupPosterView.Metrics.posterSize.height * card.posterAspectRatio
+    /// A poster's size before it widens: as tall as the row's posters (a ranking's twice as tall), and
+    /// as wide as its own shape makes it.
+    private func restingSize(of card: MediaCardViewModel) -> CGSize {
+        typealias Metrics = RelatedMediaGroupPosterView.Metrics
+        let height = isRanked ? Metrics.rankedPosterHeight : Metrics.posterSize.height
+        return CGSize(width: height * card.posterAspectRatio, height: height)
     }
 
     // MARK: Opening
@@ -222,9 +266,22 @@ final class RelatedMediaGroupViewModel: Identifiable {
         startsLifted = true
     }
 
-    /// Widens the highlighted poster while it's hidden under its card, so closing lands on it.
+    /// Widens the highlighted poster while it's hidden under its card, so closing lands on it: in a row
+    /// whose posters widen.
     func extendHighlightedPoster() {
+        guard widens else { return }
         if highlightedCard?.isExtended != true { highlightedCard?.isExtended = true }
+    }
+
+    /// Widens the poster the row opened on, hidden under its card, so closing lands on it, as wide as
+    /// the card: only if it fits where it is. One reaching past the row's trailing edge would have the
+    /// row scroll under the cards, and closing landed on posters moved from where they'd been, the one
+    /// before it sliding in from the side and the one after it out. It stays as it was, and widens in
+    /// view once focus has rested on it again.
+    func extendHighlightedPosterInPlace() {
+        guard widens, let item = highlightedItem, highlightedCard?.isExtended != true,
+              shift(toShowWidening: item) == 0 else { return }
+        highlightedCard?.isExtended = true
     }
 
     /// Makes another platter the highlighted card, moving the wide poster along with it.
@@ -261,8 +318,8 @@ final class RelatedMediaGroupViewModel: Identifiable {
             currentIndex: highlightedIndex,
             posterFrames: posterFrames(relativeTo: globalFrame.origin),
             liftedIndex: startsLifted ? highlightedIndex : nil,
-            // tvOS enlarges a wider card less, in proportion.
-            liftScale: Metrics.liftScale(forWidth: posterSize(of: openCard).width),
+            // tvOS enlarges a bigger card less, in proportion.
+            liftScale: Metrics.liftScale(for: posterSize(of: openCard)),
             layer: layer,
             openCardState: openCard.viewState,
             showsArtworkOnPosters: isInProgress
@@ -313,7 +370,7 @@ final class RelatedMediaGroupViewModel: Identifiable {
     private func contentMaxX(of item: MediaItem.ID) -> CGFloat {
         guard let index = group.items.firstIndex(where: { $0.id == item }) else { return 0 }
         let widths = group.items[...index].map { posterSize(of: card(for: $0)).width }
-        return widths.reduce(0, +) + CGFloat(index) * RelatedMediaGroupPosterView.Metrics.posterSpacing
+        return widths.reduce(0, +) + CGFloat(index) * posterSpacing
     }
 
     /// How wide the row's content is once the posters have the widths they're going to, with the room
@@ -326,8 +383,11 @@ final class RelatedMediaGroupViewModel: Identifiable {
     private func moveHighlight(to item: MediaItem.ID?) {
         guard item != highlightedItem else { return }
         isMakingRoomToExtend = false
+        // A poster still widening narrows back, the posters it pushed going back with it, in the same
+        // animation.
+        if widenShift != 0 { widenShift = 0 }
         highlightedCard?.isFocused = false
-        if !isInProgress { highlightedCard?.isExtended = false }
+        if widens { highlightedCard?.isExtended = false }
         highlightedItem = item
         if let item, let target = group.items.first(where: { $0.id == item }) {
             card(for: target).isFocused = true
@@ -343,10 +403,39 @@ final class RelatedMediaGroupViewModel: Identifiable {
             guard !Task.isCancelled, self.highlightedItem == item else { return }
             // FIXME: Start the item's trailer here once trailers exist, and keep it playing as the card
             // grows into its platter and on to full screen.
-            withAnimation(RelatedMediaGroupPosterView.Metrics.extend) {
+            let shift = self.shift(toShowWidening: item)
+            self.widenings += 1
+            let widening = self.widenings
+            // Waits for the spring to be removed, not its nominal end, while it's still a few percent
+            // short: the scroll takes over from the shift exactly where the shift ended.
+            withAnimation(RelatedMediaGroupPosterView.Metrics.extend, completionCriteria: .removed) {
                 self.highlightedCard?.isExtended = true
                 self.isMakingRoomToExtend = false
+                self.widenShift = shift
+            } completion: { [weak self] in
+                self?.settleShift(after: widening)
             }
+        }
+    }
+
+    /// How far the row must move to show `item` once it has widened: as far as it would reach past the
+    /// row's trailing edge.
+    func shift(toShowWidening item: MediaItem.ID) -> CGFloat {
+        guard visibleWidth > 0, let card = group.items.first(where: { $0.id == item }).map(card(for:)) else { return 0 }
+        let growth = max(restingSize(of: card).width, extendedPosterWidth) - posterSize(of: card).width
+        return max(0, contentMaxX(of: item) + growth - (scrolledTo + visibleWidth))
+    }
+
+    /// The poster has widened and settled, pushing the posters along by `widenShift`: the row scrolls
+    /// that far instead, with nothing moving, so it's scrolled where its scroll view and tvOS's focus
+    /// see it. Unless focus has moved on since, which took the shift back.
+    private func settleShift(after widening: Int) {
+        guard widening == widenings, widenShift != 0, let item = extendedItem else { return }
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            widenShift = 0
+            scrollToPosterEnd?(item)
         }
     }
 }

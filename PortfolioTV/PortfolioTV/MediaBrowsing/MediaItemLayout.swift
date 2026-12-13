@@ -44,7 +44,7 @@ struct MediaItemLayout {
         currentIndex: Int,
         posterFrames: [Int: CGRect],
         liftedIndex: Int? = nil,
-        liftScale: CGFloat = RelatedMediaGroupCarouselView.Metrics.liftScale(forWidth: RelatedMediaGroupPosterView.Metrics.posterSize.width),
+        liftScale: CGFloat = RelatedMediaGroupCarouselView.Metrics.liftScale(for: RelatedMediaGroupPosterView.Metrics.posterSize),
         layer: ViewState = .preview,
         openCardState: ViewState = .preview,
         showsArtworkOnPosters: Bool = false

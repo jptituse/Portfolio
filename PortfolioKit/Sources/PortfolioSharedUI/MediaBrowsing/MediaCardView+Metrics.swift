@@ -14,6 +14,18 @@ extension MediaCardView {
         static var landscapeFadeOut: Animation { .easeOut(duration: 0.2) }
 
         public static let posterCornerRadius: CGFloat = 16
+
+        /// A ranked poster's place in its ranking: its numerals' size, as a share of the poster's height
+        /// (120 points on a 750-point poster), and how far in they sit from its leading edge, as a share
+        /// of its height too, so a poster that has widened draws them just as it did (22.5 points).
+        static let rankHeightShare: CGFloat = 0.16
+        static let rankInsetShare: CGFloat = 0.03
+        /// The dark corner behind them, from the poster's top-leading corner, reaching this share of its
+        /// height (350 points, 70% of a 500 by 750 poster's width), whether or not it has widened.
+        static let rankCornerOpacity = 0.6
+        static let rankCornerReach: CGFloat = 0.467
+        static let rankShadowOpacity = 0.45
+        static let rankShadowRadius: CGFloat = 10
         static let platterCornerRadius: CGFloat = 24
 
         static let scrimOpacity = 0.85

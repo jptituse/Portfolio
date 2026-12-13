@@ -14,9 +14,17 @@ extension RelatedMediaGroupPosterView {
         static let makingRoomDelay: Duration = .milliseconds(50)
         static let posterSpacing: CGFloat = 40
         /// Between the row's title and its posters, on top of `verticalPadding`, which leaves room for
-        /// a focused poster's lift.
+        /// a focused poster's lift: 30 points each way on a poster, or on a ranking's
+        /// (`RelatedMediaGroupCarouselView.Metrics.liftScale(for:)`).
         static let titleSpacing: CGFloat = 4
-        static let verticalPadding: CGFloat = 24
+        static let verticalPadding: CGFloat = 32
+
+        /// A ranking's posters (today's Top 10s): twice as tall as a row's, and twice as far apart (the
+        /// owner's ask: "about 2 times the amount of vertical space normal rows take", with
+        /// "proportionately more spacing between titles").
+        static let rankedScale: CGFloat = 2
+        static var rankedPosterHeight: CGFloat { posterSize.height * rankedScale }
+        static var rankedPosterSpacing: CGFloat { posterSpacing * rankedScale }
 
         /// How many posters a row draws past the furthest one focus has reached, and from its start: more
         /// than fit on the screen beside it, so it never shows one that isn't drawn.

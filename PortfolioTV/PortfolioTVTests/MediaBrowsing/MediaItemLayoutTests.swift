@@ -307,12 +307,115 @@ extension MediaItemLayoutTests {
         let lifted = layout.frame(of: 1)
         let resting = posters[1]!
 
-        let scale = RelatedMediaGroupCarouselView.Metrics.liftScale(forWidth: resting.width)
+        let scale = RelatedMediaGroupCarouselView.Metrics.liftScale(for: resting.size)
         #expect(approximatelyEqual(lifted.width, resting.width * scale))
         #expect(approximatelyEqual(lifted.height, resting.height * scale))
         #expect(approximatelyEqual(lifted.midX, resting.midX))
         #expect(approximatelyEqual(lifted.midY, resting.midY))
         // Only the focused poster is lifted.
         #expect(layout.frame(of: 0) == posters[0])
+    }
+}
+
+// MARK: A ranking's row moving
+
+extension MediaItemLayoutTests {
+    /// A ranking's poster (today's Top 10s): twice a row's poster.
+    static let rankedPosterSize = CGSize(width: 500, height: 750)
+
+    /// Ten of a ranking's posters, twice as far apart as a row's, the last few past the screen's right
+    /// edge, as low as Home has a ranking that comes first.
+    var rankedRow: [Int: CGRect] {
+        Dictionary(uniqueKeysWithValues: (0..<10).map {
+            ($0, CGRect(origin: CGPoint(x: 80 + CGFloat($0) * 580, y: 260), size: Self.rankedPosterSize))
+        })
+    }
+
+    /// The ranking's row with the poster at `index` widened to a 16:9 thumbnail at its height, those
+    /// after it moved along.
+    func rankedRow(widening index: Int) -> [Int: CGRect] {
+        let wide = 750 * 16 / 9 - Self.rankedPosterSize.width
+        return rankedRow.mapValues { frame in
+            if frame.minX == rankedRow[index]!.minX { return CGRect(origin: frame.origin, size: CGSize(width: frame.width + wide, height: frame.height)) }
+            return frame.minX > rankedRow[index]!.minX ? frame.offsetBy(dx: wide, dy: 0) : frame
+        }
+    }
+
+    func rankedLayout(current: Int, layer: ViewState = .preview, carousel: CGSize? = nil, widened: Bool = false) -> MediaItemLayout {
+        let posters = widened ? rankedRow(widening: current) : rankedRow
+        return MediaItemLayout(
+            size: carousel ?? size,
+            itemCount: 10,
+            currentIndex: current,
+            posterFrames: posters,
+            liftedIndex: current,
+            liftScale: RelatedMediaGroupCarouselView.Metrics.liftScale(for: posters[current]!.size),
+            layer: layer
+        )
+    }
+
+    @Test func aRankedCardStartsOnItsLiftedPoster() {
+        let layout = rankedLayout(current: 1, layer: .root)
+        let lifted = layout.frame(of: 1)
+        let resting = rankedRow[1]!
+
+        // Its longer side grows by 60 points, as a row's poster's does.
+        #expect(approximatelyEqual(lifted.height, resting.height + 60))
+        #expect(approximatelyEqual(lifted.width, resting.width * lifted.height / resting.height))
+        #expect(approximatelyEqual(lifted.midX, resting.midX) && approximatelyEqual(lifted.midY, resting.midY))
+        #expect(layout.frame(of: 2) == rankedRow[2])
+    }
+
+    @Test(arguments: [0, 1, 4], [ViewState.preview, .root])
+    func rankedCardsNeverOverlapAndStayCoveredAsTheRowOpensOrCloses(current: Int, toward layer: ViewState) {
+        var layout = rankedLayout(current: current, layer: layer)
+        for progress in Self.progressSteps {
+            layout.progress = progress
+            expectNoOverlap(layout, "at \(progress)")
+            expectArtworkCoversCards(layout, "at \(progress)")
+        }
+    }
+
+    /// Its row opening on a poster that has widened, and closing back onto it.
+    @Test(arguments: [0, 1, 4], [ViewState.preview, .root])
+    func rankedCardsNeverOverlapAndStayCoveredOpeningOnAWidenedPoster(current: Int, toward layer: ViewState) {
+        var layout = rankedLayout(current: current, layer: layer, widened: true)
+        for progress in Self.progressSteps {
+            layout.progress = progress
+            expectNoOverlap(layout, "at \(progress)")
+            expectArtworkCoversCards(layout, "at \(progress)")
+        }
+    }
+
+    @Test func rankedCardsStayCoveredAsTheOpenOneExpandsAndTheRowSlides() {
+        var layout = rankedLayout(current: 4)
+        for expansion in Self.progressSteps {
+            layout.expansion = expansion
+            expectArtworkCoversCards(layout, "expanding at \(expansion)")
+        }
+        layout.expansion = 0
+        for step in Self.progressSteps {
+            layout.openPosition = 4 + step
+            expectNoOverlap(layout, "sliding at \(step)")
+            expectArtworkCoversCards(layout, "sliding at \(step)")
+        }
+    }
+
+    /// In a carousel shorter than a ranked poster, each card gets shorter as it widens into a platter.
+    @Test(arguments: [ViewState.preview, .root])
+    func rankedCardsThatGetShorterAsTheyWidenStayApartAndCovered(toward layer: ViewState) {
+        let carousel = CGSize(width: 1920, height: 700)
+        var layout = rankedLayout(current: 1, layer: layer, carousel: carousel)
+        #expect(layout.platterSize.height < Self.rankedPosterSize.height)
+        for progress in Self.progressSteps {
+            layout.progress = progress
+            expectNoOverlap(layout, "at \(progress)")
+            for index in layout.drawnIndices {
+                let card = layout.frame(of: index)
+                let onScreen = card.intersection(CGRect(origin: .zero, size: CGSize(width: carousel.width, height: card.maxY)))
+                guard !onScreen.isNull, onScreen.width > 0 else { continue }
+                #expect(layout.artworkFrame(of: index).insetBy(dx: -0.001, dy: -0.001).contains(onScreen), "Card \(index) uncovered at \(progress)")
+            }
+        }
     }
 }

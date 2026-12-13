@@ -13,6 +13,16 @@ struct HomeBannerViewTests {
         #expect(HomeBannerView.Metrics.firstRowTop(onScreenOfHeight: 1_080) == 270)
     }
 
+    @Test func aRankingGoesASixthOfTheWayDownTheScreenAndTheArtworkStillClearsItsTitle() {
+        let titleTop = HomeBannerView.Metrics.firstRowTop(onScreenOfHeight: 1_080, isRanked: true)
+        #expect(titleTop == 180)
+        // Home scrolls 90 points further to bring it there, and the artwork moves as far beyond the page.
+        let ranked = HomeBannerView.parallax(onScreenOfHeight: 1_080, firstRowTop: titleTop)
+        #expect(ranked.distance == 696)
+        let artworkEnd = 1_080 - ranked.distance - ranked.offset(forScroll: ranked.distance)
+        #expect(titleTop - artworkEnd == HomeBannerView.Metrics.artworkClearance)
+    }
+
     @Test func theArtworkMovesFarEnoughToClearTheFirstRowsTitle() {
         // The title overlaps the banner by 204 points, and the artwork ends 40 above it.
         #expect(parallax.travel == 244)

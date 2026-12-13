@@ -12,8 +12,9 @@ extension PersonDetailPageView {
         static let titleSpacing = MediaDetailPageView.Metrics.titleSpacing
         static let itemSpacing = MediaDetailPageView.Metrics.itemSpacing
         static var rowTitleFont: Font { MediaDetailPageView.Metrics.sectionTitleFont }
-        /// As an item page's Related row's posters.
+        /// As an item page's Related row's posters, and as much room for one to lift clear of its title.
         static let posterSize = MediaDetailPageView.Metrics.posterSize
+        static let posterLiftRoom = MediaDetailPageView.Metrics.posterLiftRoom
 
         /// The picture behind the page, blurred under the material, so it's soft while the page fades in
         /// and out and the material can't blur it.
