@@ -38,6 +38,9 @@ final class MediaBrowsingViewModel {
     /// round partway, a row of wide cards' pictures would jump, since they move one way opening and
     /// another closing.
     @ObservationIgnored private var closesOnceGrown = false
+    /// Set while the open row opened straight onto a full-screen card (`openOnFullScreenCard`): Back from
+    /// it shrinks it straight back onto its poster, as it came, rather than stepping back to its platter.
+    @ObservationIgnored private var closesStraightToPoster = false
     /// Whether the page is at its top, showing the whole header, as it starts and as focus comes back up
     /// into the header, until focus comes down into the first row.
     @ObservationIgnored private var isAtTop = true
@@ -188,13 +191,15 @@ final class MediaBrowsingViewModel {
 
     /// Opens `group`'s row straight onto `item`'s full-screen card, skipping the platter. The card's own
     /// `viewState` is set to `.root` while it's still a poster, which changes nothing at the `.root`
-    /// layer; entering `.preview` then takes it straight to full screen. Back steps back to its platter,
-    /// as from any full-screen card.
+    /// layer; entering `.preview` then takes it straight to full screen. Back reverses it, shrinking the
+    /// card straight back onto its poster (the owner's ask: Continue Watching opens so as playback
+    /// closes, and its platters were a step nobody asked for).
     func openOnFullScreenCard(_ item: MediaItem.ID, in group: RelatedMediaGroupViewModel) {
         guard openGroup == nil else { return }
         group.willOpen(on: item)
         group.highlightedCard?.viewState = .root
         openGroup = group
+        closesStraightToPoster = true
     }
 
     /// Runs once the cards are on screen on top of their posters: grows them into the preview.
@@ -306,7 +311,13 @@ final class MediaBrowsingViewModel {
             closesOnceGrown = true
             return
         }
-        if group.highlightedCard?.viewState == .root {
+        if group.highlightedCard?.viewState == .root, closesStraightToPoster {
+            // Straight back onto the poster: the card's own state goes back to `.preview` in the same
+            // motion as the row closes, which at `.root` is a poster either way. Focus goes to the card
+            // as it shrinks, as closing from a platter leaves it there, since its actions go.
+            moveFocus(focus, to: .platter(item))
+            close(group, on: item, focus: focus, fromFullScreen: true)
+        } else if group.highlightedCard?.viewState == .root {
             withAnimation(RelatedMediaGroupCarouselView.Metrics.layerChange) { group.highlightedCard?.viewState = .preview }
             moveFocus(focus, to: .platter(item))
         } else {
@@ -331,6 +342,7 @@ final class MediaBrowsingViewModel {
             openGroup = nil
         }
         closesOnceGrown = false
+        closesStraightToPoster = false
         closingGroup = nil
         isReturningFocusToPoster = false
         focusedGroup = group
@@ -344,13 +356,15 @@ final class MediaBrowsingViewModel {
         closingGroup = nil
     }
 
-    private func close(_ group: RelatedMediaGroupViewModel, on item: MediaItem.ID, focus: Focus) {
+    private func close(_ group: RelatedMediaGroupViewModel, on item: MediaItem.ID, focus: Focus, fromFullScreen: Bool = false) {
         closingGroup = group
         isReturningFocusToPoster = true
+        closesStraightToPoster = false
         withAnimation(MediaCardView.Metrics.labelFadeOut) { group.setLabelsShowing(false) }
         // Only once the cards are on their posters: removing them while they're still moving makes them
         // jump onto the posters.
         withAnimation(RelatedMediaGroupCarouselView.Metrics.layerChange, completionCriteria: .removed) {
+            if fromFullScreen { group.highlightedCard?.viewState = .preview }
             viewState = .root
         } completion: { [self] in
             // The cards are back on their posters. The chosen poster gets focus before the cards
