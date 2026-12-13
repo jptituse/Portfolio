@@ -247,7 +247,7 @@ struct HomeViewModelTopShowsTests {
         #expect(topShows(in: home)?.items.map(\.name) == ["Pluribus", "Severance", "The Bear", "Partly There", "Extra 1", "Extra 2"])
     }
 
-    @Test func comesRightAfterTheTopTenMoviesAndBeforeTheServersRecommendations() async throws {
+    @Test func comesAFewRowsAfterTheTopTenMovies() async throws {
         // Gravity is watched, and the server finds six science fiction movies like it, which suit the
         // profile too. Arrival is partway through.
         let space = (1...6).map { index in
@@ -273,16 +273,17 @@ struct HomeViewModelTopShowsTests {
         let (_, home) = try await home(jellyfin: jellyfin, seerr: server)
 
         await home.load()
+        // Focus goes down the rows, and Home loads more ahead of it.
+        for _ in 0..<4 {
+            guard let last = home.groups.last else { break }
+            await home.focusEntered(row: last.id)
+        }
 
-        // The rows Home loads ahead of focus, in order: the rest come as focus nears them.
-        #expect(home.groups.map(\.title) == [
-            "Continue Watching", "We Think You'll Love These", "Top 10 Movies Today", "Top 10 Shows Today",
-        ])
-
-        await home.focusEntered(row: HomeViewModel.topShowsID)
-
-        #expect(home.groups.map(\.title).prefix(5) == [
-            "Continue Watching", "We Think You'll Love These", "Top 10 Movies Today", "Top 10 Shows Today", "Because You Watched Gravity",
+        // A few rows after the Top 10 Movies: the server's recommendations and the first library's
+        // latest come between them.
+        #expect(home.groups.map(\.title).prefix(6) == [
+            "Continue Watching", "We Think You'll Love These", "Top 10 Movies Today", "Because You Watched Gravity",
+            "Latest \(movies.name)", "Top 10 Shows Today",
         ])
     }
 

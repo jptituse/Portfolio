@@ -7,16 +7,20 @@ import SwiftUI
 /// the profile chose in Settings (its Hero), then Continue Watching (what they're partway through, and
 /// the next episode of each show they're watching), then movies picked for them from what they've
 /// watched (Tailored for You), then, with Seerr, the movies and the shows trending today (the Top 10s,
-/// those beyond the server to request), then the server's recommendations, such as "Because You
+/// those beyond the server to request), then the server's first recommendations, such as "Because You
 /// Watched…", with movies beyond the server that Seerr suggests, which can be requested, then the latest
-/// of each library. It loads again each time it's shown, and as the app comes back from the background,
-/// so it keeps up with the server and with Settings.
+/// of each library, their favorites, then by turns the genres they watch most, more of the server's
+/// recommendations and Seerr's popular movies and shows to request, then their collections. It loads
+/// again each time it's shown, and as the app comes back from the background, so it keeps up with the
+/// server and with Settings.
 ///
 /// It shows its head, the banner and Continue Watching, once they've loaded, then the rows below as each
-/// of their sources loads (`RowSource`): Tailored for You, the Top 10 Movies, the Top 10 Shows, the
-/// server's recommendations, then each library's latest. Rows are only ever added after the ones
-/// showing, in that order, so nothing above focus moves, and only enough to keep `rowsAhead` loaded past
-/// the row focus is in (`focusEntered(row:)`), so each is there before focus reaches it.
+/// of their sources loads, in the order `sources(latestOf:)` gives (`HomeViewModel+RowSources.swift`).
+/// Rows are only ever added after the ones showing, in that order, so nothing above focus moves, and
+/// only enough to keep `rowsAhead` loaded past the row focus is in (`focusEntered(row:)`), so each is
+/// there before focus reaches it. The rows of sources that change slowly are kept for
+/// `rowRefreshAfter` (`RowSource.isKept`), so loading again shows them as they were rather than asking
+/// for them again.
 @MainActor
 @Observable
 public final class HomeViewModel {
@@ -92,15 +96,39 @@ public final class HomeViewModel {
     @ObservationIgnored private var continueWatching: RelatedMediaGroup?
     @ObservationIgnored private var backgroundReturn = BackgroundReturn()
     /// Tailored for You as it was last picked, from the movies the profile had watched then (`history`),
-    /// and when. Picking asks far more of the server than the rest of Home, so it's picked again only
-    /// once they've watched something else, or after `tailoringRefreshAfter`, for what's been added since.
-    @ObservationIgnored private var tailoring: (history: [MediaItem], items: [MediaItem], pickedAt: ContinuousClock.Instant)?
+    /// and when, with the genres they watch most, which the genres' rows follow. Picking asks far more of
+    /// the server than the rest of Home, so it's picked again only once they've watched something else, or
+    /// after `tailoringRefreshAfter`, for what's been added since.
+    @ObservationIgnored private var tailoring: (history: [MediaItem], picked: Tailored, pickedAt: ContinuousClock.Instant)?
     @ObservationIgnored private let tailoringRefreshAfter: Duration
+    /// How long the rows of sources that change slowly are kept (`RowSource.isKept`).
+    @ObservationIgnored private let rowRefreshAfter: Duration
+    /// The rows of the sources that change slowly as they last loaded, when, and with which settings
+    /// (`RowContext`): loading again shows them as they are for `rowRefreshAfter`, while the settings
+    /// they loaded with stand.
+    @ObservationIgnored private var keptRows: [RowSource: KeptRows] = [:]
+    /// Which load Home is on, counting each time it loads again: what several sources share is asked once
+    /// a load (`Shared`), so they agree, and asked again the next.
+    @ObservationIgnored private var generation = 0
+    /// Tailored for You, and the genres the profile watches movies in most, for this load.
+    @ObservationIgnored private var tailoringAsk: Shared<Tailored>?
+    /// The server's recommendations, in the order it took them, for this load. Nil if they couldn't be
+    /// loaded.
+    @ObservationIgnored private var recommendationsAsk: Shared<[Recommendation]?>?
+    /// The server's movie genres, by their names as `MovieRequests.genreKey(_:)` matches them, for this
+    /// load. Nil if they couldn't be loaded.
+    @ObservationIgnored private var movieGenresAsk: Shared<[String: Genre]?>?
+    /// The genres the profile watches shows in most, for this load. Nil if they couldn't be found.
+    @ObservationIgnored private var showGenresAsk: Shared<[Genre]?>?
+    /// The profile's collections, the most recently added first, for this load. Nil if they couldn't be
+    /// loaded.
+    @ObservationIgnored private var collectionsAsk: Shared<[MediaItem]?>?
 
     /// - Parameters:
     ///   - movieRequests: Seerr, for the open profile, whose suggestions the rows of the server's
     ///     recommendations add. Without it, they're the server's alone.
     ///   - suggestionsTimeout: how long Home waits for Seerr's suggestions once it has asked.
+    ///   - rowRefreshAfter: how long the rows of sources that change slowly are kept.
     init(
         client: JellyfinServerClient,
         session: UserSession?,
@@ -108,7 +136,8 @@ public final class HomeViewModel {
         preferences: ProfilePreferences? = nil,
         movieRequests: MovieRequests? = nil,
         tailoringRefreshAfter: Duration = .seconds(60 * 60),
-        suggestionsTimeout: Duration = HomeViewModel.suggestionsTimeout
+        suggestionsTimeout: Duration = HomeViewModel.suggestionsTimeout,
+        rowRefreshAfter: Duration = HomeViewModel.rowRefreshAfter
     ) {
         self.client = client
         self.session = session
@@ -117,6 +146,7 @@ public final class HomeViewModel {
         self.movieRequests = movieRequests
         self.tailoringRefreshAfter = tailoringRefreshAfter
         self.suggestionsTimeout = suggestionsTimeout
+        self.rowRefreshAfter = rowRefreshAfter
         wantedRowCount = Self.rowsAhead + 1
         images = session.map { session in
             let server = JellyfinImageResolver(server: session.server)
@@ -150,6 +180,12 @@ public final class HomeViewModel {
         await startLoading(again: false).value
     }
 
+    /// Something was played: as Home next loads, the rows kept that follow what the profile watches
+    /// (`RowSource.followsWatching`) are asked for again, so what was just watched leaves them.
+    public func somethingPlayed() {
+        keptRows = keptRows.filter { !$0.key.followsWatching }
+    }
+
     /// The app's scene went to `phase`. Back from the background, Home loads again if it's showing, and
     /// returns once it has: it may be hours later, with things watched elsewhere and added since. A
     /// moment's interruption, such as a system alert, which only makes the app inactive, isn't a trip
@@ -171,7 +207,7 @@ public final class HomeViewModel {
                 let rows = await next.value
                 sourcesLoading.removeFirst()
                 loadedSourceCount += 1
-                loaded.groups += rows
+                loaded.groups += Self.rows(rows, besides: loaded.groups)
                 showLoaded()
                 loadSourcesAsWanted()
             }
@@ -197,12 +233,13 @@ public final class HomeViewModel {
             canRetry = false
         }
         isLoadingAgain = true
+        generation += 1
         let count = loadedSourceCount
         let head = Task { try await loadHead(session: session) }
         let continueWatching: @Sendable () async -> RelatedMediaGroup? = { try? await head.value.continueWatching }
-        // Tailored for You, the Top 10s and the server's recommendations come first whatever the
-        // libraries, so they start alongside the head; each library's latest once the head says which
-        // have them.
+        // Tailored for You, the Top 10 Movies and the server's first recommendations come first whatever
+        // the libraries, so they start alongside the head; the rest once the head says which libraries have a
+        // Latest row.
         var loads = Self.leadingSources.prefix(count).map { startLoading($0, session: session, leavingOut: continueWatching) }
         do {
             let head = try await head.value
@@ -210,7 +247,7 @@ public final class HomeViewModel {
             let loadedAgain = min(count, sources.count)
             loads += sources[loads.count..<loadedAgain].map { startLoading($0, session: session, leavingOut: continueWatching) }
             var groups = [head.continueWatching].compactMap(\.self)
-            for load in loads { groups += await load.value }
+            for load in loads { groups += Self.rows(await load.value, besides: groups) }
             self.sources = sources
             loadedSourceCount = loadedAgain
             self.continueWatching = head.continueWatching
@@ -295,53 +332,119 @@ public final class HomeViewModel {
         return Head(bannerItems: try await banner, continueWatching: continueWatching, latestLibraries: latestLibraries)
     }
 
-    /// Where some of Home's rows come from, after Continue Watching.
-    private enum RowSource: Hashable, Sendable {
-        /// Tailored for You: a row, or none.
-        case tailoredForYou
-        /// The movies trending today, from Seerr: a row, or none.
-        case topMovies
-        /// The shows trending today, from Seerr: a row, or none.
-        case topShows
-        /// The server's recommendations: a row for each, from one request.
-        case recommendations
-        /// A library's latest: a row, or none.
-        case latest(Library)
-    }
-
-    /// The sources that come first, whatever the libraries.
-    private static let leadingSources: [RowSource] = [.tailoredForYou, .topMovies, .topShows, .recommendations]
-
-    /// Where the rows after Continue Watching come from, in order: Tailored for You, the Top 10 Movies,
-    /// the Top 10 Shows, the server's recommendations, then the latest of each of `libraries`.
-    private static func sources(latestOf libraries: [Library]) -> [RowSource] {
-        leadingSources + libraries.map(RowSource.latest)
-    }
-
-    /// The rows `source` gives, in order: none if it has nothing to show or can't be loaded.
+    /// The rows `source` gives, in order: none if it has nothing to show or can't be loaded. Those of a
+    /// source that changes slowly (`RowSource.isKept`) come from `keptRows` while they're fresh.
     private func rows(
         from source: RowSource,
         session: UserSession,
         leavingOut continueWatching: @Sendable () async -> RelatedMediaGroup?
     ) async -> [RelatedMediaGroup] {
+        let rows = source.isKept ? await keptOrAsked(source, session: session) : await ask(source, session: session).rows
+        return Self.finished(rows, of: source, leavingOut: await continueWatching())
+    }
+
+    /// The rows of `source`, one that changes slowly, as kept, if they loaded within `rowRefreshAfter`
+    /// with the settings as they are, else as asked for now, which are kept in turn. If they can't be
+    /// loaded, those kept with the settings as they are stand, however old.
+    private func keptOrAsked(_ source: RowSource, session: UserSession) async -> [RelatedMediaGroup] {
+        let context = rowContext
+        let kept = keptRows[source].flatMap { $0.context == context ? $0 : nil }
+        if let kept, ContinuousClock.now - kept.loadedAt < rowRefreshAfter { return kept.rows }
+        let found = await ask(source, session: session)
+        guard found.isComplete else { return found.rows.isEmpty ? kept?.rows ?? [] : found.rows }
+        keptRows[source] = KeptRows(rows: found.rows, loadedAt: .now, context: context)
+        return found.rows
+    }
+
+    /// The settings the rows of sources that change slowly depend on: whether Seerr is available to the
+    /// profile, whether they hide adult content, and their Hero. Kept rows loaded with others are asked
+    /// for again.
+    private struct RowContext: Hashable {
+        let usesSeerr: Bool
+        let hidesAdultContent: Bool
+        let hero: ProfilePreferences.Hero
+    }
+
+    private var rowContext: RowContext {
+        RowContext(
+            usesSeerr: movieRequests?.isAvailable ?? false,
+            hidesAdultContent: preferences?.hidesAdultContent ?? true,
+            hero: preferences?.hero ?? .recentlyAdded
+        )
+    }
+
+    /// The rows of a source that changes slowly as they loaded, when, and with which settings.
+    private struct KeptRows {
+        let rows: [RelatedMediaGroup]
+        let loadedAt: ContinuousClock.Instant
+        let context: RowContext
+    }
+
+    /// What several sources share, asked once a load (`generation`).
+    private struct Shared<Value: Sendable> {
+        let generation: Int
+        let task: Task<Value, Never>
+    }
+
+    /// What `ask` keeps, asked once this load and shared by whoever asks meanwhile and after: as asked
+    /// already this load, else asked now.
+    private func shared<Value: Sendable>(
+        _ ask: ReferenceWritableKeyPath<HomeViewModel, Shared<Value>?>,
+        asking: @escaping @MainActor @Sendable () async -> Value
+    ) async -> Value {
+        if let shared = self[keyPath: ask], shared.generation == generation { return await shared.task.value }
+        let task = Task { await asking() }
+        self[keyPath: ask] = Shared(generation: generation, task: task)
+        return await task.value
+    }
+
+    /// The rows a source loaded, before what's in Continue Watching is left out
+    /// (`finished(_:of:leavingOut:)`), and whether they're all it has to give: not if it couldn't be
+    /// loaded, or Seerr didn't answer in time. Only rows that are all their source gives are kept.
+    private typealias Found = (rows: [RelatedMediaGroup], isComplete: Bool)
+
+    /// Asks for the rows `source` gives.
+    private func ask(_ source: RowSource, session: UserSession) async -> Found {
         switch source {
         case .tailoredForYou:
-            let items = await tailoredItems(session: session)
-            return [Self.tailoredForYou(items, leavingOut: await continueWatching())].compactMap(\.self)
+            // Titled as it's made, once what's in Continue Watching is left out (`tailoredForYou(_:leavingOut:)`).
+            let items = await tailored(session: session).items
+            return ([RelatedMediaGroup(id: Self.tailoredForYouID, title: "", items: items)], true)
         case .topMovies:
             let row = await topRow(Self.topMoviesID, titled: String(localized: "Top 10 Movies Today")) { movieRequests in
                 try await movieRequests.topMovies(limit: Self.topMovieCount)
             }
-            return [row].compactMap(\.self)
+            return ([row].compactMap(\.self), true)
         case .topShows:
             let row = await topRow(Self.topShowsID, titled: String(localized: "Top 10 Shows Today")) { movieRequests in
                 try await movieRequests.topShows(limit: Self.topShowCount)
             }
-            return [row].compactMap(\.self)
-        case .recommendations:
-            return await recommendationRows(session: session)
+            return ([row].compactMap(\.self), true)
+        case .recommendations(let chunk):
+            return await recommendationRows(chunk: chunk, session: session)
         case .latest(let library):
-            return [await latestRow(of: library, session: session)].compactMap(\.self)
+            return ([await latestRow(of: library, session: session)].compactMap(\.self), true)
+        case .favorites:
+            let items = try? await client.favorites(for: session, limit: Self.favoritesCount)
+            return ([items.flatMap(Self.favoritesRow)].compactMap(\.self), items != nil)
+        case .genreMovies(let rank):
+            return await genreMoviesRows(rank: rank, session: session)
+        case .genreShows(let rank):
+            return await genreShowsRows(rank: rank, session: session)
+        case .popularMoviesToRequest:
+            return await requestRow { movieRequests in
+                let items = try await movieRequests.popularMoviesToRequest(limit: Self.requestRowCount, minimum: Self.minimumRowCount)
+                return RelatedMediaGroup(id: Self.popularMoviesToRequestID, title: String(localized: "Popular Movies to Request"), items: items)
+            }
+        case .popularShowsToRequest:
+            return await requestRow { movieRequests in
+                let items = try await movieRequests.popularShowsToRequest(limit: Self.requestRowCount, minimum: Self.minimumRowCount)
+                return RelatedMediaGroup(id: Self.popularShowsToRequestID, title: String(localized: "Popular Shows to Request"), items: items)
+            }
+        case .popularGenreMoviesToRequest(let rank):
+            return await popularGenreMoviesRows(rank: rank, session: session)
+        case .collection(let rank):
+            return await collectionRows(rank: rank, session: session)
         }
     }
 
@@ -382,35 +485,50 @@ public final class HomeViewModel {
         return RelatedMediaGroup(id: "latest-\(library.id)", title: String(localized: "Latest \(library.name)"), items: items)
     }
 
+    /// Tailored for You's movies, and the names of the genres the profile watches movies in most, most
+    /// first, up to `genreRowCount`, which the genres' rows follow: from the one `Taste`, so the server is
+    /// asked once for what they watched.
+    private struct Tailored: Sendable {
+        var items: [MediaItem] = []
+        var genres: [String] = []
+    }
+
+    /// Tailored for You, for this load: shared by its row and the genres' rows, which may load long after
+    /// it, as focus comes near them.
+    private func tailored(session: UserSession) async -> Tailored {
+        await shared(\.tailoringAsk) { [weak self] in await self?.tailoredItems(session: session) ?? Tailored() }
+    }
+
     /// The movies that suit the profile best (`Taste`), from the movies they've watched most recently:
     /// as picked last while they haven't watched anything since and it hasn't been
     /// `tailoringRefreshAfter`, else picked again, from the movies they haven't watched that the people
     /// they watch most are in or made, or that are in the genres they watch most. None without anything
     /// watched, and as picked last if they can't be picked again.
-    private func tailoredItems(session: UserSession) async -> [MediaItem] {
+    private func tailoredItems(session: UserSession) async -> Tailored {
         guard let history = try? await client.watchedMovies(for: session, limit: Self.tasteHistoryCount) else {
-            return tailoring?.items ?? []
+            return tailoring?.picked ?? Tailored()
         }
         if let tailoring, tailoring.history == history, ContinuousClock.now - tailoring.pickedAt < tailoringRefreshAfter {
-            return tailoring.items
+            return tailoring.picked
         }
         do {
-            let items = history.isEmpty ? [] : try await pickTailoredItems(session: session)
-            tailoring = (history, items, .now)
-            return items
+            let picked = history.isEmpty ? Tailored() : try await pickTailoredItems(session: session)
+            tailoring = (history, picked, .now)
+            return picked
         } catch {
-            return tailoring?.items ?? []
+            return tailoring?.picked ?? Tailored()
         }
     }
 
-    private func pickTailoredItems(session: UserSession) async throws -> [MediaItem] {
+    private func pickTailoredItems(session: UserSession) async throws -> Tailored {
         let taste = Taste(watched: try await client.watchedMoviesWithDetails(for: session, limit: Self.tasteHistoryCount))
-        guard !taste.isEmpty else { return [] }
+        guard !taste.isEmpty else { return Tailored() }
         let people = taste.leadingPeople(Self.leadingPeopleAsked)
-        let genres = taste.leadingGenres(Self.leadingGenresAsked)
+        let genres = taste.leadingGenres(max(Self.leadingGenresAsked, Self.genreRowCount))
         async let featuring = client.unwatchedMovies(for: session, featuring: people, limit: Self.candidatesAsked)
-        async let inGenres = client.unwatchedMovies(for: session, inGenres: genres, limit: Self.candidatesAsked)
-        return taste.best(of: try await featuring + inGenres, limit: Self.tailoredCount)
+        let tailoringGenres = Array(genres.prefix(Self.leadingGenresAsked))
+        async let inGenres = client.unwatchedMovies(for: session, inGenres: tailoringGenres, limit: Self.candidatesAsked)
+        return Tailored(items: taste.best(of: try await featuring + inGenres, limit: Self.tailoredCount), genres: genres)
     }
 
     /// The Tailored for You row (titled "We Think You'll Love These", the owner's call), of `items` but
@@ -436,9 +554,26 @@ public final class HomeViewModel {
         find: @escaping @MainActor @Sendable (MovieRequests) async throws -> [MediaItem]
     ) async -> RelatedMediaGroup? {
         guard let movieRequests, movieRequests.isAvailable else { return nil }
-        let (found, finding) = AsyncStream.makeStream(of: [MediaItem].self)
+        guard let items = await withinTimeout({ try await find(movieRequests) }), !items.isEmpty else { return nil }
+        return RelatedMediaGroup(id: id, title: title, items: items)
+    }
+
+    /// One of Seerr's rows to request, as `find` asks for it: none while Seerr isn't available for the
+    /// profile, or with fewer than `minimumRowCount`. What has come within `suggestionsTimeout` of asking,
+    /// as with the Top 10s: a slow Seerr, or one that can't be reached, leaves it out this time, and it's
+    /// asked for again next time (not complete, so not kept).
+    private func requestRow(find: @escaping @MainActor @Sendable (MovieRequests) async throws -> RelatedMediaGroup?) async -> Found {
+        guard let movieRequests, movieRequests.isAvailable else { return ([], true) }
+        guard let found = await withinTimeout({ try await find(movieRequests) }) else { return ([], false) }
+        guard let row = found, row.items.count >= Self.minimumRowCount else { return ([], true) }
+        return ([row], true)
+    }
+
+    /// What `find` finds within `suggestionsTimeout`, which cuts it short: nil if it failed or took longer.
+    private func withinTimeout<Value: Sendable>(_ find: @escaping @MainActor @Sendable () async throws -> Value) async -> Value? {
+        let (found, finding) = AsyncStream.makeStream(of: Value.self)
         let asking = Task {
-            if let top = try? await find(movieRequests) { finding.yield(top) }
+            if let value = try? await find() { finding.yield(value) }
             finding.finish()
         }
         let timeout = Task { [suggestionsTimeout] in
@@ -449,37 +584,134 @@ public final class HomeViewModel {
             asking.cancel()
             timeout.cancel()
         }
-        var items: [MediaItem] = []
-        for await top in found {
-            items = top
+        var value: Value?
+        for await found in found {
+            value = found
         }
-        guard !items.isEmpty else { return nil }
-        return RelatedMediaGroup(id: id, title: title, items: items)
+        return value
     }
 
-    /// A row for each of the server's recommendations of movies, in its order, titled for why, each going
-    /// on with Seerr's suggestions for the same reason: movies like the one the profile watched or likes,
-    /// or by the person who directed or stars in the server's. None if they can't be loaded. Seerr is
-    /// asked as these rows load, not as Home starts: the banner and Continue Watching never wait on it,
-    /// and the rows after these wait at most `suggestionsTimeout`.
-    private func recommendationRows(session: UserSession) async -> [RelatedMediaGroup] {
-        // Seerr's suggestions are matched against what's on the server, asked meanwhile.
-        movieRequests?.prepareSuggestions()
-        let recommendations = (try? await client.movieRecommendations(
-            for: session,
-            categoryLimit: Self.recommendationCount,
-            itemLimit: Self.recommendedMoviesAsked
-        )) ?? []
-        let suggestions = await suggestions(for: recommendations)
-        return recommendations.compactMap { Self.recommendationRow($0, adding: suggestions[$0.id] ?? []) }
+    /// The rows of the best-rated movies the profile hasn't watched in the genre that counts `rank`th most
+    /// with them (`Taste`, through Tailored for You's), found on the server by the genre's identifier:
+    /// none past the genres they watch, or for a genre the server doesn't list for movies.
+    private func genreMoviesRows(rank: Int, session: UserSession) async -> Found {
+        let names = await tailored(session: session).genres
+        guard rank < names.count else { return ([], true) }
+        guard let genres = await serverMovieGenres(session: session) else { return ([], false) }
+        guard let genre = genres[MovieRequests.genreKey(names[rank])] else { return ([], true) }
+        guard let items = try? await client.unwatchedMovies(in: genre, for: session, limit: Self.genreItemsAsked) else { return ([], false) }
+        return ([Self.genreMoviesRow(items, in: genre)], true)
     }
 
-    /// Seerr's suggestions for each of `recommendations`, by recommendation: those that came within
-    /// `suggestionsTimeout` of asking, so a slow Seerr, or one that can't be reached, never holds Home
-    /// up. Each is asked at once, alongside the rest of Home's rows, and one that comes too late is cut
-    /// short. While Seerr isn't available for the profile, nothing is asked of it.
-    private func suggestions(for recommendations: [Recommendation]) async -> [Recommendation.ID: [MediaItem]] {
-        guard let movieRequests, movieRequests.isAvailable, !recommendations.isEmpty else { return [:] }
+    /// The server's movie genres, for this load, by their names as `MovieRequests.genreKey(_:)` matches
+    /// them: `Taste` names a genre, and the server finds its movies by its identifier.
+    private func serverMovieGenres(session: UserSession) async -> [String: Genre]? {
+        await shared(\.movieGenresAsk) { [client] in
+            guard let genres = try? await client.genres(in: .kind(.movies), for: session) else { return nil }
+            return Dictionary(genres.map { (MovieRequests.genreKey($0.name), $0) }, uniquingKeysWith: { first, _ in first })
+        }
+    }
+
+    /// The rows of the best-rated shows the profile hasn't watched all of in the genre of shows that
+    /// counts `rank`th most with them (`ShowTaste`): none past the genres they watch.
+    private func genreShowsRows(rank: Int, session: UserSession) async -> Found {
+        guard let genres = await leadingShowGenres(session: session) else { return ([], false) }
+        guard rank < genres.count else { return ([], true) }
+        guard let items = try? await client.unwatchedShows(in: genres[rank], for: session, limit: Self.genreItemsAsked) else {
+            return ([], false)
+        }
+        return ([Self.genreShowsRow(items, in: genres[rank])], true)
+    }
+
+    /// The genres the profile watches shows in most, most first, for this load: from the episodes they've
+    /// played most recently, and their shows' own genres (`ShowTaste`).
+    private func leadingShowGenres(session: UserSession) async -> [Genre]? {
+        await shared(\.showGenresAsk) { [client] in
+            guard let episodes = try? await client.watchedEpisodes(for: session, limit: Self.showHistoryCount) else { return nil }
+            var shows: [MediaItem.ID] = []
+            var listed: Set<MediaItem.ID> = []
+            for show in episodes.compactMap(\.episode?.seriesID) where listed.insert(show).inserted {
+                shows.append(show)
+            }
+            guard !shows.isEmpty else { return [] }
+            guard let genres = try? await client.genres(of: shows, for: session) else { return nil }
+            return ShowTaste(episodes: episodes, genres: genres).leadingGenres(Self.genreRowCount)
+        }
+    }
+
+    /// The row of the most popular movies to request in the genre that counts `rank`th most with the
+    /// profile among those Seerr has (`MovieRequests.movieGenres(named:)`, up to `requestGenreRowCount`),
+    /// titled "Popular Science Fiction Movies to Request" (mine, and the owner's to rename).
+    private func popularGenreMoviesRows(rank: Int, session: UserSession) async -> Found {
+        let names = await tailored(session: session).genres
+        guard rank < names.count else { return ([], true) }
+        return await requestRow { movieRequests in
+            let genres = try await movieRequests.movieGenres(named: names).prefix(Self.requestGenreRowCount)
+            guard rank < genres.count else { return nil }
+            let genre = genres[genres.startIndex + rank]
+            let items = try await movieRequests.popularMoviesToRequest(in: genre, limit: Self.requestRowCount, minimum: Self.minimumRowCount)
+            return RelatedMediaGroup(
+                id: "\(Self.popularMoviesToRequestID)-\(genre.id)",
+                title: String(localized: "Popular \(genre.name) Movies to Request"),
+                items: items
+            )
+        }
+    }
+
+    /// The row of the profile's collection added `rank`th most recently, its items in the order they came
+    /// out: none past their collections, or for one of fewer than `collectionMinimumCount`.
+    private func collectionRows(rank: Int, session: UserSession) async -> Found {
+        let collections = await shared(\.collectionsAsk) { [client] in
+            try? await client.collections(for: session, limit: Self.collectionRowLimit)
+        }
+        guard let collections else { return ([], false) }
+        guard rank < collections.count else { return ([], true) }
+        let collection = collections[rank]
+        guard let items = try? await client.itemsInReleaseOrder(ofCollection: collection.id, for: session, limit: Self.collectionItemCount) else {
+            return ([], false)
+        }
+        return ([Self.collectionRow(collection, items: items)].compactMap(\.self), true)
+    }
+
+    /// A row for each of the server's recommendations of movies in `chunk` (`recommendationRange(ofChunk:)`,
+    /// of all of them in the order the server took them), in the order of kind it lists them in, titled
+    /// for why, each going on with Seerr's suggestions for the same reason: movies like the one the
+    /// profile watched or likes, or by the person who directed or stars in the server's. Seerr is asked
+    /// only for the chunk's own, as its rows load, not as Home starts: the banner and Continue Watching
+    /// never wait on it, and the rows after these wait at most `suggestionsTimeout`. None if they can't be
+    /// loaded.
+    private func recommendationRows(chunk: Int, session: UserSession) async -> Found {
+        guard let all = await recommendations(session: session) else { return ([], false) }
+        let range = Self.recommendationRange(ofChunk: chunk).clamped(to: 0..<all.count)
+        // Stable, so a kind's rows stay in the server's order.
+        let recommendations = all[range].enumerated()
+            .sorted { (Self.turnKind(of: $0.element.reason), $0.offset) < (Self.turnKind(of: $1.element.reason), $1.offset) }
+            .map(\.element)
+        let (suggestions, isComplete) = await suggestions(for: recommendations)
+        return (recommendations.compactMap { Self.recommendationRow($0, adding: suggestions[$0.id] ?? []) }, isComplete)
+    }
+
+    /// The server's recommendations of movies for this load, up to `recommendationCount`, in the order it
+    /// took them (`inTurn(_:)`): one request, which every chunk of them shares.
+    private func recommendations(session: UserSession) async -> [Recommendation]? {
+        await shared(\.recommendationsAsk) { [client, movieRequests] in
+            // Seerr's suggestions are matched against what's on the server, asked meanwhile.
+            movieRequests?.prepareSuggestions()
+            return try? await Self.inTurn(client.movieRecommendations(
+                for: session,
+                categoryLimit: Self.recommendationCount,
+                itemLimit: Self.recommendedMoviesAsked
+            ))
+        }
+    }
+
+    /// Seerr's suggestions for each of `recommendations`, by recommendation, and whether Seerr answered
+    /// for all of them in time: those that came within `suggestionsTimeout` of asking, so a slow Seerr, or
+    /// one that can't be reached, never holds Home up. Each is asked at once, alongside the rest of Home's
+    /// rows, and one that comes too late is cut short. While Seerr isn't available for the profile,
+    /// nothing is asked of it.
+    private func suggestions(for recommendations: [Recommendation]) async -> (suggestions: [Recommendation.ID: [MediaItem]], isComplete: Bool) {
+        guard let movieRequests, movieRequests.isAvailable, !recommendations.isEmpty else { return ([:], true) }
         let (found, finding) = AsyncStream.makeStream(of: (Recommendation.ID, [MediaItem]).self)
         let asking = Task {
             await withTaskGroup(of: Void.self) { group in
@@ -503,7 +735,7 @@ public final class HomeViewModel {
         for await (recommendation, items) in found {
             suggestions[recommendation] = items
         }
-        return suggestions
+        return (suggestions, suggestions.count == Set(recommendations.map(\.id)).count)
     }
 
     /// Seerr's suggestions for a row of movies recommended for `reason`: movies like the one the profile
@@ -578,16 +810,14 @@ public final class HomeViewModel {
     /// How many movies the Top 10 Movies has, and how many shows the Top 10 Shows has.
     static let topMovieCount = 10
     static let topShowCount = 10
-    /// The fewest movies a row of them shows, Tailored for You and each of the server's recommendations,
-    /// once those the profile has watched or started are left out: fewer looks unfinished, so the row
-    /// goes (the owner's call).
+    /// The fewest movies or shows a row of them shows, Tailored for You, each of the server's
+    /// recommendations, each genre's and each of Seerr's rows to request, once those the profile has
+    /// watched or started are left out: fewer looks unfinished, so the row goes (the owner's call).
     static let minimumRowCount = 6
-    /// How many of the server's recommendations have a row, and how many movies each has, Seerr's
-    /// included. Every row costs Home work on each frame it scrolls, its first posters drawn from the
-    /// start, so there are few. Jellyfin takes two like movies played recently first, then two like
-    /// movies the profile likes, so with likes, four rows leave out its rows of a director's and an
-    /// actor's movies.
-    static let recommendationCount = 4
+    /// How many of the server's recommendations are asked for, in one request, and how many movies each
+    /// row of them has, Seerr's included. The first `leadingRecommendationCount` come right after the Top
+    /// 10s, and the rest `recommendationChunkSize` at a time among the rows further down.
+    static let recommendationCount = 16
     static let recommendedMovieCount = 15
     /// How many movies each of the server's recommendations is asked for: twice what a row has, so it
     /// still fills once the movies the profile has watched are left out.

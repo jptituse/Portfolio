@@ -301,7 +301,8 @@ struct HomeViewModelTests {
 
         await home.load()
 
-        #expect(home.groups.map(\.title) == ["Because You Liked Dune", "Latest Movies"])
+        // Dune is a favorite, so Your Favorites follows the Latest rows.
+        #expect(home.groups.map(\.title) == ["Because You Liked Dune", "Latest Movies", "Your Favorites"])
     }
 
     @Test func showsARecommendationOnlyWithSixMoviesTheProfileHasntWatched() {

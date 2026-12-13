@@ -65,6 +65,22 @@ extension SeerrClient {
         return try await moviePage("discover/movies", query: query, page: page, session: session)
     }
 
+    /// A page of the most popular shows (`GET /discover/tv`, with `sortBy=popularity.desc`, its default;
+    /// TMDb's `/discover/tv`), and how many pages there are: each as a poster shows it, marked as not on
+    /// the server, leaving out those Seerr wouldn't offer (`SeerrAPI.ShowResult.isOffered`: those it has
+    /// all of on its own media server, and those it has blocklisted), so a page can have fewer than
+    /// `moviesPerPage`. Seerr leaves out shows in languages other than the one set for discovering in it,
+    /// if one is. Checked against Seerr's route (`server/routes/discover.ts`) and spec at v3.5.2: `page`
+    /// is always sent, since the route hands TMDb `Number(req.query.page)`, and `language` never is, as it
+    /// filters by original language.
+    ///
+    /// - Throws: as `trendingMovies(page:session:)`.
+    public func popularShows(page: Int, session: SeerrSession) async throws -> (shows: [MediaItem], pageCount: Int) {
+        let query = [URLQueryItem(name: "page", value: String(page)), URLQueryItem(name: "sortBy", value: "popularity.desc")]
+        let listed = try await value(SeerrAPI.ShowPage.self, of: request("discover/tv", on: session.server.url, query: query), session: session)
+        return (listed.results.filter(\.isOffered).map(MediaItem.init), min(listed.totalPages ?? page, Self.lastPage))
+    }
+
     /// TMDb's movie genres, by name, as Seerr lists them (`GET /genres/movie`), for
     /// `popularMovies(in:page:session:)`: each identified by TMDb's ID for it.
     ///

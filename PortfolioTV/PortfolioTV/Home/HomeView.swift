@@ -75,7 +75,12 @@ struct HomeView: View {
         // Played from the banner's own buttons, the banner opened its detail view behind the player as it
         // closed, but focus couldn't move there until the player had gone.
         .onChange(of: isPlayerUp) { _, isPlayerUp in
-            guard !isPlayerUp, banner.showsDetails else { return }
+            guard !isPlayerUp else { return }
+            // Something was played: Continue Watching and what's next may have changed, so Home loads
+            // again, showing it once whatever is open over it closes (`holdsRows`).
+            viewModel.somethingPlayed()
+            if isShowing { Task { await viewModel.load() } }
+            guard banner.showsDetails else { return }
             focus = .bannerPlay
         }
         // Play on the banner starts sooner for having asked where its item plays from while it had focus.

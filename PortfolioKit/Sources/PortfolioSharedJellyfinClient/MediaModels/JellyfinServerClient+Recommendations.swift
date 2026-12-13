@@ -78,6 +78,101 @@ extension JellyfinServerClient {
         return try await moviesWithDetails(parameters, session: session)
     }
 
+    /// Movies the user hasn't watched in `genre` (by its identifier), the best rated first, up to
+    /// `limit`, as cards show them. For Home's row of a genre the profile watches movies in most.
+    ///
+    /// - Throws: as `movieRecommendations(for:categoryLimit:itemLimit:)`.
+    public func unwatchedMovies(in genre: Genre, for session: UserSession, limit: Int) async throws -> [MediaItem] {
+        try await bestRated(.movie, in: genre, for: session, limit: limit)
+    }
+
+    /// Shows the user hasn't watched all of in `genre` (by its identifier), the best rated first, up to
+    /// `limit`, as cards show them. For Home's row of a genre the profile watches shows in most. Jellyfin
+    /// takes a show as unwatched while it has an episode the user hasn't watched, when shows are all
+    /// that's asked for.
+    ///
+    /// - Throws: as `movieRecommendations(for:categoryLimit:itemLimit:)`.
+    public func unwatchedShows(in genre: Genre, for session: UserSession, limit: Int) async throws -> [MediaItem] {
+        try await bestRated(.series, in: genre, for: session, limit: limit)
+    }
+
+    /// The items of `kind` the user hasn't watched in `genre`, the best rated first, as cards show them.
+    private func bestRated(_ kind: BaseItemKind, in genre: Genre, for session: UserSession, limit: Int) async throws -> [MediaItem] {
+        var parameters = Paths.GetItemsParameters()
+        parameters.userID = session.user.id
+        parameters.includeItemTypes = [kind]
+        parameters.isRecursive = true
+        parameters.isPlayed = false
+        parameters.genreIDs = [genre.id]
+        parameters.sortBy = [.communityRating, .sortName]
+        parameters.sortOrder = [.descending, .ascending]
+        parameters.limit = limit
+        parameters.fields = Self.cardFields
+        parameters.enableImages = true
+        parameters.imageTypeLimit = 1
+        parameters.enableImageTypes = Self.cardImageTypes
+        parameters.enableUserData = true
+        let result = try await perform(.request) {
+            try await makeClient(url: session.server.url, accessToken: session.accessToken)
+                .send(Paths.getItems(parameters: parameters)).value
+        }
+        return (result.items ?? []).compactMap(MediaItem.init)
+    }
+
+    /// The episodes the user has watched, the most recently played first, up to `limit`: the show each is
+    /// of (`EpisodeInfo.seriesID`) and when it was played, without their artwork. For what shows they
+    /// watch (`ShowTaste`).
+    ///
+    /// - Throws: as `movieRecommendations(for:categoryLimit:itemLimit:)`.
+    public func watchedEpisodes(for session: UserSession, limit: Int) async throws -> [MediaItem] {
+        var parameters = Paths.GetItemsParameters()
+        parameters.userID = session.user.id
+        parameters.includeItemTypes = [.episode]
+        parameters.isRecursive = true
+        parameters.isPlayed = true
+        parameters.sortBy = [.datePlayed, .sortName]
+        parameters.sortOrder = [.descending, .ascending]
+        parameters.limit = limit
+        parameters.enableImages = false
+        parameters.enableUserData = true
+        parameters.enableTotalRecordCount = false
+        let result = try await perform(.request) {
+            try await makeClient(url: session.server.url, accessToken: session.accessToken)
+                .send(Paths.getItems(parameters: parameters)).value
+        }
+        return (result.items ?? []).compactMap(MediaItem.init)
+    }
+
+    /// The genres of the items with `ids` the user can see, by each item's identifier, with the server's
+    /// identifiers for them (`GenreItems`), which find more items in them: a show's, say, which a server
+    /// can name apart from a movie's. Asked `showsAskedTogether` at a time.
+    ///
+    /// - Throws: as `movieRecommendations(for:categoryLimit:itemLimit:)`.
+    public func genres(of ids: [MediaItem.ID], for session: UserSession) async throws -> [MediaItem.ID: [Genre]] {
+        var found: [MediaItem.ID: [Genre]] = [:]
+        for start in stride(from: 0, to: ids.count, by: Self.showsAskedTogether) {
+            var parameters = Paths.GetItemsParameters()
+            parameters.userID = session.user.id
+            parameters.ids = Array(ids[start..<min(ids.count, start + Self.showsAskedTogether)])
+            parameters.fields = [.genres]
+            parameters.enableImages = false
+            parameters.enableUserData = false
+            parameters.enableTotalRecordCount = false
+            let result = try await perform(.request) {
+                try await makeClient(url: session.server.url, accessToken: session.accessToken)
+                    .send(Paths.getItems(parameters: parameters)).value
+            }
+            for item in result.items ?? [] {
+                guard let id = item.id else { continue }
+                found[id] = (item.genreItems ?? []).compactMap { pair in
+                    guard let genreID = pair.id, let name = pair.name, !name.isEmpty else { return nil }
+                    return Genre(id: genreID, name: name)
+                }
+            }
+        }
+        return found
+    }
+
     /// The movies `parameters` ask for, each with its details.
     private func moviesWithDetails(_ parameters: Paths.GetItemsParameters, session: UserSession) async throws -> [(item: MediaItem, details: MediaItemDetails)] {
         let result = try await perform(.request) {
