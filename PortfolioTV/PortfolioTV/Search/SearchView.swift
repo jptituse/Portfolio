@@ -126,7 +126,12 @@ struct SearchView: View {
         // As another section is chosen, a card grown out of the results goes back onto its poster at
         // once, so coming back shows the results.
         .onChange(of: isShowing) { _, isShowing in
-            if !isShowing { expansion.collapseAtOnce() }
+            if isShowing {
+                // What shows is searched again as Search shows again, quietly.
+                viewModel.refresh()
+            } else {
+                expansion.collapseAtOnce()
+            }
         }
         // Someone's page is built ahead once focus rests on them, so selecting them only reveals it.
         .task(id: personFocus) {
