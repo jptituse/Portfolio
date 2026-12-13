@@ -308,14 +308,14 @@ struct MediaDetailPageView: View {
                 }
             }
             if !viewModel.similar.isEmpty {
-                row("Related") {
+                row("Related", holdsPosters: true) {
                     ForEach(viewModel.similar, id: \.item.id) { card in
                         similarPoster(card)
                     }
                 }
             }
             if let collection = viewModel.collection {
-                row(collection.item.name) {
+                row(collection.item.name, holdsPosters: true) {
                     similarPoster(collection)
                 }
             }
@@ -326,8 +326,14 @@ struct MediaDetailPageView: View {
     }
 
     /// A titled row that scrolls sideways, to the screen's edges.
-    private func row<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: Metrics.titleSpacing) {
+    /// A titled row that scrolls along. A row of posters (`holdsPosters`) leaves a focused one room
+    /// to lift clear of its title.
+    private func row<Content: View>(
+        _ title: String,
+        holdsPosters: Bool = false,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: Metrics.titleSpacing + (holdsPosters ? Metrics.posterLiftRoom : 0)) {
             sectionTitle(title)
             ScrollView(.horizontal) {
                 HStack(alignment: .top, spacing: Metrics.itemSpacing) {
@@ -356,8 +362,7 @@ struct MediaDetailPageView: View {
         } label: {
             MediaCardView(viewModel: card)
                 .frame(width: Metrics.posterSize.width, height: Metrics.posterSize.height)
-                .contentShape(.hoverEffect, .rect(cornerRadius: MediaCardView.Metrics.posterCornerRadius))
-                .hoverEffect(.highlight)
+                .posterLift(size: Metrics.posterSize)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
                     expansion.posterMoved(card.item.id, to: frame)
                 }

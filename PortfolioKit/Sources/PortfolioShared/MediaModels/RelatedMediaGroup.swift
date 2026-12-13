@@ -7,6 +7,9 @@ public struct RelatedMediaGroup: Hashable, Sendable, Identifiable {
         /// Items someone is partway through, or up to next: each wide, with its landscape art and
         /// logo, and how far along it is.
         case inProgress
+        /// A ranking, such as today's Top 10, in its order: each a bigger poster, with its place in the
+        /// ranking.
+        case ranked
     }
 
     public let id: String

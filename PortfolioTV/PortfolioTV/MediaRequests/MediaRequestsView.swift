@@ -179,8 +179,7 @@ struct MediaRequestsView: View {
             } label: {
                 MediaCardView(viewModel: card)
                     .frame(width: Metrics.posterSize.width, height: Metrics.posterSize.height)
-                    .contentShape(.hoverEffect, .rect(cornerRadius: MediaCardView.Metrics.posterCornerRadius))
-                    .hoverEffect(.highlight)
+                    .posterLift(size: Metrics.posterSize)
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
                         expansion.posterMoved(card.item.id, to: frame)
                     }
@@ -246,7 +245,10 @@ extension MediaRequestsView {
         static let posterSize = MediaDetailPageView.Metrics.posterSize
         static let columnSpacing: CGFloat = 40
         static let rowSpacing: CGFloat = 48
-        static let captionSpacing: CGFloat = 16
+        /// Between a poster and what's under it: as far as a focused poster lifts below it, 30 points
+        /// (`RelatedMediaGroupCarouselView.Metrics.liftScale(for:)`), and a few more, so it doesn't
+        /// cover the request's title.
+        static let captionSpacing: CGFloat = 34
         static let captionLineSpacing: CGFloat = 2
         /// One filter's requests giving way to another's.
         static var filterCrossFade: Animation { .easeInOut(duration: 0.25) }

@@ -156,10 +156,14 @@ struct HomeView: View {
     /// session's server doesn't exist.
     private static let showsSampleRow = ProcessInfo.processInfo.environment["PORTFOLIO_SAMPLE_ROW"] != nil
 
-    /// The sample row, then, if UI tests ask for it, a row of recommendations mixing sample movies with
-    /// some beyond the server, for movies Seerr suggests without a Seerr.
+    /// The sample row, then, if UI tests ask for them, a sample ranking, drawn as the Top 10s are, and
+    /// a row of recommendations mixing sample movies with some beyond the server, for movies Seerr
+    /// suggests without a Seerr.
     private static var sampleRows: [RelatedMediaGroup] {
-        ProcessInfo.processInfo.environment["PORTFOLIO_SAMPLE_REQUESTS"] != nil ? [.sample, .sampleWithSuggestions] : [.sample]
+        let environment = ProcessInfo.processInfo.environment
+        return [.sample]
+            + (environment["PORTFOLIO_SAMPLE_RANKED_ROW"] != nil ? [.sampleRanked] : [])
+            + (environment["PORTFOLIO_SAMPLE_REQUESTS"] != nil ? [.sampleWithSuggestions] : [])
     }
     #endif
 
@@ -191,9 +195,10 @@ struct HomeView: View {
                 requestUpdates: viewModel.requestUpdates,
                 topPadding: 0,
                 scrollToTopRequests: scrollToTopRequests,
-                // A third of the way down the screen, past where tvOS's own focus scroll stops. The
-                // browsing view starts at the safe area, where the banner's top is at rest.
-                firstRowTop: HomeBannerView.Metrics.firstRowTop(onScreenOfHeight: screen.height) - safeArea.top,
+                // A quarter of the way down the screen (a sixth for a ranking), past where tvOS's own
+                // focus scroll stops. The browsing view starts at the safe area, where the banner's top
+                // is at rest.
+                firstRowTop: firstRowTop - safeArea.top,
                 showsRows: !banner.showsDetails,
                 canScroll: !banner.detailsAreAway,
                 isShowing: isShowing,
@@ -206,6 +211,7 @@ struct HomeView: View {
                     viewModel: banner,
                     size: screen,
                     safeArea: safeArea,
+                    firstRowTop: firstRowTop,
                     focus: $focus,
                     onPlay: play,
                     onInfo: openDetails,
@@ -222,6 +228,12 @@ struct HomeView: View {
             // join them as they are.
             .id(viewModel.rowsIdentity)
         }
+    }
+
+    /// Where the first row's title goes, from the screen's top, as focus comes down into it from the
+    /// banner: higher for a ranking, whose posters are twice as tall.
+    private var firstRowTop: CGFloat {
+        HomeBannerView.Metrics.firstRowTop(onScreenOfHeight: screen.height, isRanked: viewModel.firstRowIsRanked)
     }
 
     /// Focus came into a row: Home loads rows ahead of it, so they're there before focus reaches them.

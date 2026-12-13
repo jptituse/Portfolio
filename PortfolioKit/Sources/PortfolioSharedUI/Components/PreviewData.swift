@@ -171,6 +171,17 @@ extension RelatedMediaGroup {
     )
 }
 
+extension RelatedMediaGroup {
+    /// A sample ranking, as Home's Top 10s are drawn: the first ten sample movies, each a bigger poster
+    /// with its place, for previews, and for UI tests without a Seerr.
+    public static let sampleRanked = RelatedMediaGroup(
+        id: "sample-ranked",
+        title: "Sample Top 10",
+        items: Array(MediaItem.samples.prefix(10)),
+        style: .ranked
+    )
+}
+
 extension UserSession {
     /// A session for previews and the debug sign-in. Its server doesn't exist.
     static let preview = UserSession(

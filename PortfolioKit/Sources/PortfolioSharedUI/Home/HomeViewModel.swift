@@ -35,6 +35,14 @@ public final class HomeViewModel {
     /// The rows' identity, which changes only when rows showing are replaced, not as rows are added
     /// after them: the browsing view is built again only then.
     public private(set) var rowsIdentity = 0
+
+    /// Whether the first row is a ranking (`RelatedMediaGroup.Style.ranked`), one of today's Top 10s,
+    /// whose posters are bigger: as when the profile has nothing in progress and Tailored for You has
+    /// too few movies.
+    public var firstRowIsRanked: Bool {
+        groups.first?.style == .ranked
+    }
+
     /// Whether it's loading with nothing to show yet. Loading again keeps what's showing until the new
     /// rows arrive, so it never blanks Home or shifts it while it does.
     public private(set) var isLoading = false
@@ -547,7 +555,8 @@ public final class HomeViewModel {
     /// (`MovieRequests.topShows(limit:)`), both titles the owner's to rename. What has come within
     /// `suggestionsTimeout` of asking, as with Seerr's suggestions, so a slow Seerr, or one that can't be
     /// reached, leaves it out rather than holding up the rows after it. None while Seerr isn't available
-    /// for the profile, or if it can't say.
+    /// for the profile, or if it can't say. Ranked (`RelatedMediaGroup.Style.ranked`): each a bigger
+    /// poster with its place in its top-leading corner.
     private func topRow(
         _ id: RelatedMediaGroup.ID,
         titled title: String,
@@ -555,7 +564,7 @@ public final class HomeViewModel {
     ) async -> RelatedMediaGroup? {
         guard let movieRequests, movieRequests.isAvailable else { return nil }
         guard let items = await withinTimeout({ try await find(movieRequests) }), !items.isEmpty else { return nil }
-        return RelatedMediaGroup(id: id, title: title, items: items)
+        return RelatedMediaGroup(id: id, title: title, items: items, style: .ranked)
     }
 
     /// One of Seerr's rows to request, as `find` asks for it: none while Seerr isn't available for the

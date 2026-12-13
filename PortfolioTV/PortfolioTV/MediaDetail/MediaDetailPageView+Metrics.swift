@@ -28,6 +28,10 @@ extension MediaDetailPageView {
         static let pictureSize = CGSize(width: 260, height: 260)
         /// A similar item's poster, as the TV app's Related row.
         static let posterSize = CGSize(width: 260, height: 390)
+        /// More room between a row's title and its posters, so a focused one, whose longer side grows by
+        /// 60 points (`RelatedMediaGroupCarouselView.Metrics.liftScale(for:)`), 30 above it, lifts clear
+        /// of the title: within `titleSpacing` alone it reached the title's baseline.
+        static let posterLiftRoom: CGFloat = 10
 
         /// A season of a show beyond the server, as a tile, and its request indicator, at the size of the
         /// caption beside it.

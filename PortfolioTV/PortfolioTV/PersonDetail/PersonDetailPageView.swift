@@ -209,7 +209,7 @@ struct PersonDetailPageView: View {
     /// exactly as it would.
     private func row(_ row: PersonDetailViewModel.Row) -> some View {
         let cards = viewModel.cards(in: row)
-        return VStack(alignment: .leading, spacing: Metrics.titleSpacing) {
+        return VStack(alignment: .leading, spacing: Metrics.titleSpacing + Metrics.posterLiftRoom) {
             Text(viewModel.title(of: row))
                 .font(Metrics.rowTitleFont)
                 .vibrantTitle()
@@ -241,8 +241,7 @@ struct PersonDetailPageView: View {
         } label: {
             MediaCardView(viewModel: card)
                 .frame(width: Metrics.posterSize.width, height: Metrics.posterSize.height)
-                .contentShape(.hoverEffect, .rect(cornerRadius: MediaCardView.Metrics.posterCornerRadius))
-                .hoverEffect(.highlight)
+                .posterLift(size: Metrics.posterSize)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
                     expansion.posterMoved(card.item.id, to: frame)
                 }

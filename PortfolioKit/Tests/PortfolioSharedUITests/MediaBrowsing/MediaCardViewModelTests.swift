@@ -55,6 +55,23 @@ struct MediaCardViewModelTests {
         #expect(!viewModel.showsDetails(in: .preview))
     }
 
+    @Test func drawsItsPlaceInARankingOnItsPosterOnlyAndOutOfTheMotion() {
+        let ranked = MediaCardViewModel(item: MediaItem.samples[2])
+        ranked.rank = 3
+
+        #expect(ranked.rankLabel == "3")
+        #expect(ranked.posterLabel == "Number 3, \(MediaItem.samples[2].name)")
+        #expect(ranked.showsRank(in: .root))
+        #expect(!ranked.showsRank(in: .preview))
+        // It stays out of the motion, as the other labels do.
+        ranked.showsLabels = false
+        #expect(!ranked.showsRank(in: .root))
+        // A card that isn't ranked has no place to draw, and is labelled by its name alone.
+        #expect(viewModel.rankLabel == nil)
+        #expect(!viewModel.showsRank(in: .root))
+        #expect(viewModel.posterLabel == MediaItem.samples[0].name)
+    }
+
     @Test func marksAMovieBeyondTheServerOnItsPosterWithItsLabels() {
         let suggestion = MediaCardViewModel(item: MediaItem(id: "seerr-movie-3", name: "Contact", kind: .movie, tmdbID: 3, isOnServer: false))
 

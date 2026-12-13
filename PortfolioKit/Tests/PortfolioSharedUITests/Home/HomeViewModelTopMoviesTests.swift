@@ -108,7 +108,7 @@ struct HomeViewModelTopMoviesTests {
 
         let top = try #require(topMovies(in: home))
         #expect(top.title == "Top 10 Movies Today")
-        #expect(top.style == .posters)
+        #expect(top.style == .ranked)
         #expect(top.items.map(\.name) == ["Dune", "Arrival", "Contact", "Heat"] + (1...6).map { "Extra \($0)" })
         // Today's: only movies, asked once.
         let query = try #require(trendingRequests(to: server).first?.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }?.queryItems)

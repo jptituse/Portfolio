@@ -160,10 +160,10 @@ extension RelatedMediaGroupViewModelTests {
         viewModel.willOpen(on: group.items[1].id)
         let layout = viewModel.carouselLayout(in: carouselFrame, layer: .root)
         #expect(layout.liftedIndex == 1)
-        #expect(layout.liftScale == Metrics.liftScale(forWidth: 250))
+        #expect(layout.liftScale == Metrics.liftScale(for: CGSize(width: 250, height: 375)))
 
         viewModel.extendHighlightedPoster()
-        #expect(viewModel.carouselLayout(in: carouselFrame, layer: .root).liftScale == Metrics.liftScale(forWidth: RelatedMediaGroupPosterView.Metrics.extendedPosterWidth))
+        #expect(viewModel.carouselLayout(in: carouselFrame, layer: .root).liftScale == Metrics.liftScale(for: CGSize(width: RelatedMediaGroupPosterView.Metrics.extendedPosterWidth, height: 375)))
 
         viewModel.startsLifted = false
         #expect(viewModel.carouselLayout(in: carouselFrame, layer: .root).liftedIndex == nil)
@@ -214,14 +214,26 @@ extension RelatedMediaGroupViewModelTests {
     }
 
     @Test(arguments: [
-        // Measured from 4K frames: points at rest, points lifted.
-        (CGFloat(250), CGFloat(277)),
-        (480, 520),
-        (667, 707),
+        // Measured from 4K frames: points at rest, points wide lifted by tvOS's highlight alone.
+        (CGSize(width: 250, height: 375), CGFloat(277)),
+        (CGSize(width: 480, height: 270), 520),
+        (CGSize(width: 667, height: 375), 707),
+        (CGSize(width: 500, height: 750), 527),
     ])
-    func liftsACardAsTvOSDoes(_ width: CGFloat, _ lifted: CGFloat) {
-        let scale = RelatedMediaGroupCarouselView.Metrics.liftScale(forWidth: width)
-        #expect(abs(width * scale - lifted) < 0.5)
+    func knowsHowMuchTvOSLiftsACard(_ size: CGSize, _ lifted: CGFloat) {
+        let scale = RelatedMediaGroupCarouselView.Metrics.systemLiftScale(for: size)
+        #expect(abs(size.width * scale - lifted) < 0.5)
+    }
+
+    @Test(arguments: [CGSize(width: 250, height: 375), CGSize(width: 480, height: 270), CGSize(width: 500, height: 750)])
+    func liftsAFocusedPosterHalfAgainAsMuchAsTvOS(_ size: CGSize) {
+        typealias Metrics = RelatedMediaGroupCarouselView.Metrics
+        let system = Metrics.systemLiftScale(for: size)
+        #expect(abs(Metrics.liftScale(for: size) - (1 + (system - 1) * 1.5)) < 0.000_1)
+        // The poster's own scale makes up the rest, around tvOS's highlight.
+        #expect(abs(system * Metrics.addedLiftScale(for: size) - Metrics.liftScale(for: size)) < 0.000_1)
+        // Its longer side grows by 60 points.
+        #expect(abs(max(size.width, size.height) * (Metrics.liftScale(for: size) - 1) - 60) < 0.000_1)
     }
 
     @Test func focusComesBackToTheOpenCardOrToItsActionsOnceItHasExpanded() {
@@ -233,6 +245,71 @@ extension RelatedMediaGroupViewModelTests {
         #expect(viewModel.openCardIsExpanded)
         #expect(viewModel.openCardFocus == .detail(group.items[1].id))
     }
+    // MARK: Rankings
+
+    func ranked() -> RelatedMediaGroupViewModel {
+        RelatedMediaGroupViewModel(
+            group: RelatedMediaGroup(id: "top", title: "Top 10 Movies Today", items: group.items, style: .ranked),
+            idleDelay: .milliseconds(10)
+        )
+    }
+
+    @Test func drawsARankingsPostersTwiceAsBigAndTwiceAsFarApart() {
+        let viewModel = ranked()
+        let card = viewModel.card(for: group.items[0])
+
+        #expect(viewModel.posterSize(of: card) == CGSize(width: 500, height: 750))
+        #expect(viewModel.posterSpacing == 2 * RelatedMediaGroupPosterView.Metrics.posterSpacing)
+        #expect(makeViewModel().posterSpacing == RelatedMediaGroupPosterView.Metrics.posterSpacing)
+    }
+
+    @Test func givesEachOfARankingsCardsItsPlace() {
+        let viewModel = ranked()
+
+        #expect(viewModel.card(for: group.items[0]).rank == 1)
+        #expect(viewModel.card(for: group.items[2]).rank == 3)
+        #expect(viewModel.card(for: group.items[2]).posterLabel == "Number 3, \(group.items[2].name)")
+        // A row of posters ranks nothing.
+        #expect(card(0, in: makeViewModel()).rank == nil)
+        #expect(card(0, in: makeViewModel()).posterLabel == group.items[0].name)
+    }
+
+    @Test func widensARankingsPostersAtTheirOwnHeight() async throws {
+        let viewModel = ranked()
+        let card = viewModel.card(for: group.items[0])
+        // A 16:9 thumbnail at its height.
+        #expect(abs(viewModel.extendedPosterWidth - 750 * 16 / 9) < 0.01)
+        let wide = CGSize(width: viewModel.extendedPosterWidth, height: 750)
+        viewModel.posterFocused(group.items[0].id)
+        #expect(viewModel.extensionRoom == wide.width - 500)
+        try await Task.sleep(for: .milliseconds(100))
+
+        #expect(card.isExtended)
+        #expect(viewModel.posterSize(of: card) == wide)
+        // Its row opens and closes onto it wide, as a row's does.
+        viewModel.willOpen(on: group.items[2].id)
+        viewModel.extendHighlightedPoster()
+        #expect(viewModel.posterSize(of: viewModel.card(for: group.items[2])) == wide)
+        // A row of posters widens its own to a 16:9 thumbnail at its height.
+        #expect(makeViewModel().extendedPosterWidth == RelatedMediaGroupPosterView.Metrics.extendedPosterWidth)
+    }
+
+    @Test func theOpenCardStartsOnARankingsLiftedPoster() {
+        let viewModel = ranked()
+        viewModel.willOpen(on: group.items[1].id)
+        let layout = viewModel.carouselLayout(in: carouselFrame, layer: .root)
+
+        #expect(layout.liftScale == RelatedMediaGroupCarouselView.Metrics.liftScale(for: CGSize(width: 500, height: 750)))
+    }
+
+    @Test func fetchesARankingsPostersAtTheirSize() {
+        let viewModel = ranked()
+        viewModel.setScreen(scale: 2, size: CGSize(width: 1920, height: 1080))
+
+        #expect(viewModel.card(for: group.items[0]).posterArtworkSize == RemoteImageViewModel.requestSize(for: CGSize(width: 500, height: 750), scale: 2))
+        #expect(viewModel.card(for: group.items[0]).restingLandscapeArtworkSize == nil)
+    }
+
     // MARK: Artwork
 
     @Test func givesEveryCardTheSizesToFetchArtworkAt() {
@@ -377,6 +454,70 @@ extension RelatedMediaGroupViewModelTests {
             containerSize: CGSize(width: 1760, height: 423)
         ))
         return viewModel
+    }
+
+    /// A row of 20 movie posters at rest, at its start, 1760 points wide inside 80-point margins as on
+    /// Home: poster `i` runs from `i × 290` to 250 points on, 666.67 wide once it widens.
+    func rowAtRest(idleDelay: Duration = .seconds(60)) -> RelatedMediaGroupViewModel {
+        let viewModel = RelatedMediaGroupViewModel(group: RelatedMediaGroup(id: "long", title: "Long", items: MediaItem.samples), idleDelay: idleDelay)
+        viewModel.rowScrolled(ScrollGeometry(
+            contentOffset: CGPoint(x: -80, y: 0),
+            contentSize: CGSize(width: 5760, height: 423),
+            contentInsets: EdgeInsets(top: 0, leading: 80, bottom: 0, trailing: 80),
+            containerSize: CGSize(width: 1760, height: 423)
+        ))
+        return viewModel
+    }
+
+    @Test func aPosterWideningPastTheRowsEdgePushesThePostersAlongAsFarAsItReaches() {
+        let viewModel = rowAtRest()
+        let items = viewModel.group.items
+        // It ends 1450 + 666.67 in, 356.67 past the row's 1760.
+        #expect(abs(viewModel.shift(toShowWidening: items[5].id) - 356.67) < 0.01)
+        // One that fits pushes nothing.
+        #expect(viewModel.shift(toShowWidening: items[1].id) == 0)
+    }
+
+    @Test func onceAPosterHasWidenedPastTheRowsEdgeTheRowScrollsInPlaceOfThePush() async {
+        let viewModel = rowAtRest(idleDelay: .milliseconds(5))
+        let items = viewModel.group.items
+        var scrolledTo: MediaItem.ID?
+        viewModel.scrollToPosterEnd = { scrolledTo = $0 }
+        viewModel.posterFocused(items[5].id)
+
+        #expect(await waitUntilExtended(viewModel.card(for: items[5])))
+        for _ in 0..<100 where scrolledTo == nil { try? await Task.sleep(for: .milliseconds(10)) }
+        #expect(scrolledTo == items[5].id)
+        #expect(viewModel.widenShift == 0)
+    }
+
+    @Test func aPosterWideningInViewScrollsNothing() async throws {
+        let viewModel = rowAtRest(idleDelay: .milliseconds(5))
+        let items = viewModel.group.items
+        var scrolledTo: MediaItem.ID?
+        viewModel.scrollToPosterEnd = { scrolledTo = $0 }
+        viewModel.posterFocused(items[1].id)
+
+        #expect(await waitUntilExtended(viewModel.card(for: items[1])))
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(scrolledTo == nil)
+    }
+
+    @Test func theRowOpensOnAPosterPastItsEdgeWithoutWideningIt() {
+        let viewModel = rowAtRest()
+        let items = viewModel.group.items
+        // It would reach past the row's edge, which would scroll under the cards.
+        viewModel.posterFocused(items[5].id)
+        viewModel.willOpen(on: items[5].id)
+        viewModel.extendHighlightedPosterInPlace()
+        #expect(!viewModel.card(for: items[5]).isExtended)
+
+        // One that fits widens, so closing lands on it as wide as its card.
+        let other = rowAtRest()
+        other.posterFocused(items[1].id)
+        other.willOpen(on: items[1].id)
+        other.extendHighlightedPosterInPlace()
+        #expect(other.card(for: items[1]).isExtended)
     }
 
     /// What tvOS shows, in the row's content, with the part in view starting at `x`.

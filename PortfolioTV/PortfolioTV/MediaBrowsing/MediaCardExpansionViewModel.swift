@@ -134,7 +134,7 @@ final class MediaCardExpansionViewModel {
         }
         let poster = globalPoster.offsetBy(dx: -globalFrame.minX, dy: -globalFrame.minY)
         guard startsLifted else { return poster }
-        let grow = RelatedMediaGroupCarouselView.Metrics.liftScale(forWidth: poster.width) - 1
+        let grow = RelatedMediaGroupCarouselView.Metrics.liftScale(for: poster.size) - 1
         return poster.insetBy(dx: -poster.width * grow / 2, dy: -poster.height * grow / 2)
     }
 }
