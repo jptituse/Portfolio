@@ -8,7 +8,8 @@ import Synchronization
 /// everyone in their casts and crews, by TMDb IDs of their own (`personID(named:)`), with what each is
 /// credited on (`/person/{id}/combined_credits`). It signs people in with the Jellyfin accounts of the
 /// `MockJellyfinServer` it's set up with: through Quick Connect, once that server has had the code
-/// authorized, or with a username and password. It keeps their session cookies, turns away a request
+/// authorized, or with a username and password; and its own accounts (`localAccounts`) by email address
+/// and password (`/auth/local`). It keeps their session cookies, turns away a request
 /// without one as Seerr does, and records every request. Requests never leave the process:
 /// `MockSeerrServer.sessionConfiguration` routes each one to the server listening at its scheme, host
 /// and port. Each instance gets its own host unless it's given a URL, so tests can run in parallel.
@@ -128,6 +129,18 @@ public final class MockSeerrServer: Sendable {
         public var modifiedBy: String?
     }
 
+    /// One of Seerr's own accounts, which signs in with an email address and a password, as Seerr's
+    /// local users do.
+    public struct LocalAccount: Sendable {
+        public var email: String
+        public var password: String
+
+        public init(email: String, password: String) {
+            self.email = email
+            self.password = password
+        }
+    }
+
     /// How the server responds.
     public enum Behavior: Sendable {
         /// Behaves like a working Seerr.
@@ -149,6 +162,12 @@ public final class MockSeerrServer: Sendable {
     public let allowsNewUsers: Bool
     /// The Jellyfin usernames it has imported, which sign in whether or not it lets in new ones.
     public let importedUsers: [String]
+    /// Its own accounts, which sign in by email address.
+    public let localAccounts: [LocalAccount]
+    /// Whether it takes Jellyfin passwords (Settings › Users › Enable Jellyfin Sign-In), and its own
+    /// accounts' email addresses (Enable Local Sign-In), as it does unless someone turns them off.
+    public let allowsJellyfinSignIn: Bool
+    public let allowsLocalSignIn: Bool
     /// Whether its CSRF protection is on (Settings › Network).
     public let csrfProtection: Bool
     /// Whether the people signed in can request movies, and whether their requests are approved at
@@ -181,7 +200,7 @@ public final class MockSeerrServer: Sendable {
     let seasonSettingsStore = Mutex((partialRequests: true, specialEpisodes: false))
     let failsToListServersStore = Mutex(false)
     let requestBodyStore = Mutex<[Data]>([])
-    /// Seerr's users, by Jellyfin username: their Seerr IDs.
+    /// Seerr's users, by Jellyfin username, or by email address for its own accounts: their Seerr IDs.
     let users: Mutex<[String: Int]>
     /// TMDb's shows: see `MockSeerrServer+Requests.swift`.
     let showStore = Mutex<[Show]>([])
@@ -199,6 +218,9 @@ public final class MockSeerrServer: Sendable {
         supportsQuickConnect: Bool = true,
         allowsNewUsers: Bool = true,
         importedUsers: [String] = [],
+        localAccounts: [LocalAccount] = [],
+        allowsJellyfinSignIn: Bool = true,
+        allowsLocalSignIn: Bool = true,
         csrfProtection: Bool = false,
         canRequest: Bool = true,
         autoApproves: Bool = false,
@@ -211,12 +233,16 @@ public final class MockSeerrServer: Sendable {
         self.supportsQuickConnect = supportsQuickConnect
         self.allowsNewUsers = allowsNewUsers
         self.importedUsers = importedUsers
+        self.localAccounts = localAccounts
+        self.allowsJellyfinSignIn = allowsJellyfinSignIn
+        self.allowsLocalSignIn = allowsLocalSignIn
         self.csrfProtection = csrfProtection
         self.canRequest = canRequest
         self.autoApproves = autoApproves
         self.behavior = behavior
         movieStore = Mutex(movies)
-        users = Mutex(Dictionary(uniqueKeysWithValues: importedUsers.enumerated().map { ($1, $0 + 1) }))
+        let known = importedUsers + localAccounts.map { $0.email.lowercased() }
+        users = Mutex(Dictionary(uniqueKeysWithValues: known.enumerated().map { ($1, $0 + 1) }))
         Self.registry.withLock { $0[Self.origin(of: url)] = WeakServer(server: self) }
     }
 
@@ -327,6 +353,7 @@ public final class MockSeerrServer: Sendable {
             }
             return signIn(account.name)
         case ("POST", "auth/jellyfin"):
+            guard allowsJellyfinSignIn else { return Response(status: 500, json: ["error": "Jellyfin login is disabled"]) }
             let body = body(of: request)
             guard let name = body?["username"] as? String,
                 let account = jellyfin?.accounts.first(where: { $0.name == name }),
@@ -334,6 +361,19 @@ public final class MockSeerrServer: Sendable {
                 return Response(status: 401, json: ["message": "INVALID_CREDENTIALS"])
             }
             return signIn(account.name)
+        case ("POST", "auth/local"):
+            // As Seerr's own accounts sign in: by email address, in lowercase, turning away one it doesn't
+            // know as it does a wrong password.
+            guard allowsLocalSignIn else { return Response(status: 500, json: ["error": "Password sign-in is disabled."]) }
+            let body = body(of: request)
+            guard let email = (body?["email"] as? String)?.lowercased(), let password = body?["password"] as? String,
+                !email.isEmpty, !password.isEmpty else {
+                return Response(status: 500, json: ["error": "You must provide both an email address and a password."])
+            }
+            guard localAccounts.contains(where: { $0.email.lowercased() == email && $0.password == password }) else {
+                return Response(status: 403, json: ["message": "Access denied."])
+            }
+            return signIn(email, isLocal: true)
         case ("POST", "auth/logout"):
             if let cookie = cookies(in: request)["connect.sid"] { sessions.withLock { _ = $0.removeValue(forKey: cookie) } }
             return Response(status: 200, json: ["status": "ok"])
@@ -413,8 +453,8 @@ public final class MockSeerrServer: Sendable {
         }
     }
 
-    /// Signs a Jellyfin account in, if Seerr lets it in: a new session, and its cookie.
-    private func signIn(_ name: String) -> Response {
+    /// Signs a Jellyfin account in, if Seerr lets it in, or one of its own: a new session, and its cookie.
+    private func signIn(_ name: String, isLocal: Bool = false) -> Response {
         let isKnown = users.withLock { $0[name] != nil }
         guard isKnown || allowsNewUsers else { return Response(status: 403, json: ["message": "Access denied."]) }
         users.withLock { users in
@@ -422,9 +462,15 @@ public final class MockSeerrServer: Sendable {
         }
         let cookie = "s%3A\(UUID().uuidString.lowercased()).signature"
         sessions.withLock { $0[cookie] = name }
-        // A user Seerr has just made has no display name yet.
         var json = userJSON(name)
-        if !isKnown { json["displayName"] = nil }
+        if isLocal {
+            // `/auth/local` reads only the user's identifier, email and password, so its answer names them
+            // by their email address, and says nothing of Jellyfin.
+            json = ["id": json["id"] ?? 0, "displayName": name, "permissions": 0, "warnings": [String]()]
+        } else if !isKnown {
+            // A user Seerr has just made has no display name yet.
+            json["displayName"] = nil
+        }
         return Response(status: 200, json: json, cookies: ["connect.sid=\(cookie); Path=/; Max-Age=2592000; HttpOnly; SameSite=Lax"])
     }
 
@@ -498,7 +544,13 @@ public final class MockSeerrServer: Sendable {
     private func userJSON(_ name: String) -> [String: Any] {
         let id = users.withLock { $0[name] } ?? 0
         let permissions = permissionStore.withLock { $0[name] } ?? Self.requestPermission
-        return ["id": id, "displayName": name, "jellyfinUsername": name, "userType": 3, "permissions": permissions, "requestCount": 0]
+        if localAccounts.contains(where: { $0.email.lowercased() == name }) {
+            return ["id": id, "displayName": name, "userType": 2, "permissions": permissions, "requestCount": 0]
+        }
+        var json: [String: Any] = ["id": id, "displayName": name, "jellyfinUsername": name, "userType": 3, "permissions": permissions, "requestCount": 0]
+        // Who they are on Seerr's Jellyfin server, which Seerr keeps for each Jellyfin user it signs in.
+        if let account = jellyfin?.accounts.first(where: { $0.name == name }) { json["jellyfinUserId"] = account.id }
+        return json
     }
 
     /// `MovieResult`, as Seerr lists a movie, with its media's status if Seerr has a record of it.

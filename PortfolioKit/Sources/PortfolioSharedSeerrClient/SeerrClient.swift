@@ -1,11 +1,12 @@
 import Foundation
 
-/// Talks to Seerr (`/api/v1`): finds it at an address, signs someone in with their Jellyfin account and
-/// out again, and, signed in, asks what it suggests and requests movies (`SeerrClient+Movies.swift`).
+/// Talks to Seerr (`/api/v1`): finds it at an address, signs someone in with a Jellyfin account or one of
+/// Seerr's own and out again, and, signed in, asks what it suggests and requests movies
+/// (`SeerrClient+Movies.swift`).
 ///
-/// Each person signs in with their own Jellyfin account, never with Seerr's API key, so whatever they
-/// ask for is theirs in Seerr. Seerr keeps them signed in with a session cookie, which each request
-/// carries itself: the client keeps no cookies of its own, so profiles' sessions never mix.
+/// Each person signs in with an account of their own, never with Seerr's API key, so whatever they ask
+/// for is theirs in Seerr. Seerr keeps them signed in with a session cookie, which each request carries
+/// itself: the client keeps no cookies of its own, so profiles' sessions never mix.
 public struct SeerrClient: Sendable {
     private let makeSessionConfiguration: @Sendable () -> URLSessionConfiguration
 
@@ -135,13 +136,15 @@ public struct SeerrClient: Sendable {
     }
 
     /// Signs someone in with their Jellyfin username and password, which go to Seerr once and aren't
-    /// kept: for when Quick Connect can't, such as on a Seerr older than 3.4.
+    /// kept: for when Quick Connect can't, such as on a Seerr older than 3.4, or for an account that
+    /// isn't signed in on this device.
     ///
-    /// - Throws: `SeerrError.wrongPassword`, `.accessDenied`, `.unreachable` or `.serverError`;
-    ///   `CancellationError` if the task is cancelled.
+    /// - Throws: `SeerrError.wrongPassword`, `.accessDenied`, `.jellyfinSignInOff`, `.unreachable` or
+    ///   `.serverError`; `CancellationError` if the task is cancelled.
     public func signIn(to server: SeerrServer, username: String, password: String) async throws -> SeerrSession {
         let body = try JSONEncoder().encode(["username": username, "password": password])
         let (data, response) = try await send(post("auth/jellyfin", on: server.url, body: body), on: server.url)
+        let failure = Self.failure(in: data)
         switch response.statusCode {
         case 200:
             return try session(on: server, user: data, response: response)
@@ -149,9 +152,32 @@ public struct SeerrClient: Sendable {
             throw SeerrError.wrongPassword
         case 403:
             throw SeerrError.accessDenied
+        case 500 where failure?.error == SeerrAPI.jellyfinSignInOff:
+            throw SeerrError.jellyfinSignInOff
         default:
             // A wrong password can come back as Jellyfin's own status, with Seerr's word for it.
-            if Self.failure(in: data)?.message == SeerrAPI.invalidCredentials { throw SeerrError.wrongPassword }
+            if failure?.message == SeerrAPI.invalidCredentials { throw SeerrError.wrongPassword }
+            throw SeerrError.serverError(statusCode: response.statusCode)
+        }
+    }
+
+    /// Signs someone in with one of Seerr's own accounts, by its email address and password
+    /// (`POST /auth/local`), which go to Seerr once and aren't kept. Seerr reads the address in
+    /// lowercase, and turns away an address it doesn't know as it does a wrong password.
+    ///
+    /// - Throws: `SeerrError.wrongPassword`, `.localSignInOff`, `.unreachable` or `.serverError`;
+    ///   `CancellationError` if the task is cancelled.
+    public func signIn(to server: SeerrServer, email: String, password: String) async throws -> SeerrSession {
+        let body = try JSONEncoder().encode(["email": email, "password": password])
+        let (data, response) = try await send(post("auth/local", on: server.url, body: body), on: server.url)
+        switch response.statusCode {
+        case 200:
+            return try session(on: server, user: data, response: response)
+        case 403:
+            throw SeerrError.wrongPassword
+        case 500 where Self.failure(in: data)?.error == SeerrAPI.localSignInOff:
+            throw SeerrError.localSignInOff
+        default:
             throw SeerrError.serverError(statusCode: response.statusCode)
         }
     }
@@ -174,13 +200,15 @@ public struct SeerrClient: Sendable {
         guard (200..<300).contains(response.statusCode) else { throw SeerrError.serverError(statusCode: response.statusCode) }
     }
 
-    /// The session Seerr started for a sign-in: who it signed in, and its session cookie.
+    /// The session Seerr started for a sign-in: who it signed in, which account that is, and its session
+    /// cookie.
     private func session(on server: SeerrServer, user data: Data, response: HTTPURLResponse) throws -> SeerrSession {
         guard let user = try? JSONDecoder().decode(SeerrAPI.User.self, from: data),
             let cookie = Self.cookies(in: response)[SeerrAPI.sessionCookie] else {
             throw SeerrError.serverError(statusCode: response.statusCode)
         }
-        return SeerrSession(server: server, user: SeerrUser(id: user.id, name: user.name ?? ""), cookie: cookie)
+        let account = user.jellyfinUserId.flatMap { $0.isEmpty ? nil : SeerrSession.Account.jellyfin(userID: $0) } ?? .local
+        return SeerrSession(server: server, user: SeerrUser(id: user.id, name: user.name ?? ""), account: account, cookie: cookie)
     }
 
     // MARK: Requests
@@ -324,4 +352,9 @@ extension SeerrAPI {
     /// down (`ApiErrorCode.InvalidCredentials`).
     static let accessDenied = "Access denied."
     static let invalidCredentials = "INVALID_CREDENTIALS"
+    /// What Seerr answers, under `error`, while someone who runs it has turned off signing in with
+    /// Jellyfin (Settings › Users › Enable Jellyfin Sign-In), and with its own accounts' email addresses
+    /// (Enable Local Sign-In).
+    static let jellyfinSignInOff = "Jellyfin login is disabled"
+    static let localSignInOff = "Password sign-in is disabled."
 }

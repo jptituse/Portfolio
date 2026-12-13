@@ -63,6 +63,21 @@ struct SettingsSeerrTests {
         #expect(settings.path == [.services, .seerr])
     }
 
+    /// Types Seerr's address, and waits for the picker of who signs in to it.
+    func connect(_ seerr: MockSeerrServer, in settings: SettingsViewModel) async throws -> SeerrAccountPickerViewModel {
+        try select("address", in: settings)
+        try type(seerr.url.absoluteString, in: settings)
+        await waitUntil { settings.seerrSignIn != nil || settings.confirmation != nil }
+        return try #require(settings.seerrSignIn, "No picker: \(settings.confirmation?.message ?? "")")
+    }
+
+    /// Types Seerr's address, and signs the profile in as themselves.
+    func connectAndSignIn(_ seerr: MockSeerrServer, in settings: SettingsViewModel) async throws {
+        let picker = try await connect(seerr, in: settings)
+        await picker.pick(try #require(picker.initialFocus))
+        await waitUntil { row("account", in: settings)?.title == "Sign Out" }
+    }
+
     @Test func listsSeerrUnderServicesOffUntilItsConnected() async throws {
         let settings = try await settings()
 
@@ -72,7 +87,7 @@ struct SettingsSeerrTests {
         #expect(row("Seerr", in: settings)?.value == "Off")
     }
 
-    @Test func connectsSeerrByItsAddressAndSignsTheProfileInWithoutAPassword() async throws {
+    @Test func connectsSeerrByItsAddressThenAsksWhoSignsInToIt() async throws {
         let seerr = MockSeerrServer(jellyfin: jellyfin)
         let settings = try await settings()
         try openSeerr(in: settings)
@@ -81,15 +96,30 @@ struct SettingsSeerrTests {
 
         try select("address", in: settings)
         try type(try #require(seerr.url.host()), in: settings)
-        await waitUntil { row("account", in: settings)?.title == "Sign Out" }
+        await waitUntil { settings.seerrSignIn != nil }
 
         #expect(row("address", in: settings)?.value == "\(seerr.url.host() ?? ""):5055")
+        // Nobody is signed in yet: the picker asks who.
+        #expect(seerr.activeSessions.isEmpty)
+        #expect(row("account", in: settings)?.title == "Sign In")
+        let picker = try #require(settings.seerrSignIn)
+        #expect(picker.title == "Sign In to Seerr As")
+        #expect(picker.tiles.map(\.name) == ["alex"])
+        #expect(picker.tiles.first?.detail == "Living Room")
+        #expect(picker.initialFocus == picker.tiles.first?.id)
+
+        await picker.pick(try #require(picker.initialFocus))
+
+        #expect(settings.seerrSignIn == nil)
+        #expect(row("account", in: settings)?.title == "Sign Out")
         #expect(row("account", in: settings)?.value == "alex")
+        #expect(row("account", in: settings)?.description == "Signed in to Seerr with your account on Living Room. Signs out on this Apple TV.")
         #expect(row("usesSeerr", in: settings)?.value == "On")
         #expect(settings.menu(.seerr).rows.map(\.id) == ["address", "usesSeerr", "hidesAdultContent", "account", "disconnect"])
         #expect(settings.menu(.services).row("Seerr")?.value == "On")
         // Signed in with Quick Connect: the code was entered on Jellyfin, and no password was asked for.
         #expect(jellyfin.requests.contains { $0.url?.path == "/QuickConnect/Authorize" })
+        #expect(picker.path.isEmpty)
         #expect(settings.textEdit == nil)
         #expect(settings.confirmation == nil)
     }
@@ -98,22 +128,19 @@ struct SettingsSeerrTests {
         let seerr = MockSeerrServer(jellyfin: jellyfin)
         let settings = try await settings()
         try openSeerr(in: settings)
-        try select("address", in: settings)
-        try type(seerr.url.absoluteString, in: settings)
-        await waitUntil { row("account", in: settings)?.title == "Sign Out" }
+        try await connectAndSignIn(seerr, in: settings)
 
         let relaunched = SeerrAccounts.mocked(storage: seerrStorage)
         let profile = try #require(sessionManager.state.session.map { ProfileID(serverID: $0.server.id, userID: $0.user.id) })
         #expect(relaunched.session(for: profile)?.user.name == "alex")
+        #expect(relaunched.session(for: profile)?.account == .jellyfin(userID: profile.userID))
     }
 
     @Test func turnsSeerrOffForTheProfileWithoutSigningOut() async throws {
         let seerr = MockSeerrServer(jellyfin: jellyfin)
         let settings = try await settings()
         try openSeerr(in: settings)
-        try select("address", in: settings)
-        try type(seerr.url.absoluteString, in: settings)
-        await waitUntil { row("usesSeerr", in: settings) != nil }
+        try await connectAndSignIn(seerr, in: settings)
 
         try select("usesSeerr", in: settings)
 
@@ -127,9 +154,7 @@ struct SettingsSeerrTests {
         let seerr = MockSeerrServer(jellyfin: jellyfin)
         let settings = try await settings()
         try openSeerr(in: settings)
-        try select("address", in: settings)
-        try type(seerr.url.absoluteString, in: settings)
-        await waitUntil { row("hidesAdultContent", in: settings) != nil }
+        try await connectAndSignIn(seerr, in: settings)
         let row = try #require(row("hidesAdultContent", in: settings))
         #expect(row.title == "Hide Adult Content")
         #expect(row.value == "On")
@@ -149,9 +174,7 @@ struct SettingsSeerrTests {
         let seerr = MockSeerrServer(jellyfin: jellyfin)
         let settings = try await settings()
         try openSeerr(in: settings)
-        try select("address", in: settings)
-        try type(seerr.url.absoluteString, in: settings)
-        await waitUntil { row("account", in: settings)?.title == "Sign Out" }
+        try await connectAndSignIn(seerr, in: settings)
 
         try select("account", in: settings)
         await waitUntil { row("account", in: settings)?.title == "Sign In" && seerr.activeSessions.isEmpty }
@@ -161,8 +184,11 @@ struct SettingsSeerrTests {
         #expect(row("hidesAdultContent", in: settings) == nil)
         #expect(settings.menu(.services).row("Seerr")?.value == "Not Signed In")
 
+        // Signing in again asks who, as connecting did.
         try select("account", in: settings)
-        await waitUntil { row("account", in: settings)?.title == "Sign Out" }
+        let picker = try #require(settings.seerrSignIn)
+        await picker.pick(try #require(picker.initialFocus))
+        #expect(row("account", in: settings)?.title == "Sign Out")
         #expect(seerr.activeSessions.count == 1)
     }
 
@@ -170,34 +196,38 @@ struct SettingsSeerrTests {
         let seerr = MockSeerrServer(version: "3.3.0", jellyfin: jellyfin, supportsQuickConnect: false)
         let settings = try await settings()
         try openSeerr(in: settings)
-        try select("address", in: settings)
-        try type(seerr.url.absoluteString, in: settings)
-        await waitUntil { settings.textEdit != nil }
+        let picker = try await connect(seerr, in: settings)
 
-        let edit = try #require(settings.textEdit)
-        #expect(edit.isSecure)
-        #expect(edit.title == "Jellyfin Password")
-        try type("hunter2", in: settings)
-        await waitUntil { row("account", in: settings)?.title == "Sign Out" }
+        await picker.pick(try #require(picker.initialFocus))
 
+        let step = try #require(picker.path.last)
+        #expect(step.asksForPassword)
+        #expect(!step.asksForUsername)
+        #expect(step.title == "alex")
+        #expect(step.prompt == "Seerr couldn’t sign alex in with Quick Connect. Enter alex’s password on Living Room to sign in to Seerr as them. It goes to Seerr once, and isn’t kept.")
+        step.password = "hunter2"
+        await step.signIn()
+
+        #expect(settings.seerrSignIn == nil)
         #expect(row("account", in: settings)?.value == "alex")
         // The password is let go of.
-        #expect(settings.textDraft.isEmpty)
+        #expect(step.password.isEmpty)
     }
 
     @Test func saysWhenThePasswordIsWrong() async throws {
         let seerr = MockSeerrServer(jellyfin: jellyfin, supportsQuickConnect: false)
         let settings = try await settings()
         try openSeerr(in: settings)
-        try select("address", in: settings)
-        try type(seerr.url.absoluteString, in: settings)
-        await waitUntil { settings.textEdit != nil }
+        let picker = try await connect(seerr, in: settings)
+        await picker.pick(try #require(picker.initialFocus))
+        let step = try #require(picker.path.last)
 
-        try type("wrong", in: settings)
-        await waitUntil { settings.confirmation != nil }
+        step.password = "wrong"
+        await step.signIn()
 
-        #expect(settings.confirmation?.title == "Couldn't Sign In to Seerr")
-        #expect(settings.confirmation?.message == "Seerr didn't accept that password.")
+        #expect(step.errorMessage == "That password is incorrect.")
+        #expect(step.password.isEmpty)
+        #expect(settings.seerrSignIn === picker)
         #expect(row("account", in: settings)?.title == "Sign In")
     }
 
@@ -205,11 +235,27 @@ struct SettingsSeerrTests {
         let seerr = MockSeerrServer(jellyfin: jellyfin, allowsNewUsers: false)
         let settings = try await settings()
         try openSeerr(in: settings)
-        try select("address", in: settings)
-        try type(seerr.url.absoluteString, in: settings)
-        await waitUntil { settings.confirmation != nil }
+        let picker = try await connect(seerr, in: settings)
 
-        #expect(settings.confirmation?.message == "Seerr doesn't let alex sign in. Someone who runs it can import them from Jellyfin, in Seerr's Users.")
+        await picker.pick(try #require(picker.initialFocus))
+
+        #expect(picker.errorMessage == "Seerr doesn't let alex sign in. Someone who runs it can import them from Jellyfin, in Seerr's Users.")
+        #expect(picker.path.isEmpty)
+        #expect(row("account", in: settings)?.title == "Sign In")
+    }
+
+    @Test func goingBackOutOfThePickerSignsNoOneIn() async throws {
+        let seerr = MockSeerrServer(jellyfin: jellyfin)
+        let settings = try await settings()
+        try openSeerr(in: settings)
+        _ = try await connect(seerr, in: settings)
+
+        // As Menu dismissing it does.
+        settings.seerrSignIn = nil
+
+        #expect(seerr.activeSessions.isEmpty)
+        #expect(row("account", in: settings)?.title == "Sign In")
+        #expect(row("address", in: settings)?.value != "Not Set")
     }
 
     @Test func saysWhenSeerrIsntAtTheAddress() async throws {
@@ -228,9 +274,7 @@ struct SettingsSeerrTests {
         let seerr = MockSeerrServer(jellyfin: jellyfin)
         let alexSettings = try await settings()
         try openSeerr(in: alexSettings)
-        try select("address", in: alexSettings)
-        try type(seerr.url.absoluteString, in: alexSettings)
-        await waitUntil { row("account", in: alexSettings)?.title == "Sign Out" }
+        try await connectAndSignIn(seerr, in: alexSettings)
 
         let samSettings = try await settings(as: "sam", password: "swordfish")
         try openSeerr(in: samSettings)
@@ -238,7 +282,10 @@ struct SettingsSeerrTests {
         #expect(row("address", in: samSettings)?.value == row("address", in: alexSettings)?.value)
         #expect(row("account", in: samSettings)?.title == "Sign In")
         try select("account", in: samSettings)
-        await waitUntil { row("account", in: samSettings)?.title == "Sign Out" }
+        let picker = try #require(samSettings.seerrSignIn)
+        // Sam's own account first, then Alex's, which is signed in here too.
+        #expect(picker.tiles.map(\.name) == ["sam", "alex"])
+        await picker.pick(try #require(picker.initialFocus))
         #expect(row("account", in: samSettings)?.value == "sam")
     }
 
@@ -246,9 +293,7 @@ struct SettingsSeerrTests {
         let seerr = MockSeerrServer(jellyfin: jellyfin)
         let settings = try await settings()
         try openSeerr(in: settings)
-        try select("address", in: settings)
-        try type(seerr.url.absoluteString, in: settings)
-        await waitUntil { row("account", in: settings)?.title == "Sign Out" }
+        try await connectAndSignIn(seerr, in: settings)
 
         try select("disconnect", in: settings)
         let disconnect = try #require(settings.confirmation?.actions.first)
@@ -265,9 +310,7 @@ struct SettingsSeerrTests {
         let seerr = MockSeerrServer(jellyfin: jellyfin)
         let settings = try await settings()
         try openSeerr(in: settings)
-        try select("address", in: settings)
-        try type(seerr.url.absoluteString, in: settings)
-        await waitUntil { row("account", in: settings)?.title == "Sign Out" }
+        try await connectAndSignIn(seerr, in: settings)
         settings.back()
         settings.back()
 
