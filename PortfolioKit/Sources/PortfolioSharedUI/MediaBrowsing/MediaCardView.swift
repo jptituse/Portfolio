@@ -12,6 +12,7 @@ import SwiftUI
 public struct MediaCardView: View {
     let viewModel: MediaCardViewModel
     let artworkFrame: CGRect?
+    let landscapeOpacity: Double?
 
     @Environment(\.viewState) private var layer
     @Environment(\.hidesSpoilers) private var hidesSpoilers
@@ -20,9 +21,14 @@ public struct MediaCardView: View {
     ///   fills the card. It animates along with the card's own frame, in the same animation, so the two
     ///   never drift apart: computing it afresh on every frame of the motion instead put it a few
     ///   frames ahead of the card on an Apple TV, the poster showing around it.
-    public init(viewModel: MediaCardViewModel, artworkFrame: CGRect? = nil) {
+    ///   - landscapeOpacity: how much the landscape art covers the poster, set on every frame by whoever
+    ///     drives the card's motion that way, such as a row opening into platters
+    ///     (`Metrics.landscapeOpacity(opened:)`); nil, it fades on its own timing as the card's form
+    ///     changes.
+    public init(viewModel: MediaCardViewModel, artworkFrame: CGRect? = nil, landscapeOpacity: Double? = nil) {
         self.viewModel = viewModel
         self.artworkFrame = artworkFrame
+        self.landscapeOpacity = landscapeOpacity
     }
 
     public var body: some View {
@@ -175,7 +181,7 @@ public struct MediaCardView: View {
     /// loads ahead of time.
     @ViewBuilder private var landscapeArtwork: some View {
         ZStack {
-            if viewModel.loadsLandscapeArtwork(in: layer) {
+            if viewModel.loadsLandscapeArtwork(in: layer) || (landscapeOpacity ?? 0) > 0 {
                 // Until it has loaded, the poster shows through. It's what a card grows into, so it
                 // goes ahead of posters waiting to download.
                 RemoteImageView(url: viewModel.landscapeArtworkURL, priority: .high) { image in
@@ -186,9 +192,10 @@ public struct MediaCardView: View {
                 } placeholder: {
                     Color.clear
                 }
-                // Its own timing for the fade, opacity alone: the images still move with the card.
-                .animation(fade(showing: viewModel.showsLandscapeArtwork(in: layer))) { content in
-                    content.opacity(viewModel.showsLandscapeArtwork(in: layer) ? 1 : 0)
+                // Its own timing for the fade, opacity alone: the images still move with the card. Or as
+                // it's told on each frame of a motion, with no timing of its own.
+                .animation(landscapeOpacity == nil ? fade(showing: viewModel.showsLandscapeArtwork(in: layer)) : nil) { content in
+                    content.opacity(landscapeOpacity ?? (viewModel.showsLandscapeArtwork(in: layer) ? 1 : 0))
                 }
                 // It goes at once: a view fading out keeps its last layout, while the card may be moving.
                 .transition(.asymmetric(insertion: .opacity, removal: .identity))
@@ -196,9 +203,10 @@ public struct MediaCardView: View {
         }
     }
 
-    /// How the landscape art fades over the poster: quickly, early in the motion, both ways. A poster
-    /// filling a card that's getting wider zooms in, so the landscape art covers it before it has grown
-    /// much; shrinking back, the poster shows again early, and shrinks with the card.
+    /// How the landscape art fades over the poster: over the first two thirds of the motion, starting
+    /// slowly, both ways (`Metrics.landscapeFadeIn`). A poster filling a card that's getting wider zooms
+    /// in, so the landscape art covers it before the card has finished growing; shrinking back, the
+    /// poster shows again before the card lands, and shrinks with it.
     private func fade(showing: Bool) -> Animation {
         showing ? Metrics.landscapeFadeIn : Metrics.landscapeFadeOut
     }

@@ -409,4 +409,17 @@ struct MediaCardViewModelTests {
         viewModel.posterArtworkSize = CGSize(width: 500, height: 800)
         #expect(viewModel.posterArtworkURL == nil)
     }
+
+    @Test func aPostersLandscapeArtCrossfadesLateInItsRowsOpening() {
+        let opacity = MediaCardView.Metrics.landscapeOpacity(opened:)
+        #expect(opacity(0) == 0)
+        #expect(opacity(0.79) == 0)
+        #expect(opacity(0.8) == 0)
+        #expect(abs(opacity(0.84) - 0.5) < 0.0001)
+        #expect(opacity(0.88) == 1)
+        #expect(opacity(1) == 1)
+        // It eases in and out, with no hard edges.
+        #expect(opacity(0.81) < 0.1)
+        #expect(opacity(0.87) > 0.9)
+    }
 }
