@@ -213,7 +213,7 @@ public final class MediaDetailViewModel: Identifiable {
     /// On a show's page, its card describes the episode its row starts on, which Play plays.
     private func showNextEpisode() {
         guard item.kind == .series, let id = startingEpisodeID, let next = episodes.first(where: { $0.item.id == id }) else { return }
-        card.detailInfo.update(nextEpisode: next.item, isWatched: next.userData.isPlayed)
+        card.show(nextEpisode: next.item)
     }
 
     /// The card of `episode`'s own page, opened from its row: its art fetched at the sizes a

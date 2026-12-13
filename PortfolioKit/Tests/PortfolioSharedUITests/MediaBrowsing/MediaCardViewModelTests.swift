@@ -30,6 +30,50 @@ struct MediaCardViewModelTests {
         #expect(viewModel.detailInfo.title == MediaItem.samples[1].name)
     }
 
+    @Test func aShowsCardDescribesItsNextEpisodeAndPlaySaysHowFarIntoItTheUserIs() {
+        let updates = UserDataUpdates()
+        let show = MediaItem(id: "stick", name: "Stick", kind: .series, overview: "A golf pro.")
+        let card = MediaCardViewModel(item: show, userDataUpdates: updates)
+        let next = MediaItem(
+            id: "stick-2",
+            name: "Episode 2",
+            kind: .episode,
+            overview: "The second.",
+            runtime: .seconds(2_700),
+            episode: EpisodeInfo(seriesName: "Stick", seriesID: "stick", seasonNumber: 1, episodeNumber: 2)
+        )
+        #expect(!card.canResume)
+
+        card.show(nextEpisode: next)
+
+        #expect(card.detailInfo.episodeLead == "S1, E2 · Episode 2")
+        #expect(card.detailInfo.overview == "The second.")
+        #expect(!card.canResume)
+        #expect(card.timeRemainingLabel == "45m")
+
+        // Played partway since: Play resumes it, saying how much is left.
+        updates.update(UserData(playbackPosition: .seconds(900), lastPlayed: .now), for: next.id)
+        #expect(card.canResume)
+        #expect(card.progress == 1.0 / 3)
+        #expect(card.timeRemainingLabel == "30m")
+
+        // Given the show as loaded again, as Home does as the player closes, it still describes it.
+        card.item = show
+        #expect(card.detailInfo.episodeLead == "S1, E2 · Episode 2")
+        #expect(card.detailInfo.overview == "The second.")
+        #expect(card.canResume)
+    }
+
+    @Test func onlyAShowsCardTakesANextEpisode() {
+        let movie = MediaCardViewModel(item: MediaItem(id: "dune", name: "Dune", kind: .movie, overview: "Spice."))
+        let episode = MediaItem(id: "stick-2", name: "Episode 2", kind: .episode, episode: EpisodeInfo(seriesID: "stick", seasonNumber: 1, episodeNumber: 2))
+
+        movie.show(nextEpisode: episode)
+
+        #expect(movie.nextEpisode == nil)
+        #expect(movie.detailInfo.episodeLead == nil)
+    }
+
     @Test func showsTheLogoOnlyOnceThePosterWidens() {
         #expect(!viewModel.showsLogo(in: .root))
 

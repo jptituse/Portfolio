@@ -156,6 +156,77 @@ struct CurrentProfileViewModelTests {
         #expect(card.detailInfo.episodeLead == "S1, E2 · Episode 2")
     }
 
+    @Test func aShowsCardFollowsAnEpisodePlayedAtOnceAsThePlayerStops() async throws {
+        let stick = MockJellyfinServer.Item(name: "Stick", type: "Series")
+        let second = episode(2, of: stick)
+        let mock = MockJellyfinServer(items: [
+            stick,
+            episode(1, of: stick, played: true, lastPlayed: 100),
+            second,
+            episode(3, of: stick),
+        ])
+        let profile = try await signedIn(to: mock)
+        let card = MediaCardViewModel(item: MediaItem(id: stick.id, name: "Stick", kind: .series), userDataUpdates: profile.userDataUpdates)
+        profile.prepareDetails(for: card)
+        await waitUntil { card.detailInfo.episodeLead != nil }
+        #expect(card.detailInfo.episodeLead == "S1, E2 · Episode 2")
+        #expect(!card.canResume)
+
+        // The second, played partway: the card says how much of it is left as the player stops, before
+        // the server has heard.
+        mock.hold("/Sessions/Playing/Stopped")
+        let engine = FakePlaybackEngine()
+        let item = MediaItem(
+            id: second.id,
+            name: "Episode 2",
+            kind: .episode,
+            runtime: .seconds(2_700),
+            episode: EpisodeInfo(seriesName: "Stick", seriesID: stick.id, seasonNumber: 1, episodeNumber: 2)
+        )
+        let player = profile.makePlayer(for: item) { engine }
+        player.start()
+        await waitUntil { engine.isPlaying }
+        engine.currentTime = .seconds(900)
+        player.close()
+        await waitUntil { card.canResume }
+
+        #expect(card.detailInfo.episodeLead == "S1, E2 · Episode 2")
+        #expect(card.timeRemainingLabel == "30m")
+        mock.release("/Sessions/Playing/Stopped")
+    }
+
+    @Test func aShowsCardMovesOnToTheNextEpisodeOnceOneIsWatched() async throws {
+        let stick = MockJellyfinServer.Item(name: "Stick", type: "Series")
+        let second = episode(2, of: stick)
+        let mock = MockJellyfinServer(items: [stick, episode(1, of: stick, played: true, lastPlayed: 100), second, episode(3, of: stick)])
+        let profile = try await signedIn(to: mock)
+        let card = MediaCardViewModel(item: MediaItem(id: stick.id, name: "Stick", kind: .series), userDataUpdates: profile.userDataUpdates)
+        profile.prepareDetails(for: card)
+        await waitUntil { card.detailInfo.episodeLead != nil }
+
+        mock.hold("/Sessions/Playing/Stopped")
+        let engine = FakePlaybackEngine()
+        let item = MediaItem(
+            id: second.id,
+            name: "Episode 2",
+            kind: .episode,
+            runtime: .seconds(2_700),
+            episode: EpisodeInfo(seriesName: "Stick", seriesID: stick.id, seasonNumber: 1, episodeNumber: 2)
+        )
+        let player = profile.makePlayer(for: item) { engine }
+        player.start()
+        await waitUntil { engine.isPlaying }
+        // Past 90%: watched.
+        engine.currentTime = .seconds(2_600)
+        player.close()
+        await waitUntil { card.detailInfo.episodeLead == "S1, E3 · Episode 3" }
+
+        #expect(card.detailInfo.episodeLead == "S1, E3 · Episode 3")
+        #expect(card.nextEpisode?.name == "Episode 3")
+        #expect(!card.canResume)
+        mock.release("/Sessions/Playing/Stopped")
+    }
+
     @Test func asksAShowsEpisodesAsPlayIsPressedUnlessAskedJustBefore() async throws {
         let stick = MockJellyfinServer.Item(name: "Stick", type: "Series")
         let mock = MockJellyfinServer(items: [stick, episode(1, of: stick)])
@@ -180,5 +251,28 @@ struct CurrentProfileViewModelTests {
         for _ in 0..<200 where !condition() {
             try? await Task.sleep(for: .milliseconds(10))
         }
+    }
+
+    // MARK: Where playback stopped
+
+    @Test(arguments: [
+        // Stopped in its first 5%: nothing to resume, as the server saves it.
+        (Duration.seconds(200), Duration.zero, false),
+        // Partway: where it stopped.
+        (.seconds(3_000), .seconds(3_000), false),
+        // Past 90%: watched, with nothing to resume.
+        (.seconds(5_500), .zero, true),
+    ])
+    func showsWhereItStoppedAtOnce(stoppedAt position: Duration, resumesFrom resume: Duration, isWatched: Bool) {
+        let movie = MediaItem(id: "dune", name: "Dune", kind: .movie, runtime: .seconds(6_000))
+        let before = UserData(isFavorite: true, playCount: 1, lastPlayed: .distantPast)
+
+        let after = CurrentProfileViewModel.userData(of: movie, stoppedAt: position, after: before)
+
+        #expect(after.playbackPosition == resume)
+        #expect(after.isPlayed == isWatched)
+        #expect(after.playCount == (isWatched ? 2 : 1))
+        #expect(after.isFavorite)
+        #expect(after.lastPlayed.map { $0 > .distantPast } == true)
     }
 }
