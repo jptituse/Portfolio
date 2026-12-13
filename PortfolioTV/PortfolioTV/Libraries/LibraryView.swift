@@ -82,11 +82,11 @@ struct LibraryView: View {
             case .sidebarItem(let sidebarItem):
                 viewModel.sidebarItemFocused(sidebarItem)
             case .poster(let id):
-                guard let item = viewModel.items.first(where: { $0.id == id }) else { break }
-                viewModel.posterFocused(item)
+                guard let card = viewModel.drawnCard(withID: id) else { break }
+                viewModel.posterFocused(card.item)
                 // Once focus rests there, the backdrop follows, with the art the poster has loaded to
                 // grow into.
-                backdrop.focusMoved(toArtworkAt: viewModel.card(for: item).landscapeArtworkURL)
+                backdrop.focusMoved(toArtworkAt: card.landscapeArtworkURL)
             case .detail, nil:
                 break
             }

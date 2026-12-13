@@ -93,7 +93,10 @@ struct MediaDetailPageView: View {
                     }
                     .scrollIndicators(.hidden)
                     .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, offset in
-                        scroll.progress = min(1, max(0, offset / screen.height))
+                        // Only when it changes, as it stops changing once the card has scrolled away: the
+                        // backdrop and the logo read it.
+                        let progress = min(1, max(0, offset / screen.height))
+                        if progress != scroll.progress { scroll.progress = progress }
                         if offset > Metrics.leftTop, !hasLeftTop { hasLeftTop = true }
                     }
                     .onScrollPhaseChange { _, phase in
@@ -294,9 +297,12 @@ struct MediaDetailPageView: View {
                     }
                 }
             }
-            if !viewModel.people.isEmpty {
-                row("Cast & Crew") {
-                    ForEach(viewModel.people) { person in
+            let people = viewModel.people
+            if !people.isEmpty {
+                // Lazy: the circles never change size, and a film's cast and crew can run to a hundred,
+                // each built, and its picture asked for, as the page is built ahead.
+                row("Cast & Crew", isLazy: true) {
+                    ForEach(people) { person in
                         MediaDetailPersonView(
                             name: person.name,
                             role: person.role,
@@ -326,18 +332,26 @@ struct MediaDetailPageView: View {
     }
 
     /// A titled row that scrolls sideways, to the screen's edges.
-    /// A titled row that scrolls along. A row of posters (`holdsPosters`) leaves a focused one room
-    /// to lift clear of its title.
+    /// A titled row that scrolls along. Lazy (`isLazy`) only where what's in it never changes size: a
+    /// lazy stack places what it hasn't drawn from what it has measured. A row of posters
+    /// (`holdsPosters`) leaves a focused one room to lift clear of its title.
     private func row<Content: View>(
         _ title: String,
+        isLazy: Bool = false,
         holdsPosters: Bool = false,
         @ViewBuilder content: () -> Content
     ) -> some View {
         VStack(alignment: .leading, spacing: Metrics.titleSpacing + (holdsPosters ? Metrics.posterLiftRoom : 0)) {
             sectionTitle(title)
             ScrollView(.horizontal) {
-                HStack(alignment: .top, spacing: Metrics.itemSpacing) {
-                    content()
+                if isLazy {
+                    LazyHStack(alignment: .top, spacing: Metrics.itemSpacing) {
+                        content()
+                    }
+                } else {
+                    HStack(alignment: .top, spacing: Metrics.itemSpacing) {
+                        content()
+                    }
                 }
             }
             .scrollIndicators(.hidden)

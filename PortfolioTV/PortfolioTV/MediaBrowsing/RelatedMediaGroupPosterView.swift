@@ -5,11 +5,30 @@ import SwiftUI
 /// A related media group at rest: a titled, horizontally scrolling row of posters inside the browsing
 /// view. Opening the row hands its items over to `RelatedMediaGroupCarouselView`, and the posters hide
 /// underneath. Each poster reports where it is, so the cards can grow out of it and land back on it.
-struct RelatedMediaGroupPosterView: View {
+///
+/// It's equal to another for the same row, open or not, in the same browsing view, so the browsing view
+/// drawing its rows again, as it does whenever focus moves, doesn't build every row again: given a
+/// closure, which never compares equal, each row's body ran on every press, rows times posters, just as
+/// tvOS started moving focus. What the row shows comes from its view model, which it follows itself.
+struct RelatedMediaGroupPosterView: View, Equatable {
     let viewModel: RelatedMediaGroupViewModel
     let isOpen: Bool
     var focus: FocusState<BrowsingFocus?>.Binding
-    let onSelect: (MediaItem) -> Void
+    /// The browsing view's, which a poster selected opens the row on.
+    let browsing: MediaBrowsingViewModel
+    /// Whether its posters lift with focus: only near the row focus is in (see
+    /// `MediaBrowsingView.liftsPosters(inRow:)`). Turned off rather than taken away, so nothing in the
+    /// row is built anew.
+    var liftsPosters = true
+    /// Whether it draws its posters: only near the row focus is in (see
+    /// `MediaBrowsingView.drawsPosters(inRow:)`). Otherwise each is space of its own size, so the row
+    /// lays out, and scrolls, just as it would.
+    var drawsPosters = true
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.viewModel === rhs.viewModel && lhs.browsing === rhs.browsing && lhs.isOpen == rhs.isOpen
+            && lhs.liftsPosters == rhs.liftsPosters && lhs.drawsPosters == rhs.drawsPosters
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Metrics.titleSpacing) {
@@ -26,7 +45,7 @@ struct RelatedMediaGroupPosterView: View {
                     HStack(spacing: viewModel.posterSpacing) {
                         ForEach(Array(viewModel.group.items.enumerated()), id: \.element.id) { index, item in
                             Group {
-                                if viewModel.isDrawn(index) {
+                                if drawsPosters && viewModel.isDrawn(index) {
                                     poster(for: item)
                                 } else {
                                     standIn(for: item)
@@ -71,11 +90,11 @@ struct RelatedMediaGroupPosterView: View {
         let card = viewModel.card(for: item)
         let size = viewModel.posterSize(of: card)
         return Button {
-            onSelect(item)
+            browsing.select(item, in: viewModel)
         } label: {
             MediaCardView(viewModel: card)
                 .frame(width: size.width, height: size.height)
-                .posterLift(size: size)
+                .posterLift(size: size, isEnabled: liftsPosters)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
                     viewModel.posterMoved(item.id, to: frame)
                 }

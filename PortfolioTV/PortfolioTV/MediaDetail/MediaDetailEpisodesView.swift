@@ -26,6 +26,7 @@ struct MediaDetailEpisodesView: View {
     var body: some View {
         let seasons = viewModel.seasons
         let selected = selectedSeason ?? startingSeason
+        let focused = focus.wrappedValue
         ScrollViewReader { reader in
             VStack(alignment: .leading, spacing: Metrics.tabsSpacing) {
                 HStack(spacing: Metrics.tabSpacing) {
@@ -44,11 +45,17 @@ struct MediaDetailEpisodesView: View {
                 ScrollView(.horizontal) {
                     LazyHStack(alignment: .top, spacing: Metrics.episodeSpacing) {
                         ForEach(viewModel.episodes, id: \.item.id) { card in
-                            MediaDetailEpisodeView(card: card, focus: focus) {
+                            MediaDetailEpisodeView(
+                                card: card,
+                                focus: focus,
+                                stillHasFocus: focused == .episode(card.item.id),
+                                textHasFocus: focused == .episodeInfo(card.item.id)
+                            ) {
                                 onPlay(card)
                             } onOpen: {
                                 onOpen(card)
                             }
+                            .equatable()
                             .id(card.item.id)
                         }
                     }

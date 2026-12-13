@@ -402,6 +402,12 @@ public final class LibraryViewModel {
         cards.values.forEach(setArtworkSizes)
     }
 
+    /// The card of the poster `id` in the grid, if it's been drawn: found as focus moves, without going
+    /// through what the grid shows, which for Discover leaves out adult content all over again.
+    public func drawnCard(withID id: MediaItem.ID) -> MediaCardViewModel? {
+        cards[id]
+    }
+
     /// An item's poster in the grid.
     public func card(for item: MediaItem) -> MediaCardViewModel {
         if let card = cards[item.id] { return card }

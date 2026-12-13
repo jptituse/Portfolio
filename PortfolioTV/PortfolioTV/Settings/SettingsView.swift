@@ -23,16 +23,20 @@ struct SettingsView: View {
     @State private var leftFrom: [SettingsMenu.ID: SettingsMenu.Row.ID] = [:]
 
     var body: some View {
+        // Built once: each menu is built afresh from the preferences whenever it's asked for, and focus
+        // moving draws Settings again.
+        let open = openMenu
+        let row = focusedRow.flatMap(open.row)
         VStack(spacing: 0) {
-            title
+            title(of: open)
             HStack(alignment: .top, spacing: Metrics.paneSpacing) {
                 SettingsDescriptionView(
-                    tile: focusedRow.flatMap { openMenu.row($0)?.tile } ?? openMenu.tile,
-                    description: viewModel.description(of: focusedRow, in: openMenu.id)
+                    tile: row?.tile ?? open.tile,
+                    description: row?.description ?? open.summary
                 )
                 .frame(width: Metrics.descriptionWidth)
                 ZStack(alignment: .top) {
-                    SettingsMenuView(menu: viewModel.menu(shown), focus: $focus)
+                    SettingsMenuView(menu: shown == open.id ? open : viewModel.menu(shown), focus: $focus)
                         .id(shown)
                         .transition(.push(from: isGoingDeeper ? .trailing : .leading))
                 }
@@ -120,17 +124,17 @@ struct SettingsView: View {
 
     /// The open menu's title, cross-fading with the tile when that changes, and otherwise changing in
     /// place.
-    private var title: some View {
+    private func title(of open: SettingsMenu) -> some View {
         ZStack {
-            Text(openMenu.title)
+            Text(open.title)
                 .font(Metrics.titleFont)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
-                .id(openMenu.tile)
+                .id(open.tile)
                 .transition(.opacity)
                 .accessibilityAddTraits(.isHeader)
         }
-        .animation(SettingsDescriptionView.Metrics.crossFade, value: openMenu.tile)
+        .animation(SettingsDescriptionView.Metrics.crossFade, value: open.tile)
         .frame(height: Metrics.titleHeight)
     }
 

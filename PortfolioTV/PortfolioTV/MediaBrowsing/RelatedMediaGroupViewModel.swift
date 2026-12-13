@@ -349,10 +349,12 @@ final class RelatedMediaGroupViewModel: Identifiable {
                 Set(group.items[max(0, index - reach)...min(group.items.count - 1, index + reach)].map(\.id))
             }
         } ?? []
+        // Only those that change: a write tells everything that reads it, whatever it writes.
         for item in group.items where warm.contains(item.id) {
-            card(for: item).isWarm = true
+            let card = card(for: item)
+            if !card.isWarm { card.isWarm = true }
         }
-        for card in cards.values where !warm.contains(card.item.id) {
+        for card in cards.values where card.isWarm && !warm.contains(card.item.id) {
             card.isWarm = false
         }
     }
