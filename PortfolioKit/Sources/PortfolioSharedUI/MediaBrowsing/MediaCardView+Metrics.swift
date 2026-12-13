@@ -7,11 +7,29 @@ extension MediaCardView {
         public static var labelFadeOut: Animation { .easeOut(duration: 0.064) }
         /// A label arriving once its card has stopped moving.
         public static var labelFadeIn: Animation { .easeInOut(duration: 0.25) }
-        /// Landscape art covering the poster, early in a card's 0.44 s widening or growth.
-        static var landscapeFadeIn: Animation { .easeOut(duration: 0.2) }
-        /// Landscape art uncovering the poster as a card narrows or shrinks back to one: early, so the
-        /// poster shrinks with the card.
-        static var landscapeFadeOut: Animation { .easeOut(duration: 0.2) }
+        /// Landscape art covering the poster over the first two thirds of a card's 0.44 s widening or
+        /// growth, starting slowly. Over its first 0.2 s, on an ease out, it was at 38% by 50 ms: a few
+        /// frames dropped as the motion started, as an Apple TV drops them while focus moves, and the
+        /// picture seemed to jump. This is at 6% by then and at half by 0.15 s, when the card is nearly two
+        /// thirds of the way, and at its steepest a third gentler, so the poster, zooming in as its card
+        /// widens, shows a little longer.
+        static var landscapeFadeIn: Animation { .easeInOut(duration: 0.3) }
+        /// Landscape art uncovering the poster as a card narrows or shrinks back to one, the same way,
+        /// so the poster comes back while the card shrinks, without a jump as the motion starts.
+        static var landscapeFadeOut: Animation { .easeInOut(duration: 0.3) }
+        /// Where a row opening into platters crossfades its posters' landscape art over them, and back,
+        /// as how far the row has opened: late, from 80% open to 88% (the owner's call), as the platters
+        /// settle, and closing, early, just as they start to shrink. On the motion's curve that's 210 to
+        /// 254 ms into 0.44 s opening, and 39 to 56 ms closing.
+        public static let landscapeCrossfade: ClosedRange<CGFloat> = 0.8...0.88
+
+        /// How much a poster's landscape art covers it with its row `progress` of the way open, easing in
+        /// and out across `landscapeCrossfade` (a smoothstep), so it has no hard edges either way.
+        public static func landscapeOpacity(opened progress: CGFloat) -> Double {
+            let span = landscapeCrossfade.upperBound - landscapeCrossfade.lowerBound
+            let t = min(1, max(0, (progress - landscapeCrossfade.lowerBound) / span))
+            return Double(t * t * (3 - 2 * t))
+        }
 
         public static let posterCornerRadius: CGFloat = 16
 
