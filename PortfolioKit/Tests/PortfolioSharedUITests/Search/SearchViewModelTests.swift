@@ -76,6 +76,21 @@ struct SearchViewModelTests {
         #expect(search.message == nil)
     }
 
+    @Test func searchesWhatShowsAgainAsSearchShowsAgainKeepingItMeanwhile() async throws {
+        let search = try await searched("dune", on: mock)
+        let before = searches(to: mock)
+        // Added since.
+        mock.items.append(MockJellyfinServer.Item(name: "Dune: Part Two", genres: ["Drama"]))
+
+        search.refresh()
+        // What shows stays until the answer comes.
+        #expect(search.items.count == 4)
+        await waitUntil { search.items.count == 5 }
+
+        #expect(search.items.contains { $0.name == "Dune: Part Two" })
+        #expect(searches(to: mock) > before)
+    }
+
     @Test func findsPeople() async throws {
         let search = try await searched("amy", on: mock)
 

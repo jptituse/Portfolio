@@ -105,6 +105,11 @@ struct LibraryView: View {
         }
         // A card shrinks back onto its poster, which mustn't move meanwhile.
         .onChange(of: expansion.card != nil || isPlayerUp, initial: true) { _, holds in viewModel.holdsItems = holds }
+        // Something was played: what's watched may have changed, so the grid loads again, showing it once
+        // the card open over it has shrunk back (`holdsItems`).
+        .onChange(of: isPlayerUp) { _, isPlayerUp in
+            if !isPlayerUp, isShowing { Task { await viewModel.load() } }
+        }
     }
 }
 

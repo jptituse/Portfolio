@@ -428,10 +428,23 @@ public final class SearchViewModel {
         })
     }
 
+    /// Searches what's showing again, as Search shows again: things may have been added, watched or
+    /// requested since. What shows stays until the answers come, and changes only where they differ; if
+    /// the server can't answer, it stays as it was. Other filters are asked again as they're chosen.
+    public func refresh() {
+        let term = Self.term(text)
+        guard !term.isEmpty, searching == nil, resultsTerm == term, resultsFilter == chosenFilter, failure == nil else { return }
+        let filter = chosenFilter
+        found = [:]
+        findBeyondServer(term, again: true)
+        searching = (term, filter, Task { await search(for: term, in: filter, keepingWhatShowsOnFailure: true) })
+    }
+
     /// Searches `filter` for `term`, and Top Results too, unless it's known, for which filters have
     /// anything in them, showing the server's answer as it comes; and has the request service find what
-    /// it has for the text alongside, apart from it (`findBeyondServer(_:)`).
-    private func search(for term: String, in filter: SearchFilter) async {
+    /// it has for the text alongside, apart from it (`findBeyondServer(_:)`). Searching again what shows
+    /// (`keepingWhatShowsOnFailure`), a failure leaves it as it was.
+    private func search(for term: String, in filter: SearchFilter, keepingWhatShowsOnFailure: Bool = false) async {
         guard let session else { return }
         findBeyondServer(term)
         let asksTopResults = filter != .topResults && (foundTerm != term || found[.topResults] == nil)
@@ -446,6 +459,10 @@ public final class SearchViewModel {
         } catch {
             // A newer search took over.
             guard !Task.isCancelled, !(error is CancellationError) else { return }
+            guard !keepingWhatShowsOnFailure else {
+                searching = nil
+                return
+            }
             answer = .failure(error)
         }
         show(answer, for: term, in: filter, session: session)
@@ -458,12 +475,12 @@ public final class SearchViewModel {
     /// filter chosen meanwhile doesn't cut it short. What it finds shows once it has answered, while the
     /// text is still `term`; if it can't say within `requestsTimeout`, it's given up on, nothing it found
     /// before shows any more, and it's asked again for the text next time.
-    private func findBeyondServer(_ term: String) {
+    private func findBeyondServer(_ term: String, again: Bool = false) {
         if let findingBeyondServer, findingBeyondServer.term != term {
             findingBeyondServer.task.cancel()
             self.findingBeyondServer = nil
         }
-        guard findingBeyondServer == nil, beyondServerTerm != term, let requests, requests.isAvailable() else { return }
+        guard findingBeyondServer == nil, again || beyondServerTerm != term, let requests, requests.isAvailable() else { return }
         findingBeyondServer = (term, Task { [requestsTimeout] in
             let found = await Self.find(term, with: requests, givingUpAfter: requestsTimeout)
             // A newer one took over.
