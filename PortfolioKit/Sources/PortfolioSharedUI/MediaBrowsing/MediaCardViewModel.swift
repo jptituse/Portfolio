@@ -293,6 +293,21 @@ public final class MediaCardViewModel {
         userData(of: item)
     }
 
+    /// Whether the profile has watched it: all of a show.
+    public var isWatched: Bool {
+        userData.isPlayed
+    }
+
+    /// Whether it can be marked watched or not (#84): a movie, show, season, episode or music video on
+    /// the server.
+    public var canMarkWatched: Bool {
+        guard item.isOnServer else { return false }
+        switch item.kind {
+        case .movie, .series, .season, .episode, .musicVideo: return true
+        case .boxSet, .folder, .other: return false
+        }
+    }
+
     private func userData(of item: MediaItem) -> UserData {
         userDataUpdates?.userData(for: item) ?? item.userData
     }

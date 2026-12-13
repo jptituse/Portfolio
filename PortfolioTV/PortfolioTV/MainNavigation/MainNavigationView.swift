@@ -173,6 +173,7 @@ struct MainNavigationView: View {
         .environment(\.detailPages, DetailPagesAction(navigation: viewModel, profile: currentProfile))
         .environment(\.prepareDetails, PrepareDetailsAction(currentProfile))
         .environment(\.profilePreferences, currentProfile.preferences)
+        .environment(\.markWatched, MarkWatchedAction(currentProfile))
         .fullScreenCover(item: $player, onDismiss: playerDidClose) { presentation in
             PlayerView(viewModel: presentation.player, fadesIn: presentation.fadesIn, onClose: closePlayer)
                 // A player of its own for each episode, from the start.
@@ -197,6 +198,13 @@ struct MainNavigationView: View {
         }
         // Seerr turned off or signed out takes Discover away, and Home shows if it was showing.
         .onChange(of: viewModel.listsDiscover) { viewModel.discoverListingChanged() }
+        // Something marked watched or not: Home's Continue Watching and the rows that follow what's
+        // watched change, so it loads again, showing it once the card over it closes (`holdsRows`), or
+        // as it next shows.
+        .onChange(of: currentProfile.watchedMarks) {
+            home.somethingPlayed()
+            if viewModel.selection == .home { Task { await home.load() } }
+        }
         #if DEBUG
         .onAppear(perform: playTestVideoIfAsked)
         .onAppear(perform: useSampleRequestsIfAsked)

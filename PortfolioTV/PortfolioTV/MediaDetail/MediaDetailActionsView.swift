@@ -3,8 +3,8 @@ import PortfolioSharedUI
 import SwiftUI
 
 /// A card's actions, under its details: Play, or Resume where the user left off (`PlayLabelView`), then
-/// Information, Add to My Watchlist, the profile's own rating, and, while there's somewhere to resume
-/// from, Start from the Beginning. Information opens the item's page below the card (`detailPages`)
+/// Information, Add to My Watchlist, Mark as Watched or Unwatched, the profile's own rating, and, while
+/// there's somewhere to resume from, Start from the Beginning. Information opens the item's page below the card (`detailPages`)
 /// scrolled all the way down to its facts, and Down opens it on its first row, unless the page is what
 /// draws them, which then scrolls to its facts itself (`onInformation`). Once the card is full screen and
 /// settled, they build its page ahead, hidden, so it only has to be revealed. Each knows which
@@ -65,6 +65,7 @@ struct MediaDetailActionsView<Focus: Hashable, Trailing: View>: View {
     @Environment(\.prepareDetails) private var prepareDetails
     @Environment(\.detailPages) private var detailPages
     @Environment(\.profilePreferences) private var profilePreferences
+    @Environment(\.markWatched) private var markWatched
 
     var body: some View {
         let showsActions = banner?.showsActions ?? true
@@ -92,6 +93,20 @@ struct MediaDetailActionsView<Focus: Hashable, Trailing: View>: View {
                     Button("Add to My Watchlist", systemImage: "plus") {}
                         .labelStyle(.iconOnly)
                         .disabled(true)
+                    if markWatched.isAvailable && card.canMarkWatched {
+                        // Says what it will do; its symbol, filled once it's watched, says where it is.
+                        Button(
+                            card.isWatched ? "Mark as Unwatched" : "Mark as Watched",
+                            systemImage: card.isWatched ? "checkmark.circle.fill" : "checkmark.circle"
+                        ) {
+                            markWatched(!card.isWatched, card.item)
+                        }
+                        .labelStyle(.iconOnly)
+                        .contentTransition(.symbolEffect(.replace))
+                        .disabled(isRating)
+                        .focused($focusedAction, equals: .watched)
+                        .accessibilityIdentifier("detail.watched")
+                    }
                     if let profilePreferences {
                         rating(in: profilePreferences)
                             .focused($focusedAction, equals: .rating)
@@ -202,6 +217,7 @@ struct MediaDetailActionsView<Focus: Hashable, Trailing: View>: View {
         switch action {
         case .play: onPlay != nil
         case .information: true
+        case .watched: markWatched.isAvailable && card.canMarkWatched
         case .rating: profilePreferences != nil
         case .startFromBeginning: onPlay != nil && card.canResume
         // Only a movie beyond the server has it (`MovieRequestActionsView`), and only a request in
@@ -299,6 +315,7 @@ enum MediaDetailDestination: Hashable {
 enum MediaDetailAction: Hashable {
     case play
     case information
+    case watched
     case rating
     case startFromBeginning
     /// Request, in Play's place, on the full-screen card and page of a movie beyond the server

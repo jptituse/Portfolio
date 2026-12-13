@@ -272,6 +272,11 @@ public final class MockJellyfinServer: Sendable {
     public let isQuickConnectEnabled: Bool
 
     private let recorded = Mutex<[URLRequest]>([])
+    private let playedMarks = Mutex<[(item: String, isWatched: Bool)]>([])
+    /// The items marked watched or not, in order (`/UserPlayedItems`).
+    public var marksWatched: [(item: String, isWatched: Bool)] {
+        playedMarks.withLock { $0 }
+    }
     /// Quick Connect sign-ins under way, by their secret: each one's code, and the account that
     /// authorized it, once one has.
     private let quickConnects = Mutex<[String: (code: String, account: Account?)]>([:])
@@ -576,6 +581,29 @@ public final class MockJellyfinServer: Sendable {
             guard account(for: request) != nil else { return Response(status: 401) }
             capabilityReports.withLock { $0.append(request.bodyData ?? Data()) }
             return Response(status: 204)
+        // Marking watched or not, as Jellyfin does (`BaseItem.MarkPlayed`, `MarkUnplayed`): a show's or a
+        // season's episodes along with it, and unwatched, nothing to resume and no date played.
+        case (let method, let path) where (method == "POST" || method == "DELETE") && path.hasPrefix("/UserPlayedItems/"):
+            guard account(for: request) != nil else { return Response(status: 401) }
+            let itemID = String(path.split(separator: "/")[1])
+            guard items.contains(where: { $0.id == itemID }) else { return Response(status: 404) }
+            let isWatched = method == "POST"
+            itemStore.withLock { items in
+                for index in items.indices where items[index].id == itemID || items[index].seriesID == itemID {
+                    items[index].isPlayed = isWatched
+                    items[index].watchedMinutes = 0
+                    items[index].isNextUp = false
+                    if isWatched {
+                        items[index].playCount = max(1, items[index].playCount)
+                        items[index].lastPlayed = .now
+                    } else {
+                        items[index].playCount = 0
+                        items[index].lastPlayed = nil
+                    }
+                }
+            }
+            playedMarks.withLock { $0.append((itemID, isWatched)) }
+            return Response(status: 200, json: userDataJSON(items.first { $0.id == itemID }!))
         case ("GET", let path) where path.hasPrefix("/UserItems/") && path.hasSuffix("/UserData"):
             guard account(for: request) != nil else { return Response(status: 401) }
             let itemID = path.split(separator: "/")[1]

@@ -1,3 +1,4 @@
+import Foundation
 import Observation
 import PortfolioShared
 
@@ -7,11 +8,12 @@ import PortfolioShared
 /// would rebuild the row around it.
 ///
 /// Whichever was played last wins (`UserData.lastPlayed`, which the server stamps as playback starts),
-/// so an item loaded again after playing somewhere else shows that.
+/// so an item loaded again after playing somewhere else shows that. A change that doesn't stamp it, such
+/// as marking an item unwatched, which clears it, counts as of when it was made.
 @MainActor
 @Observable
 public final class UserDataUpdates {
-    private var updates: [MediaItem.ID: UserData] = [:]
+    private var updates: [MediaItem.ID: (userData: UserData, asOf: Date?)] = [:]
 
     public init() {}
 
@@ -19,11 +21,12 @@ public final class UserDataUpdates {
     public func userData(for item: MediaItem) -> UserData {
         guard let update = updates[item.id] else { return item.userData }
         let loaded = item.userData.lastPlayed ?? .distantPast
-        return (update.lastPlayed ?? .distantPast) >= loaded ? update : item.userData
+        return (update.asOf ?? update.userData.lastPlayed ?? .distantPast) >= loaded ? update.userData : item.userData
     }
 
-    /// Records the user's state for an item, as the server has it after playing it.
-    public func update(_ userData: UserData, for item: MediaItem.ID) {
-        updates[item] = userData
+    /// Records the user's state for an item, as the server has it after playing it, or after a change
+    /// made `asOf` then, such as marking it watched or not.
+    public func update(_ userData: UserData, for item: MediaItem.ID, asOf: Date? = nil) {
+        updates[item] = (userData, asOf)
     }
 }
