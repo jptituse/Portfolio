@@ -258,7 +258,8 @@ struct SearchView: View {
         }
     }
 
-    /// A row's title over what's in it, which scrolls sideways.
+    /// A row's title over what's in it, which scrolls sideways. Lazy, as what's in each row is all one
+    /// size, so only what's on screen is built and asks for its artwork: Seerr's row can run to dozens.
     private func rowLayout<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: Metrics.titleSpacing) {
             Text(title)
@@ -267,7 +268,7 @@ struct SearchView: View {
                 // Apart from a filter's title, which can read the same.
                 .accessibilityIdentifier("search.rowTitle")
             ScrollView(.horizontal) {
-                HStack(alignment: .top, spacing: Metrics.itemSpacing) {
+                LazyHStack(alignment: .top, spacing: Metrics.itemSpacing) {
                     content()
                 }
             }

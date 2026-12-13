@@ -43,7 +43,10 @@ struct PersonDetailPageView: View {
                 ScrollView(.vertical) {
                     VStack(alignment: .leading, spacing: Metrics.sectionSpacing) {
                         header
-                        ForEach(viewModel.rows, id: \.self, content: row)
+                        ForEach(viewModel.rows, id: \.self) { row in
+                            PersonDetailRowView(viewModel: viewModel, row: row, expansion: expansion, focus: $focus, posterLeftBehind: postersLeftBehind[row])
+                                .equatable()
+                        }
                         if let message = viewModel.message {
                             Text(message)
                                 .font(.callout)
@@ -86,10 +89,12 @@ struct PersonDetailPageView: View {
                 showsBiography = false
             }
         }
-        .onChange(of: focus) { _, focus in
-            guard case .poster(let item) = focus else { return }
-            viewModel.posterFocused(item)
-            if let row = viewModel.row(of: item) { postersLeftBehind[row] = item }
+        .onChange(of: focus) { old, new in
+            if case .poster(let item) = new { viewModel.posterFocused(item) }
+            // Kept as focus leaves a row, not on every move along it, which would draw the row again.
+            guard case .poster(let left) = old, let row = viewModel.row(of: left) else { return }
+            if case .poster(let item) = new, viewModel.row(of: item) == row { return }
+            postersLeftBehind[row] = left
         }
     }
 
@@ -203,58 +208,6 @@ struct PersonDetailPageView: View {
     }
 
     // MARK: What they're in
-
-    /// A titled row that scrolls sideways, to the screen's edges, as an item page's. Not lazy, as
-    /// Home's rows aren't: the posters past those drawn are space of their own size, so it lays out
-    /// exactly as it would.
-    private func row(_ row: PersonDetailViewModel.Row) -> some View {
-        let cards = viewModel.cards(in: row)
-        return VStack(alignment: .leading, spacing: Metrics.titleSpacing + Metrics.posterLiftRoom) {
-            Text(viewModel.title(of: row))
-                .font(Metrics.rowTitleFont)
-                .vibrantTitle()
-                .padding(.horizontal, Metrics.margin)
-            ScrollView(.horizontal) {
-                HStack(alignment: .top, spacing: Metrics.itemSpacing) {
-                    ForEach(Array(cards.enumerated()), id: \.element.item.id) { index, card in
-                        if viewModel.isDrawn(index, in: row) {
-                            poster(card)
-                        } else {
-                            Color.clear
-                                .frame(width: Metrics.posterSize.width, height: Metrics.posterSize.height)
-                        }
-                    }
-                }
-            }
-            .scrollIndicators(.hidden)
-            .scrollClipDisabled()
-            .contentMargins(.horizontal, Metrics.margin, for: .scrollContent)
-        }
-        .focusSection()
-        .defaultFocus($focus, (postersLeftBehind[row] ?? cards.first?.item.id).map(PersonDetailFocus.poster), priority: .userInitiated)
-    }
-
-    /// A poster, which grows to full screen when selected, as an item page's Related row's.
-    private func poster(_ card: MediaCardViewModel) -> some View {
-        Button {
-            expansion.select(card)
-        } label: {
-            MediaCardView(viewModel: card)
-                .frame(width: Metrics.posterSize.width, height: Metrics.posterSize.height)
-                .posterLift(size: Metrics.posterSize)
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
-                    expansion.posterMoved(card.item.id, to: frame)
-                }
-        }
-        .buttonStyle(MediaCardButtonStyle())
-        // Hidden under its card while that's open, as faint as still takes focus, for its card to hand
-        // focus back to.
-        .opacity(expansion.item == card.item.id ? MediaCardExpansionViewModel.hiddenPosterOpacity : 1)
-        .focused($focus, equals: .poster(card.item.id))
-        .environment(\.viewState, .root)
-        .accessibilityIdentifier("person.poster")
-        .accessibilityLabel(card.item.name)
-    }
 
     /// A poster's card grown to full screen over the page, with its actions.
     private var expandedCard: some View {

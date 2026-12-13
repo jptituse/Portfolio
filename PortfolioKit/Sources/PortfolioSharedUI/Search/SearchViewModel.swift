@@ -165,9 +165,11 @@ public final class SearchViewModel {
                 || (kind == .movies && alsoOnServer.contains { $0.kind == .movie })
                 || (kind == .shows && alsoOnServer.contains { $0.kind == .series })
         }
+        // Each title's genres, folded once, rather than every genre against every title's.
+        let foundGenres = Set((beyondServer + alsoOnServer).flatMap(\.genres).map(Self.folded))
         let found = genres.filter { genre in
             .genre(genre) == chosenFilter || availability?.genres.contains(genre.name) == true
-                || (beyondServer + alsoOnServer).contains { Self.title($0, isIn: genre) }
+                || foundGenres.contains(Self.folded(genre.name))
         }
         let listsBeyondServer = chosenFilter == .beyondServer || availability?.kinds.contains(.beyondServer) == true
             || !beyondServer.isEmpty
@@ -289,7 +291,13 @@ public final class SearchViewModel {
     /// Whether a title the request service found is in `genre`: whether one of its genres has the genre's
     /// name, whatever the case or accents, since the server's genres and TMDb's are named apart.
     private static func title(_ title: MediaItem, isIn genre: Genre) -> Bool {
-        title.genres.contains { $0.compare(genre.name, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame }
+        let name = folded(genre.name)
+        return title.genres.contains { folded($0) == name }
+    }
+
+    /// A genre's name, whatever its case or accents.
+    private static func folded(_ name: String) -> String {
+        name.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
     }
 
     /// Why nothing shows, once a search has been answered: it failed, or found nothing, on the server and,

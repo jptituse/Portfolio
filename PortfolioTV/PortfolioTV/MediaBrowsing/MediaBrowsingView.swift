@@ -31,6 +31,8 @@ struct MediaBrowsingView<Header: View>: View {
     /// Goes up each time focus comes down into the first row from the header, which scrolls the row up
     /// to `firstRowTop`: a request each time, as `scrollToTopRequests`.
     @State private var firstRowRequests = 0
+    /// The row focus is in, or was in last.
+    @State private var focusedRow = 0
     @Environment(\.displayScale) private var displayScale
     @Environment(\.isPlayerUp) private var isPlayerUp
     @Environment(\.preparePlayback) private var preparePlayback
@@ -149,6 +151,9 @@ struct MediaBrowsingView<Header: View>: View {
             // where it plays from while it had focus.
             if let item = viewModel.itemPlayedOnSelect(at: newValue) { preparePlayback(item) }
             if let row = viewModel.rowEntered(from: oldValue, to: newValue) { onRowFocus?(row) }
+            if case .poster(_, let group) = newValue, let index = viewModel.groups.firstIndex(where: { $0.id == group }), index != focusedRow {
+                focusedRow = index
+            }
         }
         // Rows added after the ones showing join them, each row keeping its state.
         .onChange(of: groups) { _, groups in viewModel.setGroups(groups) }
@@ -165,6 +170,24 @@ struct MediaBrowsingView<Header: View>: View {
             onOpenChange?(!isClosed)
         }
         .onDisappear { onOpenChange?(false) }
+    }
+
+    /// Whether the posters in the row at `index` lift with focus (`hoverEffect`): only in the row focus
+    /// is in, or was last, the rows either side, and the first rows, which focus comes down into from the
+    /// header. Each poster whose lift is on costs SwiftUI work on every frame the page scrolls, much of it
+    /// the highlight's glass, wherever the poster is. Focus moves only to the row next to the one it's in,
+    /// so it always comes to posters that lift.
+    private func liftsPosters(inRow index: Int) -> Bool {
+        abs(index - focusedRow) <= Metrics.liftingRowReach || index <= Metrics.liftingRowReach
+    }
+
+    /// Whether the row at `index` draws its posters: only within `drawingRowReach` of the row focus is
+    /// in, or was last, and the first rows, as for `liftsPosters(inRow:)`. That's further than the screen
+    /// shows around focus, so a row has its posters before it comes into view. Every poster drawn costs
+    /// SwiftUI work on every frame the page scrolls, and Home keeps every row it has loaded: with all of
+    /// them drawn, each move between rows cost more the further down Home focus went.
+    private func drawsPosters(inRow index: Int) -> Bool {
+        abs(index - focusedRow) <= Metrics.drawingRowReach || index <= Metrics.drawingRowReach
     }
 
     private var browsing: some View {
@@ -191,10 +214,16 @@ struct MediaBrowsingView<Header: View>: View {
                     .overlay(alignment: .bottom) {
                         if let firstRowTop { firstRowMark(firstRowTop - Metrics.rowSpacing) }
                     }
-                ForEach(viewModel.groups) { group in
-                    RelatedMediaGroupPosterView(viewModel: group, isOpen: viewModel.isOpen(group), focus: $focus) { item in
-                        viewModel.select(item, in: group)
-                    }
+                ForEach(Array(viewModel.groups.enumerated()), id: \.element.id) { index, group in
+                    RelatedMediaGroupPosterView(
+                        viewModel: group,
+                        isOpen: viewModel.isOpen(group),
+                        focus: $focus,
+                        browsing: viewModel,
+                        liftsPosters: liftsPosters(inRow: index),
+                        drawsPosters: drawsPosters(inRow: index)
+                    )
+                    .equatable()
                     // Coming back from the next row, or from above, lands on the poster focus left.
                     .defaultFocus($focus, viewModel.posterToComeBack(to: group), priority: .userInitiated)
                     .opacity(showsRows ? 1 : 0)
@@ -234,6 +263,10 @@ extension MediaBrowsingView {
         static var scrollToFirstRow: Animation { .smooth(duration: 0.5) }
         static var topID: String { "browsing.top" }
         static var firstRowID: String { "browsing.firstRow" }
+        /// How many rows each side of the one focus is in have posters that lift with focus.
+        static var liftingRowReach: Int { 1 }
+        /// How many rows each side of the one focus is in draw their posters.
+        static var drawingRowReach: Int { 3 }
     }
 }
 

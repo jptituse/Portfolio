@@ -7,18 +7,26 @@ import SwiftUI
 /// grows. Below, its number, name, what happens in it, its file's format and audio languages, when it
 /// aired and its rating open its own page; with focus they sit on a platter, showing more of what
 /// happens.
-struct MediaDetailEpisodeView: View {
+///
+/// The row says which of its parts has focus (`stillHasFocus`, `textHasFocus`), and it's equal to another
+/// for the same episode with focus on the same part, so focus moving draws again only the episodes it
+/// leaves and comes to: reading focus itself, every episode drawn was built again on every press.
+struct MediaDetailEpisodeView: View, Equatable {
     let card: MediaCardViewModel
     var focus: FocusState<MediaDetailFocus?>.Binding
+    let stillHasFocus: Bool
+    let textHasFocus: Bool
     let onPlay: () -> Void
     let onOpen: () -> Void
 
     @Environment(\.hidesSpoilers) private var hidesSpoilers
 
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.card === rhs.card && lhs.stillHasFocus == rhs.stillHasFocus && lhs.textHasFocus == rhs.textHasFocus
+    }
+
     var body: some View {
         let isSpoiler = card.isSpoiler(hidingSpoilers: hidesSpoilers)
-        let stillHasFocus = focus.wrappedValue == .episode(card.item.id)
-        let textHasFocus = focus.wrappedValue == .episodeInfo(card.item.id)
         VStack(alignment: .leading, spacing: 0) {
             Button(action: onPlay) {
                 still(blurred: isSpoiler)

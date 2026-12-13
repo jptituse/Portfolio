@@ -26,9 +26,11 @@ public struct ImagePlaceholderView: View {
     }
 
     /// A band of light sweeping across, again and again. Drawn from the time rather than animated, so
-    /// it never joins an animation moving the card it's in.
+    /// it never joins an animation moving the card it's in; at `Metrics.shimmerFrameRate`, as each frame
+    /// is drawn on the main thread, for every poster still loading, and a soft band that slow looks no
+    /// different.
     private var shimmer: some View {
-        TimelineView(.animation) { timeline in
+        TimelineView(.animation(minimumInterval: 1 / Metrics.shimmerFrameRate)) { timeline in
             GeometryReader { proxy in
                 let period = Metrics.shimmerPeriod
                 let progress = timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: period) / period
@@ -54,6 +56,8 @@ extension ImagePlaceholderView {
         static let bandShare = 0.6
         /// Seconds for one sweep.
         static let shimmerPeriod = 1.6
+        /// Frames a second the shimmer is drawn at.
+        static let shimmerFrameRate = 30.0
     }
 }
 

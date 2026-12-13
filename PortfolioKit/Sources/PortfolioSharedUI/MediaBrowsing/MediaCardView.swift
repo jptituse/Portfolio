@@ -79,22 +79,37 @@ public struct MediaCardView: View {
             }
             .overlay(alignment: .bottomTrailing) {
                 // Who's in it, beside the details, once the card fills the screen.
-                MediaDetailCreditsView(card: viewModel)
-                    .padding(.trailing, Metrics.fullScreenDetailsLeadingPadding)
-                    .padding(.bottom, Metrics.detailsBottomMargin)
-                    .opacity(showsDetails && form == .fullScreen ? 1 : 0)
+                if buildsDetails(in: form) {
+                    MediaDetailCreditsView(card: viewModel)
+                        .padding(.trailing, Metrics.fullScreenDetailsLeadingPadding)
+                        .padding(.bottom, Metrics.detailsBottomMargin)
+                        .opacity(showsDetails && form == .fullScreen ? 1 : 0)
+                        .transition(.identity)
+                }
             }
             .overlay(alignment: .bottomLeading) {
-                MediaDetailInfoView(card: viewModel)
-                    .frame(width: MediaDetailInfoView.Metrics.width, alignment: .leading)
-                    .padding(.leading, Metrics.detailsLeadingPadding(for: form))
-                    .padding(.bottom, Metrics.detailsBottomPadding)
-                    .opacity(showsDetails ? 1 : 0)
+                if buildsDetails(in: form) {
+                    MediaDetailInfoView(card: viewModel)
+                        .frame(width: MediaDetailInfoView.Metrics.width, alignment: .leading)
+                        .padding(.leading, Metrics.detailsLeadingPadding(for: form))
+                        .padding(.bottom, Metrics.detailsBottomPadding)
+                        .opacity(showsDetails ? 1 : 0)
+                        .transition(.identity)
+                }
             }
             .overlay {
                 Color.black.opacity(viewModel.isDimmed(in: layer) ? Metrics.dimmedOpacity : 0)
             }
             .clipShape(UnevenRoundedRectangle(cornerRadii: Metrics.cornerRadii(for: form)))
+    }
+
+    /// Whether the details are built: on a platter or full screen, and on a poster only while it's warm,
+    /// as the cards that may become platters are, so they're there, hidden, by the time it does. Built on
+    /// every poster, each hidden poster's details downloaded its logo ahead of the posters, held it in
+    /// memory, laid out its overview and drew its glass, and every one of them was built again whenever
+    /// anything played.
+    private func buildsDetails(in form: MediaCardForm) -> Bool {
+        form != .poster || viewModel.isWarm
     }
 
     /// In the top trailing corner of the poster of something beyond the server, which Seerr suggested,

@@ -10,11 +10,13 @@ struct SettingsMenuView: View {
     var focus: FocusState<SettingsView.Focus?>.Binding
 
     var body: some View {
+        // Once, not per row: it looks through every row, and a language menu has about 200.
+        let isFocusableInfo = !menu.hasSelectableRows
         List {
             ForEach(menu.sections) { section in
                 Section {
                     ForEach(section.rows) { row in
-                        SettingsRowView(row: row, isFocusableInfo: !menu.hasSelectableRows)
+                        SettingsRowView(row: row, isFocusableInfo: isFocusableInfo)
                             .focused(focus, equals: SettingsView.Focus(menu: menu.id, row: row.id))
                             .accessibilityIdentifier("settings.\(row.id)")
                     }

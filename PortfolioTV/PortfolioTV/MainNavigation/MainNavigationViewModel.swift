@@ -176,7 +176,9 @@ final class MainNavigationViewModel {
         guard card.item.isOnServer || request?.card === card || reviewPage != nil,
               !detailPages.contains(where: { $0.viewModel?.card === card && !$0.isLeaving }) else { return }
         // Pages built ahead for other cards; not one still fading out.
-        detailPages.removeAll { !$0.isRevealed && !$0.isLeaving }
+        if detailPages.contains(where: { !$0.isRevealed && !$0.isLeaving }) {
+            detailPages.removeAll { !$0.isRevealed && !$0.isLeaving }
+        }
         detailPages.append(DetailPage(viewModel: request?.page ?? reviewPage ?? makePage(), destination: destination, request: request, review: review))
     }
 
@@ -184,7 +186,12 @@ final class MainNavigationViewModel {
     /// once it has: as another section is chosen, its card goes back onto its poster at once, under the
     /// page, and the page vanished.
     func discardDetails(of card: MediaCardViewModel) {
-        detailPages.removeAll { $0.viewModel?.card === card && !$0.isRevealed && !$0.isLeaving }
+        let isBuilt = { (page: DetailPage) in page.viewModel?.card === card && !page.isRevealed && !page.isLeaving }
+        // Only when there's one to let go of: removing nothing still tells everything that reads the
+        // pages they've changed, and the whole of the main UI was built again as focus moved off each
+        // person in Cast & Crew.
+        guard detailPages.contains(where: isBuilt) else { return }
+        detailPages.removeAll(where: isBuilt)
     }
 
     /// Shows the page of `card` over what's showing, building it if it isn't already, from the card
@@ -213,12 +220,16 @@ final class MainNavigationViewModel {
     func preparePage(of person: Person, making makePage: () -> PersonDetailViewModel) {
         guard !detailPages.contains(where: { $0.isWaiting(for: person) }) else { return }
         // Pages built ahead for anything else; not one still fading out.
-        detailPages.removeAll { !$0.isRevealed && !$0.isLeaving }
+        if detailPages.contains(where: { !$0.isRevealed && !$0.isLeaving }) {
+            detailPages.removeAll { !$0.isRevealed && !$0.isLeaving }
+        }
         detailPages.append(DetailPage(person: makePage()))
     }
 
     /// Lets go of `person`'s page, built ahead, once focus has left them.
     func discardPage(of person: Person) {
+        // Only when there's one to let go of, as with an item's page.
+        guard detailPages.contains(where: { $0.isWaiting(for: person) }) else { return }
         detailPages.removeAll { $0.isWaiting(for: person) }
     }
 
