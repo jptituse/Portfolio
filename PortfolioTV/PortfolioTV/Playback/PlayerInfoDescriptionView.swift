@@ -4,20 +4,26 @@ import SwiftUI
 /// The info panel's Info tab, as the system player's (`AVUnifiedPlayerInfoPanelDescriptionView`): on a
 /// glass panel, the item's artwork, then its heading, what happens in it (three lines, fading out
 /// before a bold MORE if there's more, which Select shows whole) and its genre, year, length, rating and
-/// format, and on the right its actions. Down from the tabs lands on the first action; Left from the
-/// actions reaches the overview.
+/// format, and on the right its action, Start Over. Down from the tabs lands on the action; Left from
+/// it reaches the overview. The Up Next tab describes the next episode the same way, with its still,
+/// and Play.
 struct PlayerInfoDescriptionView: View {
-    let viewModel: PlayerInfoViewModel
+    let description: PlayerInfoViewModel.Description
+    /// Where its artwork is, covering a size in pixels.
+    let artworkURL: (CGSize) -> URL?
+    /// Whether its artwork is blurred, for Spoiler Protection.
+    var blursArtwork = false
+    let action: Action
     var focus: FocusState<PlayerView.Focus?>.Binding
-    let onStartOver: () -> Void
-    let onShowOverview: () -> Void
+    /// Select on the overview, to read all of it.
+    let onShowOverview: (String) -> Void
 
     @Environment(\.displayScale) private var displayScale
     /// Whether the overview runs past its three lines.
     @State private var isTruncated = false
 
     var body: some View {
-        let artworkWidth = Metrics.artworkHeight * viewModel.artworkAspectRatio
+        let artworkWidth = Metrics.artworkHeight * description.artworkAspectRatio
         ZStack(alignment: .topLeading) {
             HStack(alignment: .center, spacing: Metrics.artworkSpacing) {
                 artwork(width: artworkWidth)
@@ -35,15 +41,16 @@ struct PlayerInfoDescriptionView: View {
         .glassEffect(.regular, in: .rect(cornerRadius: Metrics.cornerRadius))
         .padding(.top, Metrics.top)
         .focusSection()
-        // Down from the tabs lands on the first action, not the overview nearer it.
-        .defaultFocus(focus, .infoAction(.startOver), priority: .userInitiated)
+        // Down from the tabs lands on the action, not the overview nearer it.
+        .defaultFocus(focus, .infoAction(action.id), priority: .userInitiated)
     }
 
     private func artwork(width: CGFloat) -> some View {
-        RemoteImageView(url: viewModel.artworkURL(pixelSize: CGSize(width: width * displayScale, height: Metrics.artworkHeight * displayScale))) { image in
+        RemoteImageView(url: artworkURL(CGSize(width: width * displayScale, height: Metrics.artworkHeight * displayScale))) { image in
             image
                 .resizable()
                 .scaledToFill()
+                .blur(radius: blursArtwork ? MediaCardView.Metrics.spoilerBlur : 0, opaque: true)
         } placeholder: {
             ImagePlaceholderView()
         }
@@ -53,12 +60,12 @@ struct PlayerInfoDescriptionView: View {
 
     private var text: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(viewModel.heading)
+            Text(description.heading)
                 .font(Metrics.headingFont)
                 .foregroundStyle(.white)
                 .lineLimit(1)
                 .frame(height: Metrics.headingHeight, alignment: .top)
-            if let overview = viewModel.overview {
+            if let overview = description.overview {
                 overviewButton(overview)
                     .padding(.bottom, Metrics.metadataSpacing)
             }
@@ -71,8 +78,10 @@ struct PlayerInfoDescriptionView: View {
     /// Select.
     private func overviewButton(_ overview: String) -> some View {
         let focused = focus.wrappedValue
-        let isInTab = [.overview, .overviewText, .infoAction(.startOver)].contains(focused)
-        return Button(action: onShowOverview) {
+        let isInTab = [.overview, .overviewText, .infoAction(action.id)].contains(focused)
+        return Button {
+            onShowOverview(overview)
+        } label: {
             OverviewText(text: overview, isTruncated: isTruncated)
                 .background {
                     // As it would lay out with no limit, to know whether it runs past three lines.
@@ -95,16 +104,16 @@ struct PlayerInfoDescriptionView: View {
 
     private var metadata: some View {
         HStack(alignment: .center, spacing: Metrics.badgeGroupSpacing) {
-            if let metadata = viewModel.metadata {
+            if let metadata = description.metadata {
                 Text(metadata)
                     .font(Metrics.metadataFont)
                     .foregroundStyle(.white)
             }
             HStack(spacing: Metrics.badgeSpacing) {
-                if let rating = viewModel.contentRating {
+                if let rating = description.contentRating {
                     MediaDetailInfoView.BadgeView(label: rating)
                 }
-                ForEach(viewModel.badges, id: \.self) { badge in
+                ForEach(description.badges, id: \.self) { badge in
                     MediaDetailInfoView.BadgeView(label: badge, isSmall: true)
                 }
             }
@@ -116,18 +125,18 @@ struct PlayerInfoDescriptionView: View {
 
     private var actions: some View {
         VStack(spacing: Metrics.actionSpacing) {
-            Button(action: onStartOver) {
+            Button(action: action.perform) {
                 Label {
-                    Text("Start Over")
+                    Text(action.title)
                 } icon: {
                     // As large as the system's, beside the name.
-                    Image(systemName: "arrow.counterclockwise")
+                    Image(systemName: action.systemImage)
                         .imageScale(.large)
                 }
                 .frame(maxWidth: .infinity)
             }
-            .focused(focus, equals: .infoAction(.startOver))
-            .accessibilityIdentifier("player.info.startOver")
+            .focused(focus, equals: .infoAction(action.id))
+            .accessibilityIdentifier(action.accessibilityIdentifier)
             // FIXME: Add to Watchlist, as the system player's second action, once the plus saves (#39).
         }
         .buttonStyle(.bordered)
@@ -137,6 +146,25 @@ struct PlayerInfoDescriptionView: View {
 }
 
 extension PlayerInfoDescriptionView {
+    /// The action on the card's right, such as Start Over.
+    struct Action {
+        let id: PlayerView.InfoAction
+        let title: LocalizedStringResource
+        let systemImage: String
+        let accessibilityIdentifier: String
+        let perform: () -> Void
+
+        /// The Info tab's: plays what's playing from its beginning.
+        static func startOver(_ perform: @escaping () -> Void) -> Action {
+            Action(id: .startOver, title: "Start Over", systemImage: "arrow.counterclockwise", accessibilityIdentifier: "player.info.startOver", perform: perform)
+        }
+
+        /// The Up Next tab's: plays the next episode now.
+        static func playNext(_ perform: @escaping () -> Void) -> Action {
+            Action(id: .playNext, title: "Play", systemImage: "play.fill", accessibilityIdentifier: "player.info.playNext", perform: perform)
+        }
+    }
+
     /// The overview cut off after three lines, as `AVTrailingFadeTextView` does: if there's more, the
     /// last line fades out before a bold MORE at its end.
     struct OverviewText: View {

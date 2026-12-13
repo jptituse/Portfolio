@@ -7,11 +7,15 @@ import XCTest
 final class PlayerSkipButtonUITests: PortfolioUITestCase {
     override var launchEnvironment: [String: String] {
         let skipping = name.contains("Automatic") ? "automatic" : "button"
-        // An intro from the start, or from 8 seconds in, so playback plays into it.
-        let start = name.contains("Later") ? 8 : 0
+        // An intro from the start, or from 8 seconds in, so playback plays into it: for a button that goes
+        // by itself, once the test is watching for it.
+        let start = name.contains("Later") || name.contains("GoesByItself") ? 8 : 0
         return [
             "PORTFOLIO_PLAYBACK_TEST_URL": Self.media.absoluteString,
             "PORTFOLIO_PLAYBACK_TEST_SEGMENTS": "intro:\(start)-60:\(skipping)",
+            // Long enough that the button doesn't go by itself while a test drives it, but where a test
+            // waits for it to go.
+            "PORTFOLIO_SKIP_BUTTON_TIMEOUT": name.contains("GoesByItself") ? "4" : "60",
         ]
     }
 
@@ -157,6 +161,25 @@ final class PlayerSkipButtonUITests: PortfolioUITestCase {
     }
 
     @MainActor
+    func testLeftFromTheButtonAmongTheTabsOpensTheInfoPanelOnTheTabBesideIt() {
+        openPlayer()
+        XCTAssertTrue(waitForFocus(skipButton, timeout: 10))
+        press(.up)
+        XCTAssertTrue(skipInControls.waitForExistence(timeout: 3))
+        press(.down)
+        XCTAssertTrue(waitForFocus(skipInControls))
+
+        press(.left)
+
+        XCTAssertTrue(waitForFocus(tab("stats"), timeout: 3), "Left should open the info panel on the tab beside the skip button")
+        XCTAssertTrue(skipInControls.exists, "The skip button should still wait at the end of the tabs")
+        press(.left)
+        XCTAssertTrue(waitForFocus(tab("cast")), "Left should go on along the tabs")
+        press(.right, times: 2)
+        XCTAssertTrue(waitForFocus(skipInControls), "Right from the last tab should come back to the skip button")
+    }
+
+    @MainActor
     func testDownFromTheButtonAtTheCornerOpensTheInfoPanelWithTheButtonAtTheEndOfTheTabs() {
         openPlayer()
         XCTAssertTrue(waitForFocus(skipButton, timeout: 10))
@@ -188,7 +211,7 @@ final class PlayerSkipButtonUITests: PortfolioUITestCase {
     }
 
     @MainActor
-    func testMenuPutsItAwayAndTheRemoteDrivesThePlayerAgain() {
+    func testMenuPutsItAwayUntilTheControlsNextHideAndTheRemoteDrivesThePlayerAgain() {
         openPlayer()
         XCTAssertTrue(waitForFocus(skipButton, timeout: 10))
 
@@ -198,6 +221,45 @@ final class PlayerSkipButtonUITests: PortfolioUITestCase {
         XCTAssertFalse(skipButton.isEnabled, "Menu should put the button away")
         press(.select)
         XCTAssertTrue(wait(for: player, valueIs: "paused"), "Select should pause again once the button's away")
+
+        // Playing, the controls hide again, and the button comes back with them gone.
+        press(.playPause)
+        XCTAssertTrue(wait(for: player, valueIs: "playing"))
+        XCTAssertTrue(waitForFocus(skipButton, timeout: 10), "The button should come back with focus as the controls hide")
+    }
+
+    @MainActor
+    func testTheButtonGoesByItselfAndWaitsAmongTheTabs() {
+        openPlayer()
+        XCTAssertTrue(waitForFocus(skipButton, timeout: 15))
+
+        let gone = expectation(for: NSPredicate(format: "isEnabled == false"), evaluatedWith: skipButton)
+        XCTAssertEqual(XCTWaiter().wait(for: [gone], timeout: 8), .completed, "The button should go after a while without a press")
+        XCTAssertTrue(player.exists)
+        XCTAssertEqual(player.value as? String, "playing", "Its going shouldn't touch playback")
+
+        // The controls bring it back among the tabs, where it skips.
+        press(.right)
+        XCTAssertTrue(skipInControls.waitForExistence(timeout: 3), "The skip button should wait among the tabs with the controls")
+        press(.down)
+        XCTAssertTrue(waitForFocus(skipInControls), "Down should move to the skip button")
+        press(.select)
+        XCTAssertTrue(waitForElapsed(startingWith: "01:0"), "Select should play from the intro's end, not \(controls.value ?? "")")
+    }
+
+    @MainActor
+    func testTheButtonGoesByItselfAndComesBackForAsLongAsTheControlsHide() {
+        openPlayer()
+        XCTAssertTrue(waitForFocus(skipButton, timeout: 15))
+        let gone = expectation(for: NSPredicate(format: "isEnabled == false"), evaluatedWith: skipButton)
+        XCTAssertEqual(XCTWaiter().wait(for: [gone], timeout: 8), .completed, "The button should go after a while without a press")
+
+        // The controls come, and as they go it comes back, with focus, for as long again.
+        press(.right)
+        XCTAssertTrue(skipInControls.waitForExistence(timeout: 3), "The skip button should wait among the tabs with the controls")
+        XCTAssertTrue(waitForFocus(skipButton, timeout: 10), "The button should come back with focus as the controls hide")
+        let goneAgain = expectation(for: NSPredicate(format: "isEnabled == false"), evaluatedWith: skipButton)
+        XCTAssertEqual(XCTWaiter().wait(for: [goneAgain], timeout: 8), .completed, "The button should go again after a while without a press")
     }
 
     @MainActor

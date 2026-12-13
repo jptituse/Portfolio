@@ -5,9 +5,11 @@ import PortfolioSharedPlaybackEngine
 
 /// What the player's info panel shows of what's playing, as the system player's does, in tabs: Info
 /// (its artwork, title, what happens in it, and its genre, length, rating and format), Cast (everyone
-/// in it, as the TV app's InSight shows who's in a scene: the server knows only the whole cast) and
-/// Stats (what's playing and how, from the player's engine, `follow(_:)`). Which tab is chosen is kept
-/// for as long as the player is open, so the panel opens on it again.
+/// in it, as the TV app's InSight shows who's in a scene: the server knows only the whole cast), Stats
+/// (what's playing and how, from the player's engine, `follow(_:)`) and, once the player has found the
+/// episode after this one, Up Next (that episode, described as Info describes what's playing, which it
+/// plays). Which tab is chosen is kept for as long as the player is open, so the panel opens on it
+/// again.
 ///
 /// Focus resting on a tab chooses it, after `tabDwell`, as the system's does, so passing over the tabs
 /// doesn't swap what's under them; selecting one chooses it at once. The item's details (its cast, and
@@ -18,6 +20,7 @@ public final class PlayerInfoViewModel {
     /// A tab of the panel, in order.
     public enum Tab: String, CaseIterable, Identifiable, Hashable, Sendable {
         case info
+        case upNext
         case cast
         case stats
 
@@ -28,8 +31,25 @@ public final class PlayerInfoViewModel {
             case .info: String(localized: "Info")
             case .cast: String(localized: "Cast")
             case .stats: String(localized: "Stats")
+            case .upNext: String(localized: "Up Next")
             }
         }
+    }
+
+    /// What the Info tab says of what's playing, and the Up Next tab of the next episode: its heading,
+    /// what happens in it, and its genre, year, length, rating and format.
+    public struct Description: Hashable {
+        /// A movie's title, or an episode's number and name, "S1, E5 · The Bridge".
+        public let heading: String
+        public let overview: String?
+        /// Its genre, year and length: "Drama • 2016 • 1 hr, 56 min".
+        public let metadata: String?
+        /// Its content rating, boxed after the metadata: "PG-13".
+        public let contentRating: String?
+        /// Its file's format, boxed small after the rating: "4K", "Dolby Vision", "Dolby Atmos".
+        public let badges: [String]
+        /// Its artwork's shape, width over height: a movie's poster is 2:3, an episode's still 16:9.
+        public let artworkAspectRatio: Double
     }
 
     /// Someone in the cast: their name, and the character they play.
@@ -75,6 +95,9 @@ public final class PlayerInfoViewModel {
     public let artworkAspectRatio: Double
     /// Everyone in the cast, in the server's order, each once: nil until the item's details are in.
     public private(set) var cast: [Person]?
+    /// The episode after this one, which the Up Next tab describes and plays, once the player has found
+    /// it: only while Settings' Credits offers it.
+    public private(set) var nextEpisode: MediaItem?
 
     @ObservationIgnored private let item: MediaItem
     @ObservationIgnored private let images: (any MediaImageResolver)?
@@ -114,6 +137,55 @@ public final class PlayerInfoViewModel {
     /// How long focus rests on a tab before it's chosen: the system's, about a quarter of a second after
     /// focus has moved there.
     public nonisolated static let tabDwell = Duration.milliseconds(260)
+
+    /// The tabs, in order: Up Next, second (the owner's call), only once there's a next episode.
+    public var tabs: [Tab] {
+        nextEpisode == nil ? [.info, .cast, .stats] : Tab.allCases
+    }
+
+    /// What the Info tab says of what's playing.
+    public var itemDescription: Description {
+        Description(
+            heading: heading,
+            overview: overview,
+            metadata: metadata,
+            contentRating: contentRating,
+            badges: badges,
+            artworkAspectRatio: artworkAspectRatio
+        )
+    }
+
+    // MARK: Up Next
+
+    /// The player has found the episode after this one: the Up Next tab shows it.
+    func offer(nextEpisode episode: MediaItem) {
+        nextEpisode = episode
+    }
+
+    /// What the Up Next tab says of the next episode, if there is one. Spoiler Protection leaves out
+    /// what happens in it while it hasn't been watched.
+    public func nextEpisodeDescription(hidingSpoilers: Bool) -> Description? {
+        guard let episode = nextEpisode else { return nil }
+        return Description(
+            heading: Self.heading(of: episode),
+            overview: nextEpisodeIsSpoiler(hidingSpoilers: hidingSpoilers) ? nil : episode.overview.flatMap { $0.isEmpty ? nil : $0 },
+            metadata: Self.metadata(of: episode),
+            contentRating: episode.officialRating,
+            badges: episode.version?.badges ?? [],
+            artworkAspectRatio: 16.0 / 9
+        )
+    }
+
+    /// Where the next episode's still is, covering `pixelSize`, as its thumbnail shows it.
+    public func nextEpisodeStillURL(pixelSize: CGSize) -> URL? {
+        guard let episode = nextEpisode else { return nil }
+        return images?.url(for: episode, episode.hasImage(.primary) ? .primary : .thumb, pixelSize: pixelSize)
+    }
+
+    /// Whether the next episode's still is blurred, for Spoiler Protection: while it hasn't been watched.
+    public func nextEpisodeIsSpoiler(hidingSpoilers: Bool) -> Bool {
+        hidingSpoilers && nextEpisode?.userData.isPlayed == false
+    }
 
     // MARK: Stats
 

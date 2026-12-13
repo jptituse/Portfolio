@@ -57,8 +57,20 @@ struct PlaybackDefaultsTests {
         // As they come: a button.
         #expect(defaults.skipping(.preview) == .button)
         #expect(defaults.skipping(.commercial) == .button)
-        // The credits are Up Next's, later.
+        // The credits follow Credits instead, which the player reads as Up Next.
         #expect(defaults.skipping(.credits) == .off)
+        #expect(defaults.credits == .automatic)
+    }
+
+    @Test @MainActor func offersTheNextEpisodeUnlessSettingsSayOtherwise() {
+        let suite = UserDefaults(suiteName: "PlaybackDefaultsTests-\(UUID().uuidString)")!
+        let preferences = ProfilePreferences(profile: ProfileID(serverID: "server-1", userID: "alex"), defaults: suite)
+        let episode = MediaItem(id: "severance-1", name: "Good News About Hell", kind: .episode)
+
+        #expect(PlaybackDefaults(preferences, item: episode).credits == .upNext)
+        #expect(PlaybackDefaults().credits == .upNext)
+        preferences.credits = .off
+        #expect(PlaybackDefaults(preferences, item: episode).credits == .off)
     }
 
     @Test func skipsNoSegmentsWithoutSettings() {

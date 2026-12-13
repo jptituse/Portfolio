@@ -2,8 +2,8 @@ import PortfolioSharedPlaybackEngine
 import PortfolioSharedUI
 import SwiftUI
 
-/// The player's info panel, as the system player's: a row of tabs (Info, Cast and Stats) under the
-/// transport bar, and what the chosen one shows under them. While the controls show, the tabs sit
+/// The player's info panel, as the system player's: a row of tabs (Info, Up Next once there's a next
+/// episode, Cast and Stats) under the transport bar, and what the chosen one shows under them. While the controls show, the tabs sit
 /// under the times, faint glass capsules that can't take focus; Down opens the panel, which
 /// `PlayerView` slides up with the transport bar, the bar fading away, and the chosen tab's content
 /// fades in under the tabs. Focus lands on the chosen tab once it has slid open.
@@ -33,8 +33,10 @@ struct PlayerInfoPanelView: View {
     /// Down on the tabs as the panel falls closed, which opens it again.
     let onReopen: () -> Void
     let onStartOver: () -> Void
-    /// Select on the overview, to read all of it.
-    let onShowOverview: () -> Void
+    /// Play on the Up Next tab: the next episode plays now.
+    let onPlayNext: () -> Void
+    /// Select on an overview, to read all of it.
+    let onShowOverview: (String) -> Void
     /// The TV's mode, for the Stats tab.
     let display: DisplayModeObserver
     /// Select on a Stats column, by its title, to read all of it.
@@ -57,6 +59,7 @@ struct PlayerInfoPanelView: View {
     /// where focus is once it has moved, so Up from the content into the tabs reached the tabs' Up too,
     /// and closed the panel as focus arrived.
     @State private var arrivedOnTabs: ContinuousClock.Instant?
+    @Environment(\.hidesSpoilers) private var hidesSpoilers
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -80,7 +83,7 @@ struct PlayerInfoPanelView: View {
 
     private var tabs: some View {
         HStack(spacing: Metrics.tabSpacing) {
-            ForEach(PlayerInfoViewModel.Tab.allCases) { tab in
+            ForEach(viewModel.tabs) { tab in
                 Button {
                     viewModel.select(tab)
                     onInput()
@@ -121,6 +124,14 @@ struct PlayerInfoPanelView: View {
                 onReopen()
                 return
             }
+            // Left from the skip button with only the controls up opens the panel onto the tab beside
+            // it (the owner's ask): the tabs can't take focus until the panel is open, so focus had
+            // nowhere to go.
+            if direction == .left, !isOpen, focus.wrappedValue == .skipInControls {
+                if let beside = viewModel.tabs.last { viewModel.select(beside) }
+                onReopen()
+                return
+            }
             guard direction == .up else { return }
             // Up from the skip button with only the controls up goes back to the transport bar.
             if !isOpen, focus.wrappedValue == .skipInControls {
@@ -145,7 +156,24 @@ struct PlayerInfoPanelView: View {
             Group {
                 switch tab {
                 case .info:
-                    PlayerInfoDescriptionView(viewModel: viewModel, focus: focus, onStartOver: onStartOver, onShowOverview: onShowOverview)
+                    PlayerInfoDescriptionView(
+                        description: viewModel.itemDescription,
+                        artworkURL: viewModel.artworkURL(pixelSize:),
+                        action: .startOver(onStartOver),
+                        focus: focus,
+                        onShowOverview: onShowOverview
+                    )
+                case .upNext:
+                    if let next = viewModel.nextEpisodeDescription(hidingSpoilers: hidesSpoilers) {
+                        PlayerInfoDescriptionView(
+                            description: next,
+                            artworkURL: viewModel.nextEpisodeStillURL(pixelSize:),
+                            blursArtwork: viewModel.nextEpisodeIsSpoiler(hidingSpoilers: hidesSpoilers),
+                            action: .playNext(onPlayNext),
+                            focus: focus,
+                            onShowOverview: onShowOverview
+                        )
+                    }
                 case .cast:
                     PlayerInfoCastView(viewModel: viewModel, focus: focus)
                 case .stats:

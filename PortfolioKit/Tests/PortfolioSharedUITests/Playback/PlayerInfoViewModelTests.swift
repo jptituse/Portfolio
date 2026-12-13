@@ -189,4 +189,79 @@ struct PlayerInfoViewModelTests {
         #expect(info.selectedTab == .info)
         #expect(info.tabDirection == -1)
     }
+
+    // MARK: Up Next
+
+    let halfLoop = MediaItem(
+        id: "severance-s1e2",
+        name: "Half Loop",
+        kind: .episode,
+        overview: "Mark is assigned a new office.",
+        runtime: .seconds(3_120),
+        officialRating: "TV-MA",
+        genres: ["Drama"],
+        images: [.primary: "still"],
+        episode: EpisodeInfo(seriesName: "Severance", seriesID: "severance", seasonNumber: 1, episodeNumber: 2)
+    )
+
+    @Test func listsUpNextOnlyOnceThereIsANextEpisode() {
+        let info = PlayerInfoViewModel(item: arrival, images: nil)
+        #expect(info.tabs == [.info, .cast, .stats])
+        #expect(info.nextEpisodeDescription(hidingSpoilers: false) == nil)
+
+        info.offer(nextEpisode: halfLoop)
+
+        #expect(info.tabs == [.info, .upNext, .cast, .stats])
+        #expect(PlayerInfoViewModel.Tab.upNext.title == "Up Next")
+    }
+
+    @Test func describesTheNextEpisodeAsInfoDescribesWhatsPlaying() throws {
+        let info = PlayerInfoViewModel(item: arrival, images: DescribingStills())
+        info.offer(nextEpisode: halfLoop)
+
+        let next = try #require(info.nextEpisodeDescription(hidingSpoilers: false))
+
+        #expect(next.heading == "S1, E2 · Half Loop")
+        #expect(next.overview == "Mark is assigned a new office.")
+        #expect(next.metadata == "Drama • 52 min")
+        #expect(next.contentRating == "TV-MA")
+        #expect(next.artworkAspectRatio == 16.0 / 9)
+        #expect(info.nextEpisodeStillURL(pixelSize: CGSize(width: 726, height: 408))?.absoluteString == "https://images.test/severance-s1e2/primary/726")
+        // What's playing is described as before.
+        #expect(info.itemDescription.heading == "Arrival")
+        #expect(info.itemDescription.metadata == "Drama • 2016 • 1 hr, 56 min")
+    }
+
+    @Test func spoilerProtectionHidesWhatHappensInANextEpisodeNotWatchedAndBlursItsStill() {
+        let info = PlayerInfoViewModel(item: arrival, images: nil)
+        info.offer(nextEpisode: halfLoop)
+
+        #expect(info.nextEpisodeDescription(hidingSpoilers: true)?.overview == nil)
+        #expect(info.nextEpisodeIsSpoiler(hidingSpoilers: true))
+        #expect(info.nextEpisodeDescription(hidingSpoilers: false)?.overview == halfLoop.overview)
+        #expect(!info.nextEpisodeIsSpoiler(hidingSpoilers: false))
+
+        let watched = PlayerInfoViewModel(item: arrival, images: nil)
+        watched.offer(nextEpisode: MediaItem(
+            id: "severance-s1e2",
+            name: "Half Loop",
+            kind: .episode,
+            overview: "Mark is assigned a new office.",
+            userData: UserData(isPlayed: true),
+            episode: halfLoop.episode
+        ))
+        #expect(watched.nextEpisodeDescription(hidingSpoilers: true)?.overview == halfLoop.overview)
+        #expect(!watched.nextEpisodeIsSpoiler(hidingSpoilers: true))
+    }
+}
+
+/// Names each item's image by its item, kind and width.
+private struct DescribingStills: MediaImageResolver {
+    func url(for item: MediaItem, _ kind: MediaImageKind, pixelSize: CGSize) -> URL? {
+        URL(string: "https://images.test/\(item.id)/\(kind)/\(Int(pixelSize.width))")
+    }
+
+    func url(for person: Person, pixelSize: CGSize) -> URL? {
+        nil
+    }
 }
