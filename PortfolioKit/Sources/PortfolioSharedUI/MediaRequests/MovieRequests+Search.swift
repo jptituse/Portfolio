@@ -54,6 +54,8 @@ extension MovieRequests {
         let now = Date.now
         func sort(_ titles: [(title: MediaItem, isOffered: Bool)]) {
             for (title, isOffered) in titles where listed.insert(title.id).inserted {
+                let isOnServer = title.tmdbID.map { (title.kind == .series ? showsOnServer : moviesOnServer)[$0] != nil } ?? false
+                SearchRankingDetails.log(title, isOffered: isOffered, onServer: isOnServer, term: term)
                 guard let tmdbID = title.tmdbID else { continue }
                 if title.kind == .boxSet {
                     if isOffered { beyondServer.append(title) }
@@ -113,6 +115,7 @@ extension MovieRequests {
         }
         if let genres = found.movieGenres { searchGenres = genres }
         if let genres = found.showGenres { searchShowGenres = genres }
+        SearchRankingDetails.logPages(pages, titles: found.titles.count, pageCount: found.pageCount, term: term)
         return (found.titles, found.pageCount)
     }
 

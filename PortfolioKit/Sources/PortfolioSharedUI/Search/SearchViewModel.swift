@@ -81,6 +81,20 @@ public final class SearchViewModel {
     /// The request service, which finds titles beyond the server. Without it, Search is the server's
     /// alone.
     @ObservationIgnored private let requests: MovieRequestSearch?
+    /// Read for `showsRanking`, which follows it, since it's observable.
+    @ObservationIgnored private let devicePreferences: DevicePreferences?
+
+    /// Whether each title beyond the server shows how Search ranked it (`rankingDetails(of:)`): Settings'
+    /// Developer › Search Ranking.
+    public var showsRanking: Bool {
+        devicePreferences?.showsSearchRanking ?? false
+    }
+
+    /// How Search ranked `title`, beyond the server, against what it was searched for, and why it makes
+    /// the cut, for Developer's Search Ranking.
+    public func rankingDetails(of title: MediaItem) -> String {
+        SearchRankingDetails.label(for: title, term: resultsTerm ?? text)
+    }
     @ObservationIgnored private let requestsTimeout: Duration
     @ObservationIgnored private let typingPause: Duration
     @ObservationIgnored private let settleDelay: Duration
@@ -103,11 +117,13 @@ public final class SearchViewModel {
     ///   - requests: the request service, for the open profile, which finds titles beyond the server.
     ///     Without it, Search is the server's alone.
     ///   - requestsTimeout: how long Search gives the request service to answer before giving up on it.
+    ///   - devicePreferences: this device's settings, for Developer's Search Ranking.
     init(
         client: JellyfinServerClient,
         session: UserSession?,
         userDataUpdates: UserDataUpdates? = nil,
         requests: MovieRequestSearch? = nil,
+        devicePreferences: DevicePreferences? = nil,
         requestsTimeout: Duration = SearchViewModel.requestsTimeout,
         typingPause: Duration = .milliseconds(300),
         settleDelay: Duration = .milliseconds(100),
@@ -118,6 +134,7 @@ public final class SearchViewModel {
         self.session = session
         self.userDataUpdates = userDataUpdates
         self.requests = requests
+        self.devicePreferences = devicePreferences
         self.requestsTimeout = requestsTimeout
         self.typingPause = typingPause
         self.settleDelay = settleDelay

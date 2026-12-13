@@ -67,6 +67,7 @@ public struct SettingsMenu: Identifiable {
         case servers, server(MediaServer.ID)
         case accounts, profile(ProfileID), account(ProfileID), picture(ProfileID)
         case services, seerr
+        case developer
         case about
     }
 

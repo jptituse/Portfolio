@@ -289,6 +289,19 @@ struct SearchView: View {
             } label: {
                 MediaCardView(viewModel: card)
                     .frame(width: size.width, height: size.height)
+                    // Settings' Developer › Search Ranking: how Search ranked a title beyond the server.
+                    .overlay(alignment: .bottom) {
+                        if viewModel.showsRanking, !card.item.isOnServer {
+                            Text(viewModel.rankingDetails(of: card.item))
+                                .font(.system(size: 17, weight: .semibold).monospacedDigit())
+                                .foregroundStyle(.white)
+                                .multilineTextAlignment(.leading)
+                                .padding(8)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(.black.opacity(0.75))
+                                .accessibilityHidden(true)
+                        }
+                    }
                     .contentShape(.hoverEffect, .rect(cornerRadius: MediaCardView.Metrics.posterCornerRadius))
                     .hoverEffect(.highlight)
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
