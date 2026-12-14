@@ -7,6 +7,9 @@ import SwiftUI
 /// Watched or Unwatched; a title beyond the server's Request; then its page.
 struct MediaCardMenu: View {
     let card: MediaCardViewModel
+    /// Opens Request's choices where the menu was shown (#100). Without it, Request opens the title's
+    /// page, where they are.
+    var request: (() -> Void)?
 
     @Environment(\.openPage) private var openPage
     @Environment(\.playItem) private var playItem
@@ -23,7 +26,7 @@ struct MediaCardMenu: View {
             if card.canResume {
                 Button("Start from the Beginning", systemImage: "arrow.counterclockwise") {
                     expansion?.collapseAtOnce()
-                playItem(card.item, from: .beginning)
+                    playItem(card.item, from: .beginning)
                 }
             }
         }
@@ -34,9 +37,8 @@ struct MediaCardMenu: View {
         }
         if card.isRequestable {
             let actions = card.requestActions(serverName: serverName)
-            // FIXME: Request's choices, from the poster's plus (#100).
             Button(actions.title, systemImage: "plus.circle") {
-                openPage(card)
+                if let request { request() } else { openPage(card) }
             }
             .disabled(!actions.isEnabled)
         }

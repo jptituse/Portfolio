@@ -23,6 +23,9 @@ struct PosterView: View {
     @Environment(\.openPage) private var openPage
     @Environment(\.playItem) private var playItem
     @Environment(\.cardExpansion) private var expansion
+    @Environment(\.makeRequest) private var makeRequest
+    /// Request from its plus, while there's anything to show of it.
+    @State private var requesting: CardRequestViewModel?
     @Environment(\.displayScale) private var displayScale
 
     var body: some View {
@@ -47,7 +50,7 @@ struct PosterView: View {
         .frame(width: widening?.isGrown == true ? expandedSize.width : width, height: height)
         .pointerLift(in: .rect(cornerRadius: Metrics.cornerRadius, style: .continuous))
         .contextMenu {
-            MediaCardMenu(card: card)
+            MediaCardMenu(card: card, request: startRequest)
         } preview: {
             ContextMenuPreview(card: card, size: expandedSize, isWide: isWide, playsTrailer: playsTrailer)
         }
@@ -158,16 +161,59 @@ struct PosterView: View {
         }
     }
 
+    /// Where asking for it has got to, in its corner: while it can be asked for, a plus that opens
+    /// Request's choices from it (#100), with a spinner in its place while Seerr says what there is to
+    /// choose or it asks.
     @ViewBuilder private var requestIndicator: some View {
         if card.marksRequestStatus, let indicator = card.requestIndicator {
-            // FIXME: Clicking or tapping the plus opens Request's choices from the poster (#100).
-            MediaRequestIndicatorView(indicator)
-                .foregroundStyle(.white)
-                .frame(width: Metrics.indicatorSize, height: Metrics.indicatorSize)
-                .padding(Metrics.overlayPadding)
-                .accessibilityHidden(true)
-                .allowsHitTesting(false)
+            if indicator == .requestable || requesting?.isActive == true {
+                Button(action: startRequest) {
+                    Group {
+                        if requesting?.isAsking == true {
+                            ProgressView()
+                                .controlSize(.small)
+                        } else {
+                            MediaRequestIndicatorView(indicator)
+                        }
+                    }
+                    .foregroundStyle(.white)
+                    .frame(width: Metrics.indicatorSize, height: Metrics.indicatorSize)
+                    .padding(Metrics.overlayPadding)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .disabled(requesting?.isAsking == true)
+                .accessibilityLabel(card.requestLabel ?? String(localized: "Request"))
+                .help(card.requestLabel ?? String(localized: "Request"))
+                // Resting on the plus doesn't expand the poster under it, so it can be pressed.
+                .onHover { isOver in
+                    if isOver { expansion?.pointerLeft(card) }
+                }
+                .cardRequest(requesting)
+                .onChange(of: requesting?.isActive ?? false) { _, isActive in
+                    expansion?.isPaused = isActive
+                    if !isActive { requesting = nil }
+                }
+                .onDisappear {
+                    if requesting != nil { expansion?.isPaused = false }
+                }
+            } else {
+                MediaRequestIndicatorView(indicator)
+                    .foregroundStyle(.white)
+                    .frame(width: Metrics.indicatorSize, height: Metrics.indicatorSize)
+                    .padding(Metrics.overlayPadding)
+                    .accessibilityHidden(true)
+                    .allowsHitTesting(false)
+            }
         }
+    }
+
+    /// Opens Request's choices from its plus.
+    private func startRequest() {
+        let request = requesting ?? CardRequestViewModel(card: card)
+        requesting = request
+        request.start { makeRequest($0) }
+        if !request.isActive { requesting = nil }
     }
 
     /// Asks for the artwork at the size it's drawn: the poster's, and the landscape art and logo at the

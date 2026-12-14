@@ -9,7 +9,6 @@ struct MediaRequestReviewView: View {
     var body: some View {
         ScrollView {
             DetailHeaderView(card: viewModel.card) {
-                // FIXME: Approve's panel of where it goes, as a popover from this button (#103).
                 HStack {
                     if viewModel.showsApprove {
                         Button(action: viewModel.approve) {
@@ -17,6 +16,7 @@ struct MediaRequestReviewView: View {
                         }
                         .buttonStyle(.borderedProminent)
                         .disabled(!viewModel.canDecide)
+                        .requestOptionsPopover(viewModel.approveOptions, heading: viewModel.card.item.name)
                     }
                     if viewModel.showsDecline {
                         Button(role: .destructive, action: viewModel.confirmDecline) {

@@ -12,13 +12,13 @@ struct RequestPageView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: Metrics.spacing) {
                 DetailHeaderView(card: viewModel.card) {
-                    // FIXME: Request's choices, as a popover from this button (#100).
                     Button(action: viewModel.request) {
                         Label(viewModel.actions.title, systemImage: viewModel.actions.symbol)
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.large)
                     .disabled(!viewModel.actions.isEnabled)
+                    .requestOptionsPopover(viewModel.requestOptions, heading: viewModel.card.item.name)
                 }
                 if !viewModel.page.similar.isEmpty {
                     ShelfView(title: String(localized: "Related"), cards: viewModel.page.similar)
