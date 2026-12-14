@@ -85,6 +85,19 @@ public final class PlayerViewModel: Identifiable {
     /// Whether it narrows the audio's range, so loud scenes are quieter. It's remembered for the next
     /// player.
     public private(set) var reducesLoudSounds: Bool
+    /// How loud it plays, from silent (0) to its engine's full level (1), as a Mac's player sets it.
+    /// It's remembered for the next player.
+    public var volume: Double {
+        didSet {
+            let clamped = min(max(volume, 0), 1)
+            guard clamped == volume else {
+                volume = clamped
+                return
+            }
+            engine?.volume = volume
+            preferences.set(volume, forKey: Self.volumeKey)
+        }
+    }
     /// Whether Style is Original: subtitles as the file has them, rather than in a system caption style.
     /// Subtitles drawn as pictures (Blu-ray, DVD, DVB), which nothing can restyle, show only then. It's
     /// kept for the item (`rememberOriginalSubtitles`).
@@ -272,6 +285,7 @@ public final class PlayerViewModel: Identifiable {
         self.rememberOriginalSubtitles = rememberOriginalSubtitles
         startPosition = position
         reducesLoudSounds = preferences.bool(forKey: Self.reducesLoudSoundsKey)
+        volume = preferences.object(forKey: Self.volumeKey) as? Double ?? 1
         showsOriginalSubtitles = playbackDefaults.showsOriginalSubtitles
         chosenCaptionStyle = captionStyles.chosen()
         do {
@@ -281,27 +295,33 @@ public final class PlayerViewModel: Identifiable {
             failure = "Playback isn't available right now."
         }
         engine?.setReducesLoudSounds(reducesLoudSounds)
+        engine?.volume = volume
         if let engine { info?.follow(engine) }
     }
 
     /// Where it remembers whether to reduce loud sounds.
     static let reducesLoudSoundsKey = "playback.reducesLoudSounds"
+    /// Where it remembers how loud it plays.
+    static let volumeKey = "playback.volume"
     /// Original's place among the caption styles.
     static let originalStyleID = "original"
 
     /// Plays `source` as it is from the beginning, such as a test video, with nothing to ask a server
-    /// first: `segments` are its marked parts, skipped as `playbackDefaults` says, and `upNext` how it
-    /// moves on to what follows it, if anything does.
+    /// first: `segments` are its marked parts, skipped as `playbackDefaults` says, `upNext` how it
+    /// moves on to what follows it, if anything does, and `preferences` where it remembers what it does
+    /// from one player to the next.
     public convenience init(
         title: String,
         subtitle: String? = nil,
         source: PlaybackSource,
         info: PlayerInfoViewModel? = nil,
+        controlsTimeout: Duration = PlayerViewModel.controlsTimeout,
         infoTimeout: Duration = PlayerViewModel.infoTimeout,
         skipButtonTimeout: Duration = PlayerViewModel.skipButtonTimeout,
         playbackDefaults: PlaybackDefaults = PlaybackDefaults(),
         segments: [MediaSegment] = [],
         upNext: UpNext? = nil,
+        preferences: UserDefaults = .standard,
         makeEngine: () throws -> any PlaybackEngine
     ) {
         self.init(
@@ -310,6 +330,8 @@ public final class PlayerViewModel: Identifiable {
             makeEngine: makeEngine,
             source: { _ in source },
             describe: { _ in "Couldn't open \(title)." },
+            controlsTimeout: controlsTimeout,
+            preferences: preferences,
             playbackDefaults: playbackDefaults,
             info: info,
             infoTimeout: infoTimeout,
@@ -776,13 +798,37 @@ public final class PlayerViewModel: Identifiable {
         startDriving()
     }
 
-    /// Skips playback by Settings' Skip Back or Skip Forward, within the media, and shows which until
-    /// `skipHintDelay` after playback gets there, as the system player does.
-    private func skip(_ direction: Direction) {
-        let interval = direction == .forward ? playbackDefaults.skipForward : playbackDefaults.skipBack
+    /// Skips playback by Settings' Skip Back or Skip Forward, within the media, playing or paused, and
+    /// shows which until `skipHintDelay` after playback gets there, as the system player does. A spot
+    /// picked while scrubbing, or the needle moving by itself, gives way to it. It's what a click does
+    /// while it plays or with the controls hidden (`click(_:)`), and what a touch or pointer player's skip
+    /// buttons and arrow keys do whatever the controls show. Not as it moves on to the next episode.
+    public func skip(_ direction: Direction) {
+        guard engine != nil, duration > .zero, !isMovingOnToNextEpisode else { return }
+        isPausedUntouched = false
+        stopDriving()
+        if isScrubbing { moveSpot(to: nil) }
+        let interval = skipInterval(direction)
         let landing = seek(to: min(max(playbackPosition + interval * direction.sign, .zero), duration))
         showControls()
         showSkip(direction, by: interval, until: landing)
+    }
+
+    /// How far a skip `direction` goes: Settings' Skip Back or Skip Forward.
+    public func skipInterval(_ direction: Direction) -> Duration {
+        direction == .forward ? playbackDefaults.skipForward : playbackDefaults.skipBack
+    }
+
+    /// The symbol of a skip `direction` by Settings' amount: "gobackward.15", with its seconds in it
+    /// where SF Symbols draws them, else the arrow round a circle alone.
+    public func skipSymbol(_ direction: Direction) -> String {
+        Self.skipSymbol(direction, seconds: Int(skipInterval(direction).components.seconds))
+    }
+
+    /// "goforward.30", or "goforward" for seconds SF Symbols doesn't draw.
+    nonisolated static func skipSymbol(_ direction: Direction, seconds: Int) -> String {
+        let name = direction == .forward ? "goforward" : "gobackward"
+        return skipSymbolSeconds.contains(seconds) ? "\(name).\(seconds)" : name
     }
 
     /// Shows a skip `direction` by `interval` beside the time, until `skipHintDelay` after `landing`
@@ -951,11 +997,9 @@ public final class PlayerViewModel: Identifiable {
             )
         }
         if let skipHint {
-            let name = skipHint.direction == .forward ? "goforward" : "gobackward"
-            let drawn = Self.skipSymbolSeconds.contains(skipHint.seconds)
             return TimeBadge(
                 kind: .skip,
-                symbol: drawn ? "\(name).\(skipHint.seconds)" : name,
+                symbol: Self.skipSymbol(skipHint.direction, seconds: skipHint.seconds),
                 number: nil,
                 side: skipHint.direction.side
             )

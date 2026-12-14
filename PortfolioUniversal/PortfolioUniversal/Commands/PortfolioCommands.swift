@@ -30,5 +30,6 @@ struct PortfolioCommands: Commands {
                 .disabled(navigation == nil)
         }
         BrowsingCommands()
+        PlaybackCommands()
     }
 }
