@@ -13,6 +13,10 @@ description: >
   and makes a two-minute clip of one with no trailer to download. Streams the trailers of titles
   the server doesn't have, which Portfolio asks for, through the server.
 category: "General"
+# The plugin's image, which the release uploads beside the manifest (PortfolioServer/Images/portfolio.png).
+# Not `image`, which would put it in the zip and write the manifest's imageUrl relative to a repository URL
+# this repository doesn't have.
+imageUrl: "https://github.com/jptituse/Portfolio/releases/download/plugin-repository/portfolio.png"
 artifacts:
   - "Jellyfin.Plugin.Portfolio.dll"
 changelog: >
