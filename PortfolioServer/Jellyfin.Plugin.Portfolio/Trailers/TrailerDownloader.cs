@@ -49,18 +49,21 @@ public class TrailerDownloader
 
     private readonly ITrailerLibrary _library;
     private readonly IProcessRunner _processRunner;
+    private readonly YouTubeGate _youTube;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<TrailerDownloader> _logger;
 
     /// <summary>Initializes a new instance of the <see cref="TrailerDownloader"/> class.</summary>
     /// <param name="library">The server's library.</param>
     /// <param name="processRunner">What runs yt-dlp and ffmpeg.</param>
+    /// <param name="youTube">Whether YouTube is turning the server away, which trailers streamed on request share.</param>
     /// <param name="timeProvider">The time, for the history.</param>
     /// <param name="logger">Where it says what it did.</param>
-    public TrailerDownloader(ITrailerLibrary library, IProcessRunner processRunner, TimeProvider timeProvider, ILogger<TrailerDownloader> logger)
+    public TrailerDownloader(ITrailerLibrary library, IProcessRunner processRunner, YouTubeGate youTube, TimeProvider timeProvider, ILogger<TrailerDownloader> logger)
     {
         _library = library;
         _processRunner = processRunner;
+        _youTube = youTube;
         _timeProvider = timeProvider;
         _logger = logger;
     }
@@ -104,6 +107,14 @@ public class TrailerDownloader
                     continue;
                 }
 
+                // Turned away lately, here or by a trailer streamed on request.
+                if (_youTube.IsBlocked)
+                {
+                    _logger.LogWarning("YouTube turned the server away lately, so trailers wait until the next run");
+                    progress.Report(100);
+                    return new TrailerRunSummary(downloaded, clipped, unavailable, failed, WasBlocked: true);
+                }
+
                 switch (await DownloadAsync(item, trailer, trailersFolder, run, cancellationToken).ConfigureAwait(false))
                 {
                     case null:
@@ -117,6 +128,7 @@ public class TrailerDownloader
                         history.Record(item.Id, trailer.Url, TrailerOutcome.Unavailable, _timeProvider.GetUtcNow());
                         break;
                     case DownloadFailure.Blocked:
+                        _youTube.Blocked();
                         _logger.LogWarning("YouTube is turning the server away, so trailers wait until the next run");
                         progress.Report(100);
                         return new TrailerRunSummary(downloaded, clipped, unavailable, failed, WasBlocked: true);

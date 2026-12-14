@@ -10,9 +10,11 @@ overview: "Server-side features for Portfolio, the Jellyfin app for Apple TV"
 description: >
   Server-side features for Portfolio, the Jellyfin app for Apple TV. Downloads each movie's and
   show's trailer from YouTube with yt-dlp, as a local trailer in its folder, so apps can play it,
-  and makes a two-minute clip of one with no trailer to download.
+  and makes a two-minute clip of one with no trailer to download. Streams the trailers of titles
+  the server doesn't have, which Portfolio asks for, through the server.
 category: "General"
 artifacts:
   - "Jellyfin.Plugin.Portfolio.dll"
 changelog: >
-  Downloads movies' and shows' trailers as local trailers, and makes clips of those with none.
+  Downloads movies' and shows' trailers as local trailers, makes clips of those with none, and
+  streams trailers Portfolio asks for.

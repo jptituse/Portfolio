@@ -42,6 +42,19 @@ internal static class YtDlp
     internal const string DownloadSort = "res:2160,vcodec:h264,acodec:aac";
 
     /// <summary>
+    /// The pictures a stream may be, with the best sound: up to 1080p, since the server streams H.264 as it is
+    /// and encodes anything else as it plays (Apple's player takes no VP9 in HLS), leaving out pictures YouTube
+    /// made larger with AI. Else one with its sound up to 1080p, then the best there is.
+    /// </summary>
+    internal const string StreamFormat = "bv*[height<=1080][format_id!$=-sr]+ba/b[height<=1080]/bv*+ba/b";
+
+    /// <summary>
+    /// How yt-dlp ranks the pictures and sound a stream may be: the most pixels up to 1080p first, then H.264,
+    /// which the server keeps as it is, else the codec nearest it, then AAC.
+    /// </summary>
+    internal const string StreamSort = "res:1080,vcodec:h264,acodec:aac";
+
+    /// <summary>
     /// yt-dlp's arguments to download <paramref name="url"/> into <paramref name="trailersFolder"/>, printing
     /// where the file ended up:
     /// <list type="bullet">
@@ -65,12 +78,7 @@ internal static class YtDlp
     {
         List<string> arguments =
         [
-            "--ignore-config",
-            "--no-playlist",
-            "--no-progress",
-            "--color", "no_color",
-            "--js-runtimes", $"deno:{denoPath}",
-            "--cache-dir", Path.Combine(workFolder, "cache"),
+            .. Common(denoPath, CacheFolder(workFolder)),
             "--format", DownloadFormat,
             "--format-sort", DownloadSort,
             "--merge-output-format", "mp4",
@@ -93,6 +101,27 @@ internal static class YtDlp
         arguments.AddRange(["--", url]);
         return arguments;
     }
+
+    /// <summary>
+    /// yt-dlp's arguments to look up YouTube video <paramref name="videoId"/> without downloading it, printing
+    /// as JSON the picture and sound it would download (<see cref="TrailerStreamPlan.Parse"/>), up to 1080p
+    /// (<see cref="StreamFormat"/>, <see cref="StreamSort"/>), for the server to stream. No pause between its
+    /// requests, unlike the downloads: someone is waiting, and the lookups on request are counted instead
+    /// (<see cref="YouTubeGate"/>).
+    /// </summary>
+    /// <param name="videoId">The video, checked already (<see cref="TrailerStreams.IsVideoId"/>).</param>
+    /// <param name="workFolder">Where the nightly downloads keep their cache, which this shares.</param>
+    /// <param name="denoPath">The Deno it runs YouTube's scripts with.</param>
+    /// <returns>The arguments.</returns>
+    public static IReadOnlyList<string> LookupArguments(string videoId, string workFolder, string denoPath) =>
+    [
+        .. Common(denoPath, CacheFolder(workFolder)),
+        "--format", StreamFormat,
+        "--format-sort", StreamSort,
+        "--dump-json",
+        "--",
+        $"https://www.youtube.com/watch?v={videoId}",
+    ];
 
     /// <summary>
     /// What became of a download yt-dlp couldn't make, from what it said: it exits with 1 for any error,
@@ -137,6 +166,22 @@ internal static class YtDlp
             ? DownloadFailure.Unavailable
             : DownloadFailure.Failed;
     }
+
+    /// <summary>
+    /// What every run of yt-dlp is given: nothing from a configuration file of the server's, no playlists,
+    /// YouTube's scripts run with Deno, and a cache of what it learns of them (which saves solving them again).
+    /// </summary>
+    private static List<string> Common(string denoPath, string cacheFolder) =>
+    [
+        "--ignore-config",
+        "--no-playlist",
+        "--no-progress",
+        "--color", "no_color",
+        "--js-runtimes", $"deno:{denoPath}",
+        "--cache-dir", cacheFolder,
+    ];
+
+    private static string CacheFolder(string workFolder) => Path.Combine(workFolder, "cache");
 
     /// <summary>The file yt-dlp says it made: the last line it printed.</summary>
     /// <param name="output">What yt-dlp wrote to its standard output.</param>

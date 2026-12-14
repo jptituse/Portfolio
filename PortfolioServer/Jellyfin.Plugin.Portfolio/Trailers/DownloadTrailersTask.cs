@@ -1,5 +1,3 @@
-using Jellyfin.Plugin.Portfolio.Configuration;
-using Jellyfin.Plugin.Portfolio.Tools;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Controller.MediaEncoding;
 using MediaBrowser.Model.Configuration;
@@ -14,7 +12,7 @@ namespace Jellyfin.Plugin.Portfolio.Trailers;
 /// </summary>
 public class DownloadTrailersTask : IScheduledTask
 {
-    private readonly ToolInstaller _toolInstaller;
+    private readonly ITrailerTools _tools;
     private readonly TrailerDownloader _downloader;
     private readonly IMediaEncoder _mediaEncoder;
     private readonly IApplicationPaths _applicationPaths;
@@ -22,21 +20,21 @@ public class DownloadTrailersTask : IScheduledTask
     private readonly ILogger<DownloadTrailersTask> _logger;
 
     /// <summary>Initializes a new instance of the <see cref="DownloadTrailersTask"/> class.</summary>
-    /// <param name="toolInstaller">What keeps yt-dlp and Deno current.</param>
+    /// <param name="tools">yt-dlp, Deno and the server's ffmpeg.</param>
     /// <param name="downloader">What downloads the trailers.</param>
     /// <param name="mediaEncoder">The server's ffmpeg.</param>
     /// <param name="applicationPaths">The server's paths.</param>
     /// <param name="configurationManager">The server's settings, for how it tone-maps HDR.</param>
     /// <param name="logger">Where it says what it did.</param>
     public DownloadTrailersTask(
-        ToolInstaller toolInstaller,
+        ITrailerTools tools,
         TrailerDownloader downloader,
         IMediaEncoder mediaEncoder,
         IApplicationPaths applicationPaths,
         IConfigurationManager configurationManager,
         ILogger<DownloadTrailersTask> logger)
     {
-        _toolInstaller = toolInstaller;
+        _tools = tools;
         _downloader = downloader;
         _mediaEncoder = mediaEncoder;
         _applicationPaths = applicationPaths;
@@ -73,21 +71,21 @@ public class DownloadTrailersTask : IScheduledTask
             return;
         }
 
-        var tools = await ToolsAsync(settings, plugin.ToolsFolderPath, cancellationToken).ConfigureAwait(false);
-        if (tools is not var (ytDlp, deno))
+        // Checked against their latest releases each run: YouTube changes often enough that an old yt-dlp stops working.
+        if (await _tools.GetAsync(TimeSpan.Zero, cancellationToken).ConfigureAwait(false) is not { } tools)
         {
+            _logger.LogError("Trailers wait until the next run, without yt-dlp or Deno");
             progress.Report(100);
             return;
         }
 
-        var encoder = _mediaEncoder.EncoderPath;
         var run = new TrailerRun(
             settings.DownloadsMovieTrailers,
             settings.DownloadsShowTrailers,
             settings.MakesClips,
-            ytDlp,
-            deno,
-            string.IsNullOrEmpty(encoder) ? null : encoder,
+            tools.YtDlp,
+            tools.Deno,
+            tools.Ffmpeg,
             ToneMapping(),
             Path.Combine(_applicationPaths.TempDirectory, "portfolio-trailers"),
             Path.Combine(plugin.DataFolderPath, "trailers.json"));
@@ -125,35 +123,5 @@ public class DownloadTrailersTask : IScheduledTask
             options.TonemappingPeak,
             options.TonemappingParam,
             options.TonemappingRange.ToString());
-    }
-
-    /// <summary>The yt-dlp and Deno to run: those the settings name, else the plugin's own, kept current.</summary>
-    private async Task<(string YtDlp, string Deno)?> ToolsAsync(PluginConfiguration settings, string folder, CancellationToken cancellationToken)
-    {
-        var platform = ToolPlatform.Current;
-        if (platform is null && (string.IsNullOrWhiteSpace(settings.YtDlpPath) || string.IsNullOrWhiteSpace(settings.DenoPath)))
-        {
-            _logger.LogError("yt-dlp or Deno has no build for this server, so set where they are in Portfolio's settings");
-            return null;
-        }
-
-        try
-        {
-            var ytDlp = string.IsNullOrWhiteSpace(settings.YtDlpPath)
-                ? await _toolInstaller.EnsureYtDlpAsync(folder, platform!, cancellationToken).ConfigureAwait(false)
-                : settings.YtDlpPath;
-            var deno = string.IsNullOrWhiteSpace(settings.DenoPath)
-                ? await _toolInstaller.EnsureDenoAsync(folder, platform!, cancellationToken).ConfigureAwait(false)
-                : settings.DenoPath;
-            return (ytDlp, deno);
-        }
-        catch (Exception exception) when (
-            exception is HttpRequestException or InvalidDataException or IOException or UnauthorizedAccessException
-            // HttpClient's timeout, not the task being stopped.
-            || (exception is TaskCanceledException && !cancellationToken.IsCancellationRequested))
-        {
-            _logger.LogError(exception, "Couldn't install yt-dlp or Deno, so trailers wait until the next run");
-            return null;
-        }
     }
 }

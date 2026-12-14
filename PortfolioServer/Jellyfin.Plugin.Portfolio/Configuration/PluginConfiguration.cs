@@ -26,6 +26,13 @@ public class PluginConfiguration : BasePluginConfiguration
     public bool MakesClips { get; set; } = true;
 
     /// <summary>
+    /// Gets or sets a value indicating whether the app may ask for a trailer on YouTube to be streamed through
+    /// the server, for a title it doesn't have. On unless the admin turns it off: it writes only into the
+    /// server's cache, and only for what someone asks to see.
+    /// </summary>
+    public bool StreamsTrailers { get; set; } = true;
+
+    /// <summary>
     /// Gets or sets the yt-dlp to use, else empty, when the plugin downloads yt-dlp itself and keeps it
     /// current.
     /// </summary>

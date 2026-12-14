@@ -8,12 +8,15 @@ public sealed class TrailerDownloaderTests : IDisposable
     private readonly TemporaryFolder _folder = new();
     private readonly FakeLibrary _library = new();
     private readonly FakeTools _ytDlp = new();
+    private readonly ManualTime _time = new();
+    private readonly YouTubeGate _youTube;
     private readonly TrailerDownloader _downloader;
     private readonly string _movies;
 
     public TrailerDownloaderTests()
     {
-        _downloader = new TrailerDownloader(_library, _ytDlp, TimeProvider.System, NullLogger<TrailerDownloader>.Instance);
+        _youTube = new YouTubeGate(_time);
+        _downloader = new TrailerDownloader(_library, _ytDlp, _youTube, _time, NullLogger<TrailerDownloader>.Instance);
         _movies = _folder.Folder("media", "Movies");
         _library.Folders.Add(_movies);
     }
@@ -130,9 +133,46 @@ public sealed class TrailerDownloaderTests : IDisposable
         _ytDlp.Fail("https://youtu.be/dune", "ERROR: [youtube] dune: Sign in to confirm you're not a bot");
 
         await RunAsync();
+        _time.Advance(YouTubeGate.BlockedFor);
         await RunAsync();
 
         Assert.Equal(2, _ytDlp.Downloads.Count);
+    }
+
+    [Fact]
+    public async Task WaitsAnHourOnceYouTubeTurnsTheServerAway()
+    {
+        Movie("Dune (2021)", "https://youtu.be/dune");
+        _ytDlp.Fail("https://youtu.be/dune", "ERROR: [youtube] dune: Sign in to confirm you're not a bot");
+
+        await RunAsync();
+        var summary = await RunAsync();
+
+        Assert.Single(_ytDlp.Downloads);
+        Assert.True(summary.WasBlocked);
+    }
+
+    [Fact]
+    public async Task WaitsWhileYouTubeTurnsAwayTrailersStreamedOnRequest()
+    {
+        Movie("Dune (2021)", "https://youtu.be/dune");
+        _youTube.Blocked();
+
+        var summary = await RunAsync();
+
+        Assert.Empty(_ytDlp.Downloads);
+        Assert.True(summary.WasBlocked);
+    }
+
+    [Fact]
+    public async Task TellsTrailersStreamedOnRequestWhenYouTubeTurnsTheServerAway()
+    {
+        Movie("Dune (2021)", "https://youtu.be/dune");
+        _ytDlp.Fail("https://youtu.be/dune", "ERROR: [youtube] dune: This content isn't available, try again later");
+
+        await RunAsync();
+
+        Assert.Equal(YouTubeAnswer.Blocked, _youTube.LookUpOnRequest());
     }
 
     [Fact]
