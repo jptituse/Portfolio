@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <title>Portfolio</title>
+</head>
+<body>
+    <div id="PortfolioConfigPage" data-role="page" class="page type-interior pluginConfigurationPage" data-require="emby-input,emby-button,emby-checkbox">
+        <div data-role="content">
+            <div class="content-primary">
+                <form id="PortfolioConfigForm">
+                    <div class="sectionTitleContainer flex align-items-center">
+                        <h2 class="sectionTitle">Portfolio</h2>
+                    </div>
+
+                    <h3>Trailers</h3>
+                    <div class="checkboxContainer checkboxContainer-withDescription">
+                        <label class="emby-checkbox-label">
+                            <input id="DownloadsTrailers" name="DownloadsTrailers" type="checkbox" is="emby-checkbox" />
+                            <span>Download trailers</span>
+                        </label>
+                        <div class="fieldDescription checkboxFieldDescription">
+                            Each night and after each library scan, downloads the trailer of each movie and show that has none,
+                            from YouTube with yt-dlp, into a trailers folder in its own folder, where Jellyfin finds it as a
+                            local trailer. Jellyfin needs to be able to write to your media folders. Movies that share a folder
+                            with others are skipped, since Jellyfin finds local trailers only in a movie's own folder.
+                        </div>
+                    </div>
+                    <div class="checkboxContainer">
+                        <label class="emby-checkbox-label">
+                            <input id="DownloadsMovieTrailers" name="DownloadsMovieTrailers" type="checkbox" is="emby-checkbox" />
+                            <span>Movies</span>
+                        </label>
+                    </div>
+                    <div class="checkboxContainer">
+                        <label class="emby-checkbox-label">
+                            <input id="DownloadsShowTrailers" name="DownloadsShowTrailers" type="checkbox" is="emby-checkbox" />
+                            <span>Shows</span>
+                        </label>
+                    </div>
+                    <div class="checkboxContainer checkboxContainer-withDescription">
+                        <label class="emby-checkbox-label">
+                            <input id="MakesClips" name="MakesClips" type="checkbox" is="emby-checkbox" />
+                            <span>Make a clip where there's no trailer</span>
+                        </label>
+                        <div class="fieldDescription checkboxFieldDescription">
+                            A movie or show with no trailer on YouTube, or one YouTube won't give, gets a two-minute clip of
+                            itself, from a quarter of the way into the movie or the show's first episode, in a clips folder in
+                            its own folder. It's taken away once a trailer is downloaded. Made with Jellyfin's ffmpeg, as
+                            Jellyfin's transcodes are, which takes a few minutes each for 4K.
+                        </div>
+                    </div>
+                    <div class="inputContainer">
+                        <label class="inputLabel inputLabelUnfocused" for="YtDlpPath">yt-dlp</label>
+                        <input id="YtDlpPath" name="YtDlpPath" type="text" is="emby-input" />
+                        <div class="fieldDescription">
+                            Leave empty for the plugin to download yt-dlp and keep it up to date, which YouTube needs.
+                        </div>
+                    </div>
+                    <div class="inputContainer">
+                        <label class="inputLabel inputLabelUnfocused" for="DenoPath">Deno</label>
+                        <input id="DenoPath" name="DenoPath" type="text" is="emby-input" />
+                        <div class="fieldDescription">
+                            yt-dlp runs YouTube's scripts with Deno. Leave empty for the plugin to download it and keep it up to date.
+                        </div>
+                    </div>
+                    <div>
+                        <button is="emby-button" type="submit" class="raised button-submit block emby-button">
+                            <span>Save</span>
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+        <script type="text/javascript">
+            var PortfolioConfig = {
+                pluginUniqueId: '0d674367-42ff-4e17-ac5f-a5da24e8b52f'
+            };
+
+            document.querySelector('#PortfolioConfigPage')
+                .addEventListener('pageshow', function () {
+                    Dashboard.showLoadingMsg();
+                    ApiClient.getPluginConfiguration(PortfolioConfig.pluginUniqueId).then(function (config) {
+                        document.querySelector('#DownloadsTrailers').checked = config.DownloadsTrailers;
+                        document.querySelector('#DownloadsMovieTrailers').checked = config.DownloadsMovieTrailers;
+                        document.querySelector('#DownloadsShowTrailers').checked = config.DownloadsShowTrailers;
+                        document.querySelector('#MakesClips').checked = config.MakesClips;
+                        document.querySelector('#YtDlpPath').value = config.YtDlpPath;
+                        document.querySelector('#DenoPath').value = config.DenoPath;
+                        Dashboard.hideLoadingMsg();
+                    });
+                });
+
+            document.querySelector('#PortfolioConfigForm')
+                .addEventListener('submit', function (e) {
+                    Dashboard.showLoadingMsg();
+                    ApiClient.getPluginConfiguration(PortfolioConfig.pluginUniqueId).then(function (config) {
+                        config.DownloadsTrailers = document.querySelector('#DownloadsTrailers').checked;
+                        config.DownloadsMovieTrailers = document.querySelector('#DownloadsMovieTrailers').checked;
+                        config.DownloadsShowTrailers = document.querySelector('#DownloadsShowTrailers').checked;
+                        config.MakesClips = document.querySelector('#MakesClips').checked;
+                        config.YtDlpPath = document.querySelector('#YtDlpPath').value.trim();
+                        config.DenoPath = document.querySelector('#DenoPath').value.trim();
+                        ApiClient.updatePluginConfiguration(PortfolioConfig.pluginUniqueId, config).then(function (result) {
+                            Dashboard.processPluginConfigurationUpdateResult(result);
+                        });
+                    });
+
+                    e.preventDefault();
+                    return false;
+                });
+        </script>
+    </div>
+</body>
+</html>

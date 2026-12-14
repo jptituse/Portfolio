@@ -1,0 +1,160 @@
+namespace Jellyfin.Plugin.Portfolio.Trailers;
+
+/// <summary>What became of a download yt-dlp couldn't make.</summary>
+public enum DownloadFailure
+{
+    /// <summary>
+    /// The video won't ever download from here: removed, private, age-restricted without signing in, or
+    /// not offered in the server's country. Not tried again while the item's trailer stays the same.
+    /// </summary>
+    Unavailable,
+
+    /// <summary>
+    /// YouTube is turning the server away, for asking too often or as a bot. Nothing more is tried until
+    /// the next run.
+    /// </summary>
+    Blocked,
+
+    /// <summary>Anything else, such as the network: tried again on the next run.</summary>
+    Failed,
+}
+
+/// <summary>How the plugin runs yt-dlp, and reads what it says.</summary>
+internal static class YtDlp
+{
+    /// <summary>The name a downloaded trailer has in its item's <c>trailers</c> folder, before its extension.</summary>
+    public const string TrailerName = "Trailer";
+
+    /// <summary>
+    /// The pictures a download may be, with the best sound: up to 4K, leaving out pictures YouTube made larger
+    /// with AI (their format IDs end <c>-sr</c>, and yt-dlp ranks them no lower, so one would win) and any over
+    /// 480 MB, by its size or yt-dlp's estimate from its bitrate, so a 4K too large gives way to a smaller one
+    /// rather than leaving the item without a trailer (<c>--max-filesize</c> skips the download). Else one
+    /// with its sound up to 4K, then the best there is.
+    /// </summary>
+    internal const string DownloadFormat =
+        "bv*[height<=2160][format_id!$=-sr][filesize<?480M][filesize_approx<?480M]+ba/b[height<=2160]/bv*+ba/b";
+
+    /// <summary>
+    /// How yt-dlp ranks the pictures and sound a download may be: the most pixels up to 4K first, then H.264,
+    /// else the codec nearest it (VP9 before YouTube's HDR VP9 and AV1), then AAC.
+    /// </summary>
+    internal const string DownloadSort = "res:2160,vcodec:h264,acodec:aac";
+
+    /// <summary>
+    /// yt-dlp's arguments to download <paramref name="url"/> into <paramref name="trailersFolder"/>, printing
+    /// where the file ended up:
+    /// <list type="bullet">
+    /// <item>An MP4 of the picture at the most pixels up to 4K (<see cref="DownloadFormat"/>), H.264 among
+    /// those as large, else the codec nearest it in yt-dlp's order, and AAC sound (<see cref="DownloadSort"/>).
+    /// YouTube offers H.264 up to 1080p, and past it VP9 and AV1, so 4K comes as VP9 in SDR, which an Apple TV
+    /// decodes in software, like AV1, and some players can't play.</item>
+    /// <item>A pause between requests and before each download, as yt-dlp's own <c>-t sleep</c> does, so a
+    /// library's worth of trailers doesn't look like a bot.</item>
+    /// <item>Nothing from a configuration file of the server's, no playlists, and never over a file.</item>
+    /// </list>
+    /// </summary>
+    /// <param name="url">The trailer.</param>
+    /// <param name="trailersFolder">The item's <c>trailers</c> folder.</param>
+    /// <param name="workFolder">Where it keeps what it's still working on, and its cache.</param>
+    /// <param name="denoPath">The Deno it runs YouTube's scripts with.</param>
+    /// <param name="ffmpegFolder">The folder of the ffmpeg and ffprobe it joins the picture and sound with: the
+    /// server's own. Else yt-dlp looks for them itself.</param>
+    /// <returns>The arguments.</returns>
+    public static IReadOnlyList<string> Arguments(string url, string trailersFolder, string workFolder, string denoPath, string? ffmpegFolder)
+    {
+        List<string> arguments =
+        [
+            "--ignore-config",
+            "--no-playlist",
+            "--no-progress",
+            "--color", "no_color",
+            "--js-runtimes", $"deno:{denoPath}",
+            "--cache-dir", Path.Combine(workFolder, "cache"),
+            "--format", DownloadFormat,
+            "--format-sort", DownloadSort,
+            "--merge-output-format", "mp4",
+            "--remux-video", "mp4",
+            "--max-filesize", "500M",
+            "--no-overwrites",
+            "--sleep-requests", "0.75",
+            "--sleep-interval", "10",
+            "--max-sleep-interval", "20",
+            "--paths", $"home:{trailersFolder}",
+            "--paths", $"temp:{Path.Combine(workFolder, "partial")}",
+            "--output", $"{TrailerName}.%(ext)s",
+            "--print", "after_move:filepath",
+        ];
+        if (ffmpegFolder is not null)
+        {
+            arguments.AddRange(["--ffmpeg-location", ffmpegFolder]);
+        }
+
+        arguments.AddRange(["--", url]);
+        return arguments;
+    }
+
+    /// <summary>
+    /// What became of a download yt-dlp couldn't make, from what it said: it exits with 1 for any error,
+    /// so its message, which is YouTube's own words after <c>ERROR:</c>, tells them apart.
+    /// </summary>
+    /// <param name="error">What yt-dlp wrote to its standard error.</param>
+    /// <returns>What became of it.</returns>
+    public static DownloadFailure Classify(string error)
+    {
+        // Before the rest: "This content isn't available, try again later" is YouTube asking it to slow down.
+        string[] blocked =
+        [
+            "try again later",
+            "IP is likely being blocked",
+            "not a bot",
+            "HTTP Error 429",
+            "rate-limited",
+            "rate limited",
+        ];
+        if (blocked.Any(text => error.Contains(text, StringComparison.OrdinalIgnoreCase)))
+        {
+            return DownloadFailure.Blocked;
+        }
+
+        // Not "is not available" alone: "Requested format is not available" is usually yt-dlp without its
+        // script runtime, and worth trying again.
+        string[] unavailable =
+        [
+            "Video unavailable",
+            "This video is not available",
+            "Private video",
+            "has been removed",
+            "is no longer available",
+            "available in your country",
+            "confirm your age",
+            "age-restricted",
+            "has been terminated",
+            "members-only",
+            "Join this channel",
+        ];
+        return unavailable.Any(text => error.Contains(text, StringComparison.OrdinalIgnoreCase))
+            ? DownloadFailure.Unavailable
+            : DownloadFailure.Failed;
+    }
+
+    /// <summary>The file yt-dlp says it made: the last line it printed.</summary>
+    /// <param name="output">What yt-dlp wrote to its standard output.</param>
+    /// <returns>The file, else null.</returns>
+    public static string? DownloadedFile(string output) =>
+        output
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .LastOrDefault();
+
+    /// <summary>yt-dlp's error lines, for the log.</summary>
+    /// <param name="error">What yt-dlp wrote to its standard error.</param>
+    /// <returns>Its lines starting <c>ERROR:</c>, else all of it.</returns>
+    public static string Errors(string error)
+    {
+        var lines = error
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(line => line.StartsWith("ERROR:", StringComparison.Ordinal))
+            .ToList();
+        return lines.Count > 0 ? string.Join(' ', lines) : error.Trim();
+    }
+}

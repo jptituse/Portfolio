@@ -1,0 +1,38 @@
+using Jellyfin.Data.Enums;
+using Jellyfin.Plugin.Portfolio.Trailers;
+using MediaBrowser.Model.Entities;
+
+namespace Jellyfin.Plugin.Portfolio.Tests.Trailers;
+
+/// <summary>What the library adapter works out itself, apart from the server.</summary>
+public class TrailerLibraryTests
+{
+    [Fact]
+    public void NumbersAFilesOwnStreamsAsFfmpegDoes()
+    {
+        // Jellyfin lists a subtitle file beside the movie with the movie's own streams.
+        var external = new MediaStream { Index = 0, Type = MediaStreamType.Subtitle, IsExternal = true, Path = "/media/Dune/Dune.en.srt" };
+        var picture = new MediaStream { Index = 1, Type = MediaStreamType.Video };
+        var sound = new MediaStream { Index = 2, Type = MediaStreamType.Audio };
+        var commentary = new MediaStream { Index = 3, Type = MediaStreamType.Audio };
+        MediaStream[] streams = [external, picture, sound, commentary];
+
+        Assert.Equal(0, TrailerLibrary.FfmpegIndex(streams, picture));
+        Assert.Equal(1, TrailerLibrary.FfmpegIndex(streams, sound));
+        Assert.Equal(2, TrailerLibrary.FfmpegIndex(streams, commentary));
+        Assert.Equal(-1, TrailerLibrary.FfmpegIndex(streams, new MediaStream { Index = 4 }));
+    }
+
+    [Theory]
+    [InlineData(VideoRange.SDR, 8, null, null, ClipDynamicRange.Sdr)]
+    [InlineData(VideoRange.HDR, 10, null, "smpte2084", ClipDynamicRange.Pq)]
+    [InlineData(VideoRange.HDR, 10, null, "arib-std-b67", ClipDynamicRange.Hlg)]
+    [InlineData(VideoRange.HDR, null, "yuv420p10le", "smpte2084", ClipDynamicRange.Pq)]
+    [InlineData(VideoRange.HDR, 8, null, "smpte2084", ClipDynamicRange.Sdr)]
+    [InlineData(VideoRange.HDR, null, null, "smpte2084", ClipDynamicRange.Sdr)]
+    [InlineData(VideoRange.Unknown, 10, null, null, ClipDynamicRange.Sdr)]
+    public void ToneMapsWhatJellyfinWould(VideoRange range, int? bitDepth, string? pixelFormat, string? transfer, ClipDynamicRange expected)
+    {
+        Assert.Equal(expected, TrailerLibrary.DynamicRange(range, bitDepth, pixelFormat, transfer));
+    }
+}

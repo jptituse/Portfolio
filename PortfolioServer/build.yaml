@@ -1,0 +1,18 @@
+---
+# jprm's description of the plugin, which it builds into the zip and the repository's manifest.
+name: "Portfolio"
+guid: "0d674367-42ff-4e17-ac5f-a5da24e8b52f"
+version: "1.0.0.0"
+targetAbi: "12.4.0.0"
+framework: "net10.0"
+owner: "jptituse"
+overview: "Server-side features for Portfolio, the Jellyfin app for Apple TV"
+description: >
+  Server-side features for Portfolio, the Jellyfin app for Apple TV. Downloads each movie's and
+  show's trailer from YouTube with yt-dlp, as a local trailer in its folder, so apps can play it,
+  and makes a two-minute clip of one with no trailer to download.
+category: "General"
+artifacts:
+  - "Jellyfin.Plugin.Portfolio.dll"
+changelog: >
+  Downloads movies' and shows' trailers as local trailers, and makes clips of those with none.

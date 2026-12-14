@@ -1,0 +1,88 @@
+name: Plugin release
+
+# Pushing a tag such as plugin-v1.0.0.0 releases that version of the Jellyfin plugin, and adds it to the
+# plugin repository servers install it from: the manifest.json of the release plugin-repository, at
+# https://github.com/<owner>/<repo>/releases/download/plugin-repository/manifest.json.
+on:
+  push:
+    tags: ["plugin-v*"]
+
+# One release at a time, since each rewrites the manifest.
+concurrency:
+  group: plugin-repository
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Release the Jellyfin plugin
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPOSITORY_TAG: plugin-repository
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Read the version from the tag
+        run: |
+          version="${GITHUB_REF_NAME#plugin-v}"
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::$GITHUB_REF_NAME should be plugin-v and a version of four numbers, such as plugin-v1.0.0.0"
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "ZIP=artifacts/portfolio_$version.zip" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Test
+        working-directory: PortfolioServer
+        run: dotnet test Jellyfin.Plugin.Portfolio.sln --configuration Release
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Package
+        run: |
+          pip install jprm==1.1.0
+          # jprm writes into the folder, but doesn't make it.
+          mkdir -p artifacts
+          jprm --verbosity=info plugin build PortfolioServer --version "$VERSION" --output artifacts
+          test -f "$ZIP"
+
+      # Not marked latest, so the plugin's releases never stand for the app's.
+      - name: Release it
+        run: |
+          if ! gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release create "$GITHUB_REF_NAME" \
+              --verify-tag \
+              --latest=false \
+              --title "Jellyfin plugin $VERSION" \
+              --notes "Install it from the plugin repository https://github.com/$GITHUB_REPOSITORY/releases/download/$REPOSITORY_TAG/manifest.json, in Jellyfin's Dashboard › Plugins › Repositories."
+          fi
+          gh release upload "$GITHUB_REF_NAME" "$ZIP" --clobber
+
+      - name: Add it to the plugin repository
+        run: |
+          mkdir -p repository
+          if gh release view "$REPOSITORY_TAG" > /dev/null 2>&1; then
+            gh release download "$REPOSITORY_TAG" --pattern manifest.json --dir repository || true
+          else
+            gh release create "$REPOSITORY_TAG" \
+              --target "$GITHUB_SHA" \
+              --latest=false \
+              --title "Jellyfin plugin repository" \
+              --notes "The manifest Jellyfin installs Portfolio's plugin from. Add https://github.com/$GITHUB_REPOSITORY/releases/download/$REPOSITORY_TAG/manifest.json in Jellyfin's Dashboard › Plugins › Repositories."
+          fi
+          [ -f repository/manifest.json ] || jprm repo init repository
+          jprm --verbosity=info repo add \
+            --plugin-url "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/portfolio_$VERSION.zip" \
+            repository/manifest.json "$ZIP"
+          gh release upload "$REPOSITORY_TAG" repository/manifest.json --clobber
