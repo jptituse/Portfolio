@@ -1,4 +1,7 @@
 import SwiftUI
+#if os(macOS)
+import AppKit
+#endif
 
 /// One of the pictures someone can choose for their account, made here, since tvOS has no photo
 /// picker: a white symbol on one color, without gradients, as the system's own pictures are. Chosen,
@@ -32,8 +35,9 @@ public struct ProfilePicture: Hashable, Sendable, Identifiable {
         renderer.scale = 1
         #if canImport(UIKit)
         return renderer.uiImage?.pngData()
-        #else
-        return nil
+        #elseif canImport(AppKit)
+        guard let image = renderer.cgImage else { return nil }
+        return NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
         #endif
     }
 }

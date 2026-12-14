@@ -1,7 +1,16 @@
-#if canImport(UIKit)
 import AetherEngine
 import SwiftUI
+#if canImport(UIKit)
 import UIKit
+#elseif canImport(AppKit)
+import AppKit
+#endif
+
+#if canImport(UIKit)
+typealias PlatformView = UIView
+#elseif canImport(AppKit)
+typealias PlatformView = NSView
+#endif
 
 /// A preview's picture (`AetherPlaybackEngine.previewing()`): the one view of AetherEngine's the preview
 /// engine has for its whole life, laid out once at a TV screen's size, 16:9, and scaled evenly about its
@@ -41,6 +50,7 @@ struct PreviewSurface: View {
     }
 
     /// Puts the view into a place it's drawn in, taking it from where it was.
+    #if canImport(UIKit)
     private struct Host: UIViewRepresentable {
         let view: AetherPlayerView
 
@@ -59,14 +69,37 @@ struct PreviewSurface: View {
             container.release()
         }
     }
+    #elseif canImport(AppKit)
+    private struct Host: NSViewRepresentable {
+        let view: AetherPlayerView
 
-    final class Container: UIView {
+        func makeNSView(context: Context) -> Container {
+            let container = Container()
+            container.adopt(view)
+            return container
+        }
+
+        func updateNSView(_ container: Container, context: Context) {
+            // Not from a place that has taken it since.
+            if view.superview == nil { container.adopt(view) }
+        }
+
+        static func dismantleNSView(_ container: Container, coordinator: ()) {
+            container.release()
+        }
+    }
+    #endif
+
+    /// Holds the preview's one view, keeping it at the container's size.
+    final class Container: PlatformView {
         private weak var hosted: AetherPlayerView?
 
         override init(frame: CGRect) {
             super.init(frame: frame)
+            #if canImport(UIKit)
             backgroundColor = .clear
             isUserInteractionEnabled = false
+            #endif
         }
 
         required init?(coder: NSCoder) {
@@ -85,11 +118,26 @@ struct PreviewSurface: View {
             hosted = nil
         }
 
+        #if canImport(UIKit)
         override func layoutSubviews() {
             super.layoutSubviews()
+            fitHosted()
+        }
+        #elseif canImport(AppKit)
+        override func layout() {
+            super.layout()
+            fitHosted()
+        }
+
+        /// Takes no clicks: what's under it does.
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            nil
+        }
+        #endif
+
+        private func fitHosted() {
             guard let hosted, hosted.superview === self, !bounds.isEmpty, hosted.frame != bounds else { return }
             hosted.frame = bounds
         }
     }
 }
-#endif

@@ -65,10 +65,8 @@ public final class AetherPlaybackEngine: PlaybackEngine {
     @ObservationIgnored private var lifecycleObservers: [any NSObjectProtocol] = []
     /// Whether it plays previews, such as trailers while browsing (`init(previewing:)`).
     @ObservationIgnored private let isPreview: Bool
-    #if canImport(UIKit)
     /// A preview's one view of AetherEngine's, bound for the engine's whole life (`PreviewSurface`).
     @ObservationIgnored private var previewView: AetherPlayerView?
-    #endif
 
     /// - Parameter preferences: how this device plays, as Settings has it when the player opens.
     /// - Throws: if AetherEngine can't start, such as when its audio session is unavailable.
@@ -87,11 +85,9 @@ public final class AetherPlaybackEngine: PlaybackEngine {
     public static func previewing() throws -> AetherPlaybackEngine {
         let preview = try AetherPlaybackEngine(preferences: PlaybackPreferences(), isPreview: true)
         preview.engine.videoGravity = .resizeAspectFill
-        #if canImport(UIKit)
         let view = AetherPlayerView(frame: CGRect(origin: .zero, size: PreviewSurface.size))
         preview.engine.bind(view: view)
         preview.previewView = view
-        #endif
         return preview
     }
 
@@ -127,12 +123,14 @@ public final class AetherPlaybackEngine: PlaybackEngine {
             },
         ]
         let center = NotificationCenter.default
+        #if !os(macOS)
         lifecycleObservers = [
             // Another TV, receiver or soundbar may play more or fewer channels.
             center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.reconcileBridgeMode() }
             },
         ]
+        #endif
         #if canImport(UIKit)
         let background = UIApplication.didEnterBackgroundNotification
         let active = UIApplication.didBecomeActiveNotification
@@ -156,9 +154,7 @@ public final class AetherPlaybackEngine: PlaybackEngine {
     }
 
     public var surface: AnyView {
-        #if canImport(UIKit)
         if let previewView { return AnyView(PreviewSurface(view: previewView)) }
-        #endif
         return AnyView(AetherPlayerSurface(engine: engine))
     }
 
@@ -308,7 +304,13 @@ public final class AetherPlaybackEngine: PlaybackEngine {
 
     /// How many channels the TV or receiver says it plays, which Lossless Audio's Automatic goes by.
     private var outputChannels: Int {
+        #if os(macOS)
+        // A Mac has no audio session to ask, and mixes the sound it's given down to its speakers or
+        // headphones itself, with no link like a TV's older ARC that takes only stereo: so lossless.
+        8
+        #else
         AVAudioSession.sharedInstance().maximumOutputNumberOfChannels
+        #endif
     }
 
     nonisolated static func speakerLayout(for layout: SpeakerLayout) -> SpatialSpeakerLayout {

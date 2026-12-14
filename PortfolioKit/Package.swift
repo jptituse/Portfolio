@@ -13,6 +13,7 @@ let package = Package(
         .tvOS(.v26),
         .iOS(.v26),
         .visionOS(.v26),
+        .macOS(.v26),
     ],
     products: [
         .library(name: "PortfolioSharedUI", targets: ["PortfolioSharedUI"]),
