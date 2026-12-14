@@ -124,6 +124,37 @@ struct SettingsSeerrTests {
         #expect(settings.confirmation == nil)
     }
 
+    /// As iPhone, iPad and Mac type it: its address and port in fields of their own.
+    @Test func connectsSeerrByItsAddressAndPortThenAsksWhoSignsInToIt() async throws {
+        let seerr = MockSeerrServer(jellyfin: jellyfin)
+        let settings = try await settings()
+        try openSeerr(in: settings)
+        #expect(!settings.isSeerrConnected)
+        #expect(settings.seerrAddressFields == SeerrAddressFields())
+
+        let host = try #require(seerr.url.host())
+        let connected = await settings.connectSeerr(SeerrAddressFields(host: host, port: "5055"))
+
+        #expect(connected)
+        #expect(settings.isSeerrConnected)
+        #expect(settings.seerrSignIn != nil)
+        #expect(settings.seerrAddressFields == SeerrAddressFields(host: host, port: "5055"))
+        #expect(row("address", in: settings)?.value == "\(host):5055")
+    }
+
+    @Test func saysWhySeerrCouldntBeConnectedByItsAddressAndPort() async throws {
+        let seerr = MockSeerrServer(jellyfin: jellyfin)
+        let settings = try await settings()
+        try openSeerr(in: settings)
+
+        let connected = await settings.connectSeerr(SeerrAddressFields(host: try #require(seerr.url.host()), port: "6000"))
+
+        #expect(!connected)
+        #expect(!settings.isSeerrConnected)
+        #expect(settings.seerrSignIn == nil)
+        #expect(settings.confirmation?.title == "Couldn't Connect Seerr")
+    }
+
     @Test func keepsTheSignInSoTheProfileStaysSignedInAfterARelaunch() async throws {
         let seerr = MockSeerrServer(jellyfin: jellyfin)
         let settings = try await settings()

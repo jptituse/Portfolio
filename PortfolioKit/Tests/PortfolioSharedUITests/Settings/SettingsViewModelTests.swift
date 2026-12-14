@@ -74,6 +74,15 @@ struct SettingsViewModelTests {
         #expect(settings.path.isEmpty)
     }
 
+    @Test func aRowThatOpensAMenuSaysWhichSoAPlatformCanDrawItAsALink() async throws {
+        let settings = try await settings()
+
+        #expect(settings.menu(.root).rows.map(\.opens) == [
+            .appearance, .video, .audio, .playback, .servers, .accounts, .services, .developer, .about,
+        ])
+        #expect(settings.menu(.video).row("upscale")?.opens == nil)
+    }
+
     @Test func loadsWhatAMenuListsAsItOpensHoweverItsOpened() async throws {
         let mock = MockJellyfinServer(items: [.init(name: "Pixar", type: "BoxSet")])
         let settings = try await settings(on: mock)
@@ -98,11 +107,13 @@ struct SettingsViewModelTests {
         let settings = try await settings()
         try select("Appearance", in: settings)
         #expect(row("profilePicker", in: settings)?.value == "On")
+        #expect(row("profilePicker", in: settings)?.isOn == true)
 
         try select("profilePicker", in: settings)
 
         #expect(!devicePreferences.showsProfilePickerOnLaunch)
         #expect(row("profilePicker", in: settings)?.value == "Off")
+        #expect(row("profilePicker", in: settings)?.isOn == false)
         #expect(settings.path == [.appearance])
     }
 
@@ -346,8 +357,9 @@ struct SettingsViewModelTests {
         let profile = ProfileID(serverID: saved.id, userID: try #require(saved.users.first).id)
         settings.open(.account(profile))
         try select("picture", in: settings)
-        #expect(settings.menu(.picture(profile)).rows.map(\.title) == ProfilePicture.all.map(\.name))
-        #expect(settings.menu(.picture(profile)).rows.first?.tile == .profilePicture(ProfilePicture.all[0]))
+        let pictures = try #require(settings.menu(.picture(profile)).sections.first { $0.id == "pictures" })
+        #expect(pictures.rows.map(\.title) == ProfilePicture.all.map(\.name))
+        #expect(pictures.rows.first?.tile == .profilePicture(ProfilePicture.all[0]))
 
         try select("popcorn", in: settings)
         await waitUntil { sessionManager.servers.first?.users.first?.primaryImageTag != nil }
@@ -359,6 +371,39 @@ struct SettingsViewModelTests {
         #expect(sessionManager.state.session?.user.primaryImageTag != nil)
         // Now it has one, it can be removed.
         #expect(settings.menu(.picture(profile)).row("remove") != nil)
+    }
+
+    @Test func givesAnAccountAPhotoOfTheirOwnCroppedToItsMiddleSquare() async throws {
+        let settings = try await settings()
+        let saved = try #require(sessionManager.servers.first)
+        let profile = ProfileID(serverID: saved.id, userID: try #require(saved.users.first).id)
+        settings.open(.account(profile))
+        try select("picture", in: settings)
+        #if os(iOS) || os(macOS)
+        // Where there's a photo picker, choosing a photo asks for one.
+        try select("photo", in: settings)
+        #expect(settings.photoRequest == PhotoRequest(profile: profile, source: .library))
+        #else
+        #expect(settings.menu(.picture(profile)).row("photo") == nil)
+        #endif
+
+        await settings.setPicture(photo: try ProfilePhotoTests.png(width: 900, height: 600), for: profile)
+
+        #expect(settings.path == [.account(profile)])
+        let upload = try #require(mock.uploadedPictures.first.flatMap { Data(base64Encoded: $0) })
+        #expect(ProfilePhotoTests.size(of: upload) == CGSize(width: 512, height: 512))
+        #expect(sessionManager.state.session?.user.primaryImageTag != nil)
+    }
+
+    @Test func aPhotoThatIsntAnImageSaysSoAndUploadsNothing() async throws {
+        let settings = try await settings()
+        let saved = try #require(sessionManager.servers.first)
+        let profile = ProfileID(serverID: saved.id, userID: try #require(saved.users.first).id)
+
+        await settings.setPicture(photo: Data("not a picture".utf8), for: profile)
+
+        #expect(settings.confirmation?.title == "Couldn't Use the Photo")
+        #expect(mock.uploadedPictures.isEmpty)
     }
 
     @Test func groupsTheSkipTimesUnderControls() async throws {

@@ -1,55 +1,186 @@
 import PortfolioSharedUI
 import SwiftUI
 
-/// A row of a Settings menu, drawn as the system draws its kind: a toggle, a choice with a checkmark,
-/// a value with a chevron, or a button.
+/// A row of a Settings menu, drawn as the system's settings lists draw its kind: a link with its value
+/// that opens a menu, a switch, a choice checked once it's made, or a value. Doing something is a row
+/// in the tint color on iPhone and iPad, and a push button on a Mac, as System Settings has them.
+/// Its icon leads it, and its description sits under its title. One that opens a page is a link to it,
+/// whatever its kind.
 struct SettingsRowView: View {
     let row: SettingsMenu.Row
+    let icon: SettingsIcon?
+    let subtitle: String?
+    /// The page it opens (`SettingsViewModel.page(openedBy:in:)`).
+    var opens: SettingsMenu.ID?
 
     var body: some View {
+        content
+            .accessibilityIdentifier("settings.\(row.id)")
+    }
+
+    @ViewBuilder private var content: some View {
+        if let opens {
+            NavigationLink(value: opens) {
+                LabeledContent {
+                    value
+                } label: {
+                    label
+                }
+            }
+        } else {
+            kind
+        }
+    }
+
+    @ViewBuilder private var kind: some View {
         switch row.kind {
-        case .setting where row.value == onValue || row.value == offValue:
-            Toggle(row.title, isOn: Binding(get: { row.value == onValue }, set: { _ in row.select?() }))
-        case .info:
-            LabeledContent(row.title, value: row.value ?? "")
-        case .destructive:
-            Button(row.title, role: .destructive) { row.select?() }
-        default:
+        case .submenu:
+            button
+        case .setting:
+            Toggle(isOn: Binding { row.isOn ?? false } set: { isOn in
+                if isOn != row.isOn { row.select?() }
+            }) {
+                label
+            }
+        case .choice(let isChosen):
             Button {
                 row.select?()
             } label: {
                 HStack {
-                    Text(row.title)
+                    label
                         .foregroundStyle(.primary)
                     Spacer()
-                    if let value = row.value {
-                        Text(value)
-                            .foregroundStyle(.secondary)
-                    }
-                    accessory
+                    Image(systemName: "checkmark")
+                        .fontWeight(.semibold)
+                        .foregroundStyle(.tint)
+                        .opacity(isChosen ? 1 : 0)
                 }
                 .contentShape(.rect)
             }
+            #if os(macOS)
+            // The whole row, not a push button.
             .buttonStyle(.plain)
-            .disabled(row.select == nil)
+            #endif
+            .accessibilityAddTraits(isChosen ? .isSelected : [])
+        case .info:
+            LabeledContent {
+                value
+            } label: {
+                label
+            }
+        case .text:
+            editable
+        case .action, .destructive:
+            button
         }
     }
 
-    @ViewBuilder private var accessory: some View {
-        switch row.kind {
-        case .submenu, .text:
-            Image(systemName: "chevron.forward")
-                .foregroundStyle(.tertiary)
-                .font(.footnote.bold())
-        case .choice(let isChosen):
-            Image(systemName: "checkmark")
-                .foregroundStyle(.tint)
-                .opacity(isChosen ? 1 : 0)
-        default:
-            EmptyView()
+    /// Its title, with its icon and the line under it.
+    @ViewBuilder private var label: some View {
+        if let icon {
+            Label {
+                titles
+            } icon: {
+                SettingsIconView(icon: icon, size: SettingsIconView.Metrics.rowSize)
+            }
+        } else {
+            titles
         }
     }
 
-    private var onValue: String { String(localized: "On") }
-    private var offValue: String { String(localized: "Off") }
+    private var titles: some View {
+        VStack(alignment: .leading, spacing: Metrics.subtitleSpacing) {
+            Text(row.title)
+            if let subtitle {
+                Text(subtitle)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    @ViewBuilder private var value: some View {
+        if let value = row.value {
+            Text(value)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var role: ButtonRole? {
+        if case .destructive = row.kind { .destructive } else { nil }
+    }
+
+    #if os(macOS)
+    /// A push button at the row's end, as a Mac's System Settings has them, what it shows beside it.
+    private var button: some View {
+        LabeledContent {
+            HStack {
+                value
+                Button(row.title, role: role) { row.select?() }
+                    .disabled(row.select == nil)
+            }
+        } label: {
+            if let subtitle {
+                Text(subtitle)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    /// Its value with a button that asks for a new one.
+    private var editable: some View {
+        LabeledContent {
+            HStack {
+                value
+                Button("Edit…") { row.select?() }
+                    .disabled(row.select == nil)
+            }
+        } label: {
+            label
+        }
+    }
+    #else
+    /// The whole row is the button, in the tint color, or red if it can't be undone.
+    private var button: some View {
+        Button(role: role) {
+            row.select?()
+        } label: {
+            LabeledContent {
+                value
+            } label: {
+                label
+            }
+        }
+        .disabled(row.select == nil)
+    }
+
+    /// Its value, which tapping asks for anew.
+    private var editable: some View {
+        Button {
+            row.select?()
+        } label: {
+            LabeledContent {
+                HStack(spacing: Metrics.chevronSpacing) {
+                    value
+                    Image(systemName: "chevron.forward")
+                        .font(.footnote.bold())
+                        .foregroundStyle(.tertiary)
+                }
+            } label: {
+                label
+                    .foregroundStyle(.primary)
+            }
+        }
+        .disabled(row.select == nil)
+    }
+    #endif
+}
+
+extension SettingsRowView {
+    struct Metrics {
+        static let subtitleSpacing: CGFloat = 2
+        static let chevronSpacing: CGFloat = 6
+    }
 }
