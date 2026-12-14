@@ -17,18 +17,28 @@ extension MediaCardView {
         /// Landscape art uncovering the poster as a card narrows or shrinks back to one, the same way,
         /// so the poster comes back while the card shrinks, without a jump as the motion starts.
         static var landscapeFadeOut: Animation { .easeInOut(duration: 0.3) }
-        /// Where a row opening into platters crossfades its posters' landscape art over them, and back,
-        /// as how far the row has opened: late, from 80% open to 88% (the owner's call), as the platters
-        /// settle, and closing, early, just as they start to shrink. On the motion's curve that's 210 to
-        /// 254 ms into 0.44 s opening, and 39 to 56 ms closing.
-        public static let landscapeCrossfade: ClosedRange<CGFloat> = 0.8...0.88
+        /// A row opening into platters crossfading its posters' landscape art over them, and back as it
+        /// closes: on its own curve, easing in and out over the middle 70% of the motion's 0.44 s
+        /// (`layerChange`), from 15% of the way to 85% (66 ms to 374), both ways (the owner's call, #90),
+        /// so it's half done at 220 ms and changes at most 9% a frame. Timed by how far the row had opened
+        /// instead, it took on the motion's curve, which is fastest early: even from 10% open to all the
+        /// way, the fade was half done at 128 ms, and changed 12% a frame; from 80% open to 88%, it was a
+        /// cut.
+        static var landscapeCrossfade: Animation {
+            .easeInOut(duration: landscapeCrossfadeDuration).delay(landscapeCrossfadeDelay)
+        }
+        static let landscapeCrossfadeDelay: TimeInterval = 0.066
+        static let landscapeCrossfadeDuration: TimeInterval = 0.308
+        /// How dark the picture gets midway through that crossfade: black over it at this opacity where
+        /// the poster and its landscape art are half and half, and none at either end, so the crossfade
+        /// goes through dark (the owner's ask; how dark, mine).
+        public static let crossfadeDarkness = 0.5
 
-        /// How much a poster's landscape art covers it with its row `progress` of the way open, easing in
-        /// and out across `landscapeCrossfade` (a smoothstep), so it has no hard edges either way.
-        public static func landscapeOpacity(opened progress: CGFloat) -> Double {
-            let span = landscapeCrossfade.upperBound - landscapeCrossfade.lowerBound
-            let t = min(1, max(0, (progress - landscapeCrossfade.lowerBound) / span))
-            return Double(t * t * (3 - 2 * t))
+        /// How much black covers a card's pictures with its landscape art `opacity` of the way over its
+        /// poster in a row's crossfade: none at either end and `crossfadeDarkness` halfway, easing in and
+        /// out with the crossfade itself.
+        public static func crossfadeDarkening(at opacity: Double) -> Double {
+            crossfadeDarkness * 4 * opacity * (1 - opacity)
         }
 
         public static let posterCornerRadius: CGFloat = 16

@@ -12,7 +12,7 @@ import SwiftUI
 public struct MediaCardView: View {
     let viewModel: MediaCardViewModel
     let artworkFrame: CGRect?
-    let landscapeOpacity: Double?
+    let crossfadesWithRow: Bool
 
     @Environment(\.viewState) private var layer
     @Environment(\.hidesSpoilers) private var hidesSpoilers
@@ -21,14 +21,14 @@ public struct MediaCardView: View {
     ///   fills the card. It animates along with the card's own frame, in the same animation, so the two
     ///   never drift apart: computing it afresh on every frame of the motion instead put it a few
     ///   frames ahead of the card on an Apple TV, the poster showing around it.
-    ///   - landscapeOpacity: how much the landscape art covers the poster, set on every frame by whoever
-    ///     drives the card's motion that way, such as a row opening into platters
-    ///     (`Metrics.landscapeOpacity(opened:)`); nil, it fades on its own timing as the card's form
-    ///     changes.
-    public init(viewModel: MediaCardViewModel, artworkFrame: CGRect? = nil, landscapeOpacity: Double? = nil) {
+    ///   - crossfadesWithRow: whether its landscape art crossfades over its poster as its row opens into
+    ///     platters, and back as it closes, over most of the motion and through dark
+    ///     (`Metrics.landscapeCrossfade`). Otherwise it fades on its own, shorter timing as the card's
+    ///     form changes.
+    public init(viewModel: MediaCardViewModel, artworkFrame: CGRect? = nil, crossfadesWithRow: Bool = false) {
         self.viewModel = viewModel
         self.artworkFrame = artworkFrame
-        self.landscapeOpacity = landscapeOpacity
+        self.crossfadesWithRow = crossfadesWithRow
     }
 
     public var body: some View {
@@ -44,6 +44,14 @@ public struct MediaCardView: View {
                 landscapeArtwork
                     .frame(width: artworkFrame?.width, height: artworkFrame?.height)
                     .offset(x: artworkFrame?.minX ?? 0, y: artworkFrame?.minY ?? 0)
+            }
+            // Crossfading as its row opens or closes, the pictures dip toward black and back, on the
+            // crossfade's own animation, so the two keep in step.
+            .animation(crossfadesWithRow ? Metrics.landscapeCrossfade : nil) { content in
+                content.modifier(CrossfadeDarkening(
+                    landscapeOpacity: viewModel.showsLandscapeArtwork(in: layer) ? 1 : 0,
+                    isOn: crossfadesWithRow
+                ))
             }
             .overlay {
                 Self.detailsScrim
@@ -181,7 +189,7 @@ public struct MediaCardView: View {
     /// loads ahead of time.
     @ViewBuilder private var landscapeArtwork: some View {
         ZStack {
-            if viewModel.loadsLandscapeArtwork(in: layer) || (landscapeOpacity ?? 0) > 0 {
+            if viewModel.loadsLandscapeArtwork(in: layer) {
                 // Until it has loaded, the poster shows through. It's what a card grows into, so it
                 // goes ahead of posters waiting to download.
                 RemoteImageView(url: viewModel.landscapeArtworkURL, priority: .high) { image in
@@ -192,10 +200,9 @@ public struct MediaCardView: View {
                 } placeholder: {
                     Color.clear
                 }
-                // Its own timing for the fade, opacity alone: the images still move with the card. Or as
-                // it's told on each frame of a motion, with no timing of its own.
-                .animation(landscapeOpacity == nil ? fade(showing: viewModel.showsLandscapeArtwork(in: layer)) : nil) { content in
-                    content.opacity(landscapeOpacity ?? (viewModel.showsLandscapeArtwork(in: layer) ? 1 : 0))
+                // Its own timing for the fade, opacity alone: the images still move with the card.
+                .animation(crossfadesWithRow ? Metrics.landscapeCrossfade : fade(showing: viewModel.showsLandscapeArtwork(in: layer))) { content in
+                    content.opacity(viewModel.showsLandscapeArtwork(in: layer) ? 1 : 0)
                 }
                 // It goes at once: a view fading out keeps its last layout, while the card may be moving.
                 .transition(.asymmetric(insertion: .opacity, removal: .identity))
@@ -237,4 +244,25 @@ public struct MediaCardView: View {
         }
     }
 
+}
+
+/// Black over a card's pictures as its landscape art crossfades over its poster with its row, from how
+/// far the crossfade has got (`landscapeOpacity`, animated on the crossfade's own curve): none at either
+/// end, and darkest halfway (`MediaCardView.Metrics.crossfadeDarkening(at:)`).
+private struct CrossfadeDarkening: ViewModifier, Animatable {
+    var landscapeOpacity: Double
+    /// Off, there's no black, however the landscape art fades.
+    let isOn: Bool
+
+    /// `nonisolated`, as SwiftUI may animate it on its own render thread.
+    nonisolated var animatableData: Double {
+        get { landscapeOpacity }
+        set { landscapeOpacity = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        content.overlay {
+            Color.black.opacity(isOn ? MediaCardView.Metrics.crossfadeDarkening(at: landscapeOpacity) : 0)
+        }
+    }
 }
