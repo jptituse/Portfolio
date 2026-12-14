@@ -5,7 +5,8 @@ import PortfolioShared
 extension JellyfinServerClient {
     /// The items most recently added to the user's libraries, or to one of them, newest first. New
     /// episodes come as their series, and a season with new episodes as its show, with
-    /// `hasNewSeason`: the server lists the season itself, which has no page of its own here.
+    /// `hasNewSeason`: the server lists a show's one new episode as the episode, and a season with new
+    /// episodes as the season itself, which has no page of its own here.
     ///
     /// - Parameter libraryID: the library to look in, or nil for all of them but those the user has
     ///   left out of their latest items.
@@ -26,14 +27,15 @@ extension JellyfinServerClient {
             try await makeClient(url: session.server.url, accessToken: session.accessToken)
                 .send(Paths.getLatestMedia(parameters: parameters)).value
         }
-        return await showsInPlaceOfSeasons(items, session: session)
+        return await showsInPlaceOfSeasonsAndEpisodes(items, session: session)
     }
 
-    /// `items` with each season in place of its show, once, marked as having a new season. The shows
-    /// are asked for together; a season whose show the server doesn't give stays as it is.
-    private func showsInPlaceOfSeasons(_ items: [BaseItemDto], session: UserSession) async -> [MediaItem] {
+    /// `items` with each season and episode in place of its show, once, a season's marked as having a
+    /// new season. The shows are asked for together; a season or episode whose show the server doesn't
+    /// give stays as it is.
+    private func showsInPlaceOfSeasonsAndEpisodes(_ items: [BaseItemDto], session: UserSession) async -> [MediaItem] {
         var showIDs: [String] = []
-        for item in items where item.type == .season {
+        for item in items where Self.listsItsShow(item) {
             if let show = item.seriesID, !showIDs.contains(show) { showIDs.append(show) }
         }
         var shows: [String: BaseItemDto] = [:]
@@ -56,12 +58,18 @@ extension JellyfinServerClient {
         }
         var listed: Set<String> = []
         return items.compactMap { item in
-            if item.type == .season, let id = item.seriesID, let show = shows[id] {
-                return listed.insert(id).inserted ? MediaItem(show, hasNewSeason: true) : nil
+            if Self.listsItsShow(item), let id = item.seriesID, let show = shows[id] {
+                return listed.insert(id).inserted ? MediaItem(show, hasNewSeason: item.type == .season) : nil
             }
             guard let id = item.id, listed.insert(id).inserted else { return nil }
             return MediaItem(item)
         }
+    }
+
+    /// Whether `item` is listed among the newest items as its show: a season, or an episode, whose
+    /// poster is a still.
+    private static func listsItsShow(_ item: BaseItemDto) -> Bool {
+        item.type == .season || item.type == .episode
     }
 
     /// The items in a collection or playlist, in its order.
