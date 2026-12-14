@@ -167,6 +167,11 @@ public final class CurrentProfileViewModel {
         LibrariesViewModel(client: client, session: sessionManager.state.session, userDataUpdates: userDataUpdates)
     }
 
+    /// What Search shows before anything's typed: the profile's collections and genres, from their server.
+    public func makeSearchBrowseViewModel() -> SearchBrowseViewModel {
+        SearchBrowseViewModel(client: client, session: sessionManager.state.session, userDataUpdates: userDataUpdates)
+    }
+
     /// Discover: movies beyond the profile's server to find and request, from Seerr's lists and genres,
     /// laid out as a library, for the sidebar to list while Seerr is available to the profile
     /// (`movieRequests.isAvailable`). Each list's first page is one of Seerr's, so showing it asks Seerr
