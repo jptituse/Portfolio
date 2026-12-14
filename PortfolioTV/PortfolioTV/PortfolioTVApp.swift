@@ -63,7 +63,12 @@ struct PortfolioTVApp: App {
             RootView(sessionManager: sessionManager, client: client, seerr: seerr, preferences: preferences) { profiles in
                 ProfilesView(viewModel: profiles)
             } main: { currentProfile in
-                MainNavigationView(currentProfile: currentProfile, playbackEngine: AetherPlaybackEngine.about) {
+                MainNavigationView(
+                    currentProfile: currentProfile,
+                    playbackEngine: AetherPlaybackEngine.about,
+                    // Trailers while browsing, without changing the TV's mode.
+                    makePreviewEngine: { try AetherPlaybackEngine.previewing() }
+                ) {
                     // Settings as they are as each player opens.
                     try AetherPlaybackEngine(preferences: preferences.playback)
                 }

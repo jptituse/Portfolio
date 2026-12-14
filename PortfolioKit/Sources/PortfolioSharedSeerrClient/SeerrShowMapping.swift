@@ -94,7 +94,8 @@ extension MediaItemDetails {
                 .map { ShowSeason(number: $0.seasonNumber, name: nonEmpty($0.name), episodeCount: $0.episodeCount ?? 0, airDate: day(of: $0.airDate)) }
                 .sorted { $0.number < $1.number },
             networks: (show.networks ?? []).compactMap { nonEmpty($0.name) },
-            showStatus: show.status.flatMap(ShowStatus.init(tmdb:))
+            showStatus: show.status.flatMap(ShowStatus.init(tmdb:)),
+            youTubeTrailerID: SeerrAPI.Video.youTubeTrailerID(in: show.relatedVideos)
         )
     }
 }

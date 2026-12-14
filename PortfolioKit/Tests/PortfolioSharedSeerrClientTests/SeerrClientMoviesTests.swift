@@ -157,6 +157,30 @@ struct SeerrClientMoviesTests {
         #expect(details.revenue == nil)
     }
 
+    @Test func findsAMoviesTrailerOnYouTube() async throws {
+        let seerr = makeSeerr(recommendations: [.init(id: 2, title: "Dune")])
+        // TMDb's order: a featurette, a teaser, the trailer on another site, then on YouTube.
+        seerr.movies[1].videos = [
+            .init(key: "making-of", type: "Featurette"),
+            .init(key: "teaser", type: "Teaser"),
+            .init(key: "elsewhere", site: "Vimeo"),
+            .init(key: "n9xhJrPXop4"),
+        ]
+        let session = try await signIn(to: seerr)
+
+        #expect(try await client.movie(2, session: session).details.youTubeTrailerID == "n9xhJrPXop4")
+    }
+
+    @Test func takesATeaserForAMovieWithoutATrailerAndNothingElse() async throws {
+        let seerr = makeSeerr(recommendations: [.init(id: 2, title: "Dune"), .init(id: 3, title: "Contact")])
+        seerr.movies[1].videos = [.init(key: "clip", type: "Clip"), .init(key: "teaser", type: "Teaser")]
+        seerr.movies[2].videos = [.init(key: "clip", type: "Clip"), .init(key: "making-of", type: "Featurette")]
+        let session = try await signIn(to: seerr)
+
+        #expect(try await client.movie(2, session: session).details.youTubeTrailerID == "teaser")
+        #expect(try await client.movie(3, session: session).details.youTubeTrailerID == nil)
+    }
+
     @Test func saysWhereAskingForEachMovieItSuggestsHasGotTo() async throws {
         var requested = MockSeerrServer.Movie(id: 2, title: "Requested")
         requested.mediaStatus = 2

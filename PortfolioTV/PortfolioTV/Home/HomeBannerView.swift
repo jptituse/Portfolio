@@ -104,7 +104,8 @@ struct HomeBannerView: View {
     }
 
     private func backdrop(of item: MediaItem) -> some View {
-        RemoteImageView(url: viewModel.card(for: item).landscapeArtworkURL, priority: .high) { image in
+        let card = viewModel.card(for: item)
+        return RemoteImageView(url: card.landscapeArtworkURL, priority: .high) { image in
             image
                 .resizable()
                 .scaledToFill()
@@ -112,6 +113,15 @@ struct HomeBannerView: View {
             ImagePlaceholderView()
         }
         .frame(width: size.width, height: size.height)
+        // Its trailer, over the artwork once it plays, moving with it.
+        .overlay {
+            if item.id == viewModel.current?.id, let trailer = card.trailerSurface {
+                trailer
+                    .opacity(card.showsTrailer ? 1 : 0)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
         .clipped()
     }
 

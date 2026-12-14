@@ -97,6 +97,12 @@ public final class MockJellyfinServer: Sendable {
         public var segments: [Segment] = []
         /// Its ID on The Movie Database, among its provider IDs, if it has one.
         public var tmdbID: Int?
+        /// Its extras, such as its trailers and clips, in the order the server lists them.
+        public var extras: [Extra] = []
+        /// When it was added to the server (`DateCreated`), and for a show or season, when its newest
+        /// episode was (`DateLastMediaAdded`). The latest items are listed in the order of `items`.
+        public var dateAdded: Date?
+        public var dateLastMediaAdded: Date?
         public var id = UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
 
         public init(
@@ -115,6 +121,33 @@ public final class MockJellyfinServer: Sendable {
             self.primaryImageAspectRatio = primaryImageAspectRatio
             self.libraryID = libraryID
             self.genres = genres
+        }
+    }
+
+    /// One of an item's extras, a video of its own: a trailer, a clip, a featurette and so on, by
+    /// Jellyfin's `ExtraType`.
+    public struct Extra: Sendable {
+        public var name: String
+        /// `Trailer`, `Clip`, `Featurette`, `BehindTheScenes` and the like.
+        public var extraType: String
+        public var id = UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
+
+        public init(name: String, extraType: String) {
+            self.name = name
+            self.extraType = extraType
+        }
+    }
+
+    /// Portfolio's own plugin on the server, as a test sets it up: whether its admin has trailer streams
+    /// on, and how far along each trailer it's asked to get ready is, by YouTube video ID ("Preparing"
+    /// unless a test says).
+    public struct PortfolioPlugin: Sendable {
+        public var streamsTrailers: Bool
+        public var trailerStates: [String: String]
+
+        public init(streamsTrailers: Bool = true, trailerStates: [String: String] = [:]) {
+            self.streamsTrailers = streamsTrailers
+            self.trailerStates = trailerStates
         }
     }
 
@@ -285,6 +318,8 @@ public final class MockJellyfinServer: Sendable {
     private let playSessions = Mutex(0)
     private let stoppedSessions = Mutex<[String]>([])
     private let capabilityReports = Mutex<[Data]>([])
+    private let plugin = Mutex<PortfolioPlugin?>(nil)
+    private let trailerPreparations = Mutex<[String]>([])
     private let itemStore: Mutex<[Item]>
     /// Names and picture tags accounts were given, by account ID: a removed picture's tag is nil.
     private let renamed = Mutex<[String: String]>([:])
@@ -378,6 +413,13 @@ public final class MockJellyfinServer: Sendable {
     /// The capabilities clients posted in full, as JSON, in order: what each said it plays and can be
     /// asked to do.
     public var capabilities: [Data] { capabilityReports.withLock { $0 } }
+    /// Portfolio's plugin, if the server has it.
+    public var portfolioPlugin: PortfolioPlugin? {
+        get { plugin.withLock { $0 } }
+        set { plugin.withLock { $0 = newValue } }
+    }
+    /// The YouTube videos the plugin was asked to get ready, in order.
+    public var preparedTrailers: [String] { trailerPreparations.withLock { $0 } }
 
     /// Access tokens the server currently accepts.
     public var activeTokens: Set<String> { sessions.withLock { Set($0.keys) } }
@@ -630,6 +672,30 @@ public final class MockJellyfinServer: Sendable {
             if let person = items.lazy.flatMap(\.people).first(where: { $0.id == id }) { return Response(status: 200, json: personJSON(person)) }
             guard let item = items.first(where: { $0.id == id }) else { return Response(status: 404) }
             return Response(status: 200, json: detailsJSON(item))
+        case ("GET", let path) where path.hasPrefix("/Items/") && (path.hasSuffix("/LocalTrailers") || path.hasSuffix("/SpecialFeatures")):
+            guard account(for: request) != nil else { return Response(status: 401) }
+            guard let item = items.first(where: { $0.id == path.split(separator: "/")[1] }) else { return Response(status: 404) }
+            // Its trailers, or the extras Jellyfin shows as special features: not its trailers.
+            let extras = path.hasSuffix("/LocalTrailers")
+                ? item.extras.filter { $0.extraType == "Trailer" }
+                : item.extras.filter { Self.specialFeatureTypes.contains($0.extraType) }
+            return Response(status: 200, json: extras.map { extra in
+                [
+                    "Id": extra.id, "Name": extra.name, "Type": "Trailer", "ExtraType": extra.extraType,
+                    "MediaSources": [["Id": extra.id, "Container": "mp4"]],
+                ] as [String: Any]
+            })
+        case ("GET", "/Portfolio/Info"):
+            guard account(for: request) != nil else { return Response(status: 401) }
+            guard let plugin = portfolioPlugin else { return Response(status: 404) }
+            return Response(status: 200, json: ["Version": "1.0.0.0", "Features": plugin.streamsTrailers ? ["TrailerStreams"] : []] as [String: Any])
+        case ("POST", let path) where path.hasPrefix("/Portfolio/Trailers/") && path.hasSuffix("/Prepare"):
+            guard account(for: request) != nil else { return Response(status: 401) }
+            // Without the plugin, or with its streams off, there's no such route.
+            guard let plugin = portfolioPlugin, plugin.streamsTrailers else { return Response(status: 404) }
+            let video = String(path.split(separator: "/")[2])
+            trailerPreparations.withLock { $0.append(video) }
+            return Response(status: 200, json: ["State": plugin.trailerStates[video] ?? "Preparing", "DurationSeconds": 120] as [String: Any])
         case ("GET", let path) where path.hasPrefix("/Items/") && path.hasSuffix("/Similar"):
             guard account(for: request) != nil else { return Response(status: 401) }
             guard let item = items.first(where: { $0.id == path.split(separator: "/")[1] }) else { return Response(status: 404) }
@@ -917,6 +983,8 @@ public final class MockJellyfinServer: Sendable {
         json["ProductionYear"] = item.productionYear
         json["CommunityRating"] = item.communityRating
         json["ProviderIds"] = item.tmdbID.map { ["Tmdb": String($0), "Imdb": "tt\($0)"] }
+        json["DateCreated"] = item.dateAdded.map { $0.formatted(.iso8601) }
+        json["DateLastMediaAdded"] = item.dateLastMediaAdded.map { $0.formatted(.iso8601) }
         return json
     }
 
@@ -1004,6 +1072,12 @@ public final class MockJellyfinServer: Sendable {
 
     /// Whether `/Items/{id}/Images/{type}` or `/Items/{id}/Images/Backdrop/{index}` is an image the
     /// server has.
+    /// The extras Jellyfin lists as an item's special features (`BaseItem.DisplayExtraTypes`): all but
+    /// its trailers, theme songs and theme videos.
+    private static let specialFeatureTypes: Set = [
+        "Unknown", "BehindTheScenes", "Clip", "DeletedScene", "Interview", "Sample", "Scene", "Featurette", "Short",
+    ]
+
     /// Whether `/Videos/{id}/Trickplay/{width}/{index}.jpg` is a tile the item has.
     private func hasTrickplayTile(at path: String) -> Bool {
         let parts = path.split(separator: "/").map(String.init)

@@ -70,7 +70,8 @@ struct RelatedMediaGroupCarouselCardsView: View, @preconcurrency Animatable {
         return Button {
             onExpand(item.id)
         } label: {
-            MediaCardView(viewModel: card, artworkFrame: artworkFrame, crossfadesWithRow: crossfades)
+            // The open card plays its trailer, which its poster may have been playing.
+            MediaCardView(viewModel: card, artworkFrame: artworkFrame, crossfadesWithRow: crossfades, hostsTrailer: index == viewModel.highlightedIndex)
                 .frame(width: frame.width, height: frame.height)
                 // Cards waiting off screen stay posters.
                 .environment(\.viewState, layout.waitsOffScreen(index) ? .root : layer)

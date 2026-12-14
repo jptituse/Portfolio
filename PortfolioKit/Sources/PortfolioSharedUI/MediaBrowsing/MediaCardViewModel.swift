@@ -28,6 +28,12 @@ public final class MediaCardViewModel {
     public var isFocused = false
     /// Whether a poster has widened to show its landscape thumbnail.
     public var isExtended = false
+    /// The picture of the item's trailer while one plays in the card (`TrailerPreviews`), which the view
+    /// hosting it draws over its landscape art: there, unseen, from when it starts opening, so it's laid
+    /// out by the time it plays.
+    public internal(set) var trailerSurface: AnyView?
+    /// Whether the trailer's picture shows: once it plays, until it ends or stops.
+    public internal(set) var showsTrailer = false
     /// Whether the labels of the card's current form are showing.
     public var showsLabels = true {
         didSet {

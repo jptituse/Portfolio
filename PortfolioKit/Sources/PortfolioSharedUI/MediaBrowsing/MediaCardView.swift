@@ -13,6 +13,7 @@ public struct MediaCardView: View {
     let viewModel: MediaCardViewModel
     let artworkFrame: CGRect?
     let crossfadesWithRow: Bool
+    let hostsTrailer: Bool
 
     @Environment(\.viewState) private var layer
     @Environment(\.hidesSpoilers) private var hidesSpoilers
@@ -25,10 +26,14 @@ public struct MediaCardView: View {
     ///     platters, and back as it closes, over most of the motion and through dark
     ///     (`Metrics.landscapeCrossfade`). Otherwise it fades on its own, shorter timing as the card's
     ///     form changes.
-    public init(viewModel: MediaCardViewModel, artworkFrame: CGRect? = nil, crossfadesWithRow: Bool = false) {
+    ///   - hostsTrailer: whether it draws the trailer playing in its card, over its landscape art: only
+    ///     one view of a card at a time, since a picture can only be drawn in one place, such as a row's
+    ///     poster while its row is closed and the open card once it opens.
+    public init(viewModel: MediaCardViewModel, artworkFrame: CGRect? = nil, crossfadesWithRow: Bool = false, hostsTrailer: Bool = false) {
         self.viewModel = viewModel
         self.artworkFrame = artworkFrame
         self.crossfadesWithRow = crossfadesWithRow
+        self.hostsTrailer = hostsTrailer
     }
 
     public var body: some View {
@@ -206,6 +211,16 @@ public struct MediaCardView: View {
                 }
                 // It goes at once: a view fading out keeps its last layout, while the card may be moving.
                 .transition(.asymmetric(insertion: .opacity, removal: .identity))
+            }
+            if hostsTrailer, let trailer = viewModel.trailerSurface {
+                // Unseen until it plays, then over the landscape art wherever that shows, filling the same
+                // frame, so it moves, grows and is clipped with the card as the art is. It fades on the
+                // trailer's own timing (`TrailerPreviews`), and goes at once.
+                trailer
+                    .opacity(viewModel.showsTrailer && viewModel.showsLandscapeArtwork(in: layer) ? 1 : 0)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                    .transition(.identity)
             }
         }
     }

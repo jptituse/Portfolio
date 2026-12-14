@@ -18,11 +18,12 @@ struct MediaCardExpansionView<Focus: Hashable>: View {
     let onPlay: (MediaItem, PlaybackStart) -> Void
 
     @Environment(\.prepareDetails) private var prepareDetails
+    @Environment(\.trailerPreviews) private var trailers
 
     var body: some View {
         let frame = viewModel.frame(in: globalFrame)
         ZStack(alignment: .topLeading) {
-            MediaCardView(viewModel: card)
+            MediaCardView(viewModel: card, hostsTrailer: true)
                 .frame(width: frame.width, height: frame.height)
                 .position(x: frame.midX, y: frame.midY)
 
@@ -43,6 +44,21 @@ struct MediaCardExpansionView<Focus: Hashable>: View {
         .defaultFocus(focus, actionsFocus, priority: .userInitiated)
         // As it starts to grow, so the details are in by the time it's full screen.
         .onAppear { prepareDetails(card) }
+        // Its trailer plays once it fills the screen, and stops at once as it starts to shrink back.
+        .onChange(of: playsTrailer) { _, plays in
+            if plays {
+                trailers?.play(in: card)
+            } else {
+                trailers?.stop(in: card)
+            }
+        }
+        .onDisappear { trailers?.stop(in: card) }
+    }
+
+    /// Whether the card's trailer plays: while it fills the screen, from when its actions take focus
+    /// until it starts to shrink back.
+    private var playsTrailer: Bool {
+        viewModel.holdsFocus && !viewModel.isCollapsing
     }
 
     /// A card's actions, or a movie beyond the server's.

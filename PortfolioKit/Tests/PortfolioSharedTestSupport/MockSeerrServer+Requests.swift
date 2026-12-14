@@ -47,6 +47,8 @@ extension MockSeerrServer {
         public var voteCount = 100
         /// Whether TMDb marks it anime, by its keyword for that.
         public var isAnime = false
+        /// Its videos, as TMDb lists them and Seerr passes them on (`relatedVideos`).
+        public var videos: [Video] = []
         /// Rotten Tomatoes' critics' score, out of 100, or nil if Seerr finds none.
         public var criticsScore: Int?
         /// The shows TMDb recommends to someone who watched it, and those it finds similar, by TMDb ID.

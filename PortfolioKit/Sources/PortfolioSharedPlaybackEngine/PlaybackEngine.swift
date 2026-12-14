@@ -21,6 +21,8 @@ public protocol PlaybackEngine: AnyObject, Observable {
     /// How playback is keeping up, about once a second, or nil while nothing's open. It's apart from
     /// `statistics` so only what shows it is drawn again as it changes.
     var liveStatistics: PlaybackStatistics.Live? { get }
+    /// How loud it plays, from silent (0) to as loud as the source is (1), in whatever it opens next too.
+    var volume: Double { get set }
 
     /// Opens `source`, in place of anything open before, ready to play from `position`, on the source's
     /// `audioTrack` with its `subtitleTrack` showing.

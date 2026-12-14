@@ -47,6 +47,8 @@ public final class MockSeerrServer: Sendable {
         public var certification: String?
         public var cast: [String] = []
         public var director: String?
+        /// Its videos, as TMDb lists them and Seerr passes them on (`relatedVideos`).
+        public var videos: [Video] = []
         public var adult = false
         /// Rotten Tomatoes' critics' score, out of 100, or nil if Seerr finds none, as for a movie RT
         /// doesn't list.
@@ -633,8 +635,31 @@ public final class MockSeerrServer: Sendable {
     }
 
     /// `MovieDetails`, with its media's requests, as Seerr sends them.
+    /// One of a title's videos, as Seerr lists it (`RelatedVideo`).
+    public struct Video: Sendable {
+        /// Its ID on its site.
+        public var key: String
+        /// "Trailer", "Teaser", "Clip" and the like.
+        public var type: String
+        public var site: String
+
+        public init(key: String, type: String = "Trailer", site: String = "YouTube") {
+            self.key = key
+            self.type = type
+            self.site = site
+        }
+
+        var json: [String: Any] {
+            [
+                "url": site == "YouTube" ? "https://www.youtube.com/watch?v=\(key)" : "https://example.com/\(key)",
+                "key": key, "name": "\(type) \(key)", "size": 1080, "type": type, "site": site,
+            ]
+        }
+    }
+
     private func detailsJSON(_ movie: Movie) -> [String: Any] {
         var json = resultJSON(movie)
+        json["relatedVideos"] = movie.videos.map(\.json)
         json["runtime"] = movie.runtime ?? 0
         json["genres"] = movie.genres.enumerated().map { ["id": $0 + 1, "name": $1] }
         json["tagline"] = ""

@@ -43,6 +43,10 @@ public final class CurrentProfileViewModel {
     /// Movies beyond the profile's server that Seerr suggests, for Home's rows to mix in, and asking for
     /// them (`makeMovieRequest(for:)`).
     public let movieRequests: MovieRequests
+    /// Trailers playing in cards while browsing: a title's own on the server, else its clip, and one
+    /// beyond it, which Seerr suggested, from YouTube through the server's Portfolio plugin. The main UI
+    /// gives it the engine to play them in, and holds it while the player is up or the app is away.
+    public let trailers: TrailerPreviews
 
     init(
         client: JellyfinServerClient,
@@ -60,6 +64,11 @@ public final class CurrentProfileViewModel {
         }
         self.preferences = preferences
         movieRequests = MovieRequests(accounts: seerr, client: client, sessionManager: sessionManager, preferences: preferences)
+        let trailerSources = TrailerSources(client: client, sessionManager: sessionManager, movieRequests: movieRequests)
+        trailers = TrailerPreviews(
+            findSource: { try await trailerSources.source(for: $0) },
+            isMuted: { devicePreferences.mutesPreviews }
+        )
         remoteControl = RemoteControlViewModel(
             sessionManager: sessionManager,
             source: client,

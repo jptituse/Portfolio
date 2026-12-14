@@ -117,6 +117,14 @@ struct SeerrClientShowsTests {
         #expect(seasons.shownStatus(of: 2) == .downloading(progress: 0.4))
     }
 
+    @Test func findsAShowsTrailerOnYouTube() async throws {
+        let seerr = makeSeerr()
+        seerr.shows[0].videos = [.init(key: "teaser", type: "Teaser"), .init(key: "xEQP4VVuyrY")]
+        let session = try await signIn(to: seerr)
+
+        #expect(try await client.show(95396, session: session).details.youTubeTrailerID == "xEQP4VVuyrY")
+    }
+
     @Test func readsAnAnimeShowsKeyword() async throws {
         let seerr = makeSeerr()
         seerr.shows[0].isAnime = true
