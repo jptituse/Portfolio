@@ -18,11 +18,36 @@ extension SettingsViewModel {
         session.map { ProfileID(serverID: $0.server.id, userID: $0.user.id) }
     }
 
+    /// Whether the open profile's server has a Seerr connected.
+    public var isSeerrConnected: Bool {
+        session.map { seerr.server(for: $0.server.id) != nil } ?? false
+    }
+
+    /// Where the open profile's server's Seerr is, as a form of two fields has it, to change it: empty
+    /// while none is connected.
+    public var seerrAddressFields: SeerrAddressFields {
+        session.flatMap { seerr.server(for: $0.server.id) }.map { SeerrAddressFields(url: $0.url) } ?? SeerrAddressFields()
+    }
+
+    /// What a form of Seerr's address and port says of them.
+    public var seerrAddressFieldsDescription: String {
+        let server = session?.server.name ?? String(localized: "your server")
+        return String(localized: "Where this \(Self.device) reaches Seerr. Without a port, Portfolio tries HTTPS, then Seerr’s own port, \(String(SeerrAddressFields.defaultPort)). Everyone on \(server) uses the same Seerr, each with a sign-in of their own.")
+    }
+
+    /// Connects Seerr at the address and port typed in a form of two fields, as `connectSeerr(at:)`
+    /// does. Whether it connected.
+    @discardableResult
+    public func connectSeerr(_ fields: SeerrAddressFields) async -> Bool {
+        await connectSeerr(at: fields.address)
+    }
+
     /// Finds Seerr at a typed address and connects it to the open profile's server, then has them pick
     /// the account to sign in to it with, unless Seerr there still takes their sign-in, as it does when
-    /// it has only moved.
-    func connectSeerr(at address: String) async {
-        guard !isConnectingSeerr, let session, let profile, !address.isEmpty else { return }
+    /// it has only moved. Whether it connected.
+    @discardableResult
+    func connectSeerr(at address: String) async -> Bool {
+        guard !isConnectingSeerr, let session, let profile, !address.isEmpty else { return false }
         isConnectingSeerr = true
         do {
             let server = try await findSeerr(at: address)
@@ -34,19 +59,20 @@ extension SettingsViewModel {
                 title: "Couldn't Connect Seerr",
                 message: SeerrFailure.message(for: error, activity: "connecting")
             ))
-            return
+            return false
         }
         if let signedIn = seerr.session(for: profile) {
             do {
                 _ = try await seerr.client.user(of: signedIn)
-                return
+                return true
             } catch SeerrError.signedOut {
                 seerr.forget(profile)
             } catch {
-                return
+                return true
             }
         }
         signInToSeerr()
+        return true
     }
 
     /// Seerr at a typed address, or a Seerr made believe there, for UI tests.
@@ -71,7 +97,7 @@ extension SettingsViewModel {
         seerrSignIn = picker
     }
 
-    /// Signs the open profile out of Seerr on this Apple TV.
+    /// Signs the open profile out of Seerr on this device.
     func signOutOfSeerr() async {
         guard let profile else { return }
         await seerr.signOut(profile)
@@ -93,7 +119,7 @@ extension SettingsViewModel {
         }
         // Signed in here, the account signs in to Seerr again by itself.
         let renews = user.map { mediaServer?.isSignedIn($0.id) == true } ?? false
-        return "Signed in to Seerr with \(account). Signs out on this Apple TV."
+        return "Signed in to Seerr with \(account). Signs out on this \(Self.device)."
             + (renews ? "" : " Seerr lets a sign-in go after 30 days, and signing in again then needs the password.")
     }
 
@@ -111,7 +137,7 @@ extension SettingsViewModel {
         let serverID = session.server.id
         confirm(SettingsConfirmation(
             title: "Disconnect Seerr?",
-            message: "Seerr is forgotten for \(session.server.name), and everyone on it is signed out of Seerr on this Apple TV.",
+            message: "Seerr is forgotten for \(session.server.name), and everyone on it is signed out of Seerr on this \(Self.device).",
             actions: [.init(title: "Disconnect Seerr", isDestructive: true) { [weak self] in
                 self?.disconnectSeerr(from: serverID)
             }]
@@ -128,7 +154,7 @@ extension SettingsViewModel {
             do {
                 try await seerr.disconnect(serverID)
             } catch {
-                confirm(SettingsConfirmation(title: "Couldn't Disconnect Seerr", message: "It couldn't be forgotten on this Apple TV. Try again."))
+                confirm(SettingsConfirmation(title: "Couldn't Disconnect Seerr", message: "It couldn't be forgotten on this \(Self.device). Try again."))
             }
         }
     }

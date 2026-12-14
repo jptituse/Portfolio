@@ -67,6 +67,9 @@ public struct SettingsMenu: Identifiable {
         case servers, server(MediaServer.ID)
         case accounts, profile(ProfileID), account(ProfileID), picture(ProfileID)
         case services, seerr
+        /// Seerr's address and port as a page of their own, which iPhone, iPad and Mac open from Seerr's
+        /// Address row to change them; the TV types the address in an alert.
+        case seerrAddress
         case developer
         case about
     }
@@ -95,16 +98,32 @@ public struct SettingsMenu: Identifiable {
         /// picture someone could choose.
         public let tile: Tile?
         public let kind: Kind
+        /// The menu it opens, for a row that opens one.
+        public let opens: SettingsMenu.ID?
+        /// Whether it's on, for a setting that's on or off.
+        public let isOn: Bool?
         /// What selecting it does. Nil for a row that only shows something.
         public let select: (() -> Void)?
 
-        init(id: String, title: String, value: String? = nil, description: String? = nil, tile: Tile? = nil, kind: Kind = .action, select: (() -> Void)? = nil) {
+        init(
+            id: String,
+            title: String,
+            value: String? = nil,
+            description: String? = nil,
+            tile: Tile? = nil,
+            kind: Kind = .action,
+            opens: SettingsMenu.ID? = nil,
+            isOn: Bool? = nil,
+            select: (() -> Void)? = nil
+        ) {
             self.id = id
             self.title = title
             self.value = value
             self.description = description
             self.tile = tile
             self.kind = kind
+            self.opens = opens
+            self.isOn = isOn
             self.select = select
         }
 

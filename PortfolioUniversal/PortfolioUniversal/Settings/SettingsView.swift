@@ -1,9 +1,9 @@
-import PortfolioShared
 import PortfolioSharedUI
 import SwiftUI
 
-/// Settings: the shared menus (`SettingsViewModel`) as the system's own settings lists, each menu
-/// pushed as it opens.
+/// Settings on iPhone and iPad, in a sheet from the profile's menu, as the system's Settings app: a
+/// navigation stack of grouped lists, each menu pushed as it opens, and back to the first menu each time
+/// the sheet opens.
 struct SettingsView: View {
     @Bindable var viewModel: SettingsViewModel
 
@@ -11,35 +11,24 @@ struct SettingsView: View {
 
     var body: some View {
         NavigationStack(path: $viewModel.path) {
-            menu(.root)
+            SettingsMenuView(viewModel: viewModel, id: .root)
                 .navigationDestination(for: SettingsMenu.ID.self) { id in
-                    menu(id)
+                    SettingsMenuView(viewModel: viewModel, id: id)
                 }
-                #if os(iOS)
                 .toolbar {
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("Done") { dismiss() }
+                        Button(role: .close) { dismiss() }
+                            .accessibilityIdentifier("settings.close")
                     }
                 }
-                #endif
         }
-        // FIXME: Confirmations, text edits, adding a server or account, and Seerr's sign-in (#105).
-    }
-
-    private func menu(_ id: SettingsMenu.ID) -> some View {
-        let menu = viewModel.menu(id)
-        return Form {
-            ForEach(menu.sections) { section in
-                Section {
-                    ForEach(section.rows) { row in
-                        SettingsRowView(row: row)
-                    }
-                } header: {
-                    if let header = section.header { Text(header) }
-                }
-            }
-        }
-        .formStyle(.grouped)
-        .navigationTitle(menu.title)
+        .settingsPresentations(viewModel)
+        .onDisappear(perform: viewModel.closed)
     }
 }
+
+#if DEBUG
+#Preview {
+    SettingsView(viewModel: .preview())
+}
+#endif

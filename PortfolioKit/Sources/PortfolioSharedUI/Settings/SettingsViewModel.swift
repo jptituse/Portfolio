@@ -3,6 +3,9 @@ import Observation
 import PortfolioShared
 import PortfolioSharedJellyfinClient
 import PortfolioSharedSeerrClient
+#if os(iOS)
+import UIKit
+#endif
 
 /// Settings: a menu of menus, each built as it is now (`menu(_:)`), and where in them someone is. It
 /// keeps the device's and the open profile's preferences, manages the servers and accounts on this
@@ -26,6 +29,9 @@ public final class SettingsViewModel {
     public var confirmation: SettingsConfirmation?
     /// Adding a server or an account, while that's under way.
     public var adding: ProfilesViewModel?
+    /// Someone choosing a photo for their picture, which iPhone's, iPad's and a Mac's pickers answer
+    /// (`setPicture(photo:for:)`).
+    public var photoRequest: PhotoRequest?
     /// Picking the account to sign the open profile in to Seerr with, while that's under way.
     public var seerrSignIn: SeerrAccountPickerViewModel?
     /// A value being typed, such as a server's address, while it is. A password typed is let go of as
@@ -52,7 +58,7 @@ public final class SettingsViewModel {
     /// The profile whose name or picture is being saved, while it is.
     private(set) var savingProfile: ProfileID?
     /// Whether Seerr is being found at an address typed, to connect it.
-    var isConnectingSeerr = false
+    public internal(set) var isConnectingSeerr = false
     #if DEBUG
     /// Whether Seerr is made believe, for UI tests: the sample session has no Seerr.
     @ObservationIgnored var usesSampleSeerr = false
@@ -240,7 +246,7 @@ public final class SettingsViewModel {
         guard let saved = sessionManager.servers.first(where: { $0.id == serverID }) else { return }
         confirm(SettingsConfirmation(
             title: "Remove \(saved.server.name)?",
-            message: "Its accounts are signed out on this Apple TV and leave the profile picker.",
+            message: "Its accounts are signed out on this \(Self.device) and leave the profile picker.",
             actions: [.init(title: "Remove Server", isDestructive: true) { [weak self] in
                 self?.remove(serverID)
             }]
@@ -261,7 +267,7 @@ public final class SettingsViewModel {
                 try await sessionManager.removeServer(serverID)
                 try? await seerr.disconnect(serverID)
             } catch {
-                confirm(SettingsConfirmation(title: "Couldn't Remove the Server", message: "It couldn't be removed from this Apple TV. Try again."))
+                confirm(SettingsConfirmation(title: "Couldn't Remove the Server", message: "It couldn't be removed from this \(Self.device). Try again."))
             }
         }
     }
@@ -269,7 +275,7 @@ public final class SettingsViewModel {
     func confirmRemovingAll() {
         confirm(SettingsConfirmation(
             title: "Remove All Servers?",
-            message: "Everyone is signed out and every server is removed from this Apple TV, so the app starts over as if just installed.",
+            message: "Everyone is signed out and every server is removed from this \(Self.device), so the app starts over as if just installed.",
             actions: [.init(title: "Remove All Servers", isDestructive: true) { [weak self] in
                 Task {
                     try? await self?.sessionManager.removeAllServers()
@@ -295,7 +301,7 @@ public final class SettingsViewModel {
         if isLast {
             confirm(SettingsConfirmation(
                 title: "Remove \(saved.server.name) Too?",
-                message: "\(user.name) is the last account signed in to \(saved.server.name) on this Apple TV. Removing the server takes its accounts off the profile picker.",
+                message: "\(user.name) is the last account signed in to \(saved.server.name) on this \(Self.device). Removing the server takes its accounts off the profile picker.",
                 actions: [
                     .init(title: "Sign Out and Remove Server", isDestructive: true) { [weak self] in
                         self?.remove(saved.id)
@@ -351,6 +357,22 @@ public final class SettingsViewModel {
         await save(profile) { [client] session in try await client.setPicture(png, for: session) }
     }
 
+    /// Gives someone a photo they chose, its middle square (`ProfilePhoto`), on their server, going back
+    /// out of their pictures as a picture chosen does. One that isn't an image says so.
+    public func setPicture(photo data: Data?, for profile: ProfileID) async {
+        if path.last == .picture(profile) { back() }
+        let png: Data? = if let data {
+            await Task.detached(priority: .userInitiated) { ProfilePhoto.squarePNG(from: data) }.value
+        } else {
+            nil
+        }
+        guard let png else {
+            confirm(SettingsConfirmation(title: "Couldn't Use the Photo", message: "It isn't a picture Portfolio can read."))
+            return
+        }
+        await save(profile) { [client] session in try await client.setPicture(png, for: session) }
+    }
+
     /// Changes someone on their server with `change`, which answers with them as the server has them
     /// now, for the profile picker and the sidebar to show. A server that doesn't allow it says why.
     private func save(_ profile: ProfileID, _ change: @escaping (UserSession) async throws -> User) async {
@@ -387,6 +409,20 @@ public final class SettingsViewModel {
 
     func confirm(_ confirmation: SettingsConfirmation) {
         self.confirmation = confirmation
+    }
+
+    /// What this device is called in Settings' words, as in "on this Apple TV": "Apple TV", "iPhone",
+    /// "iPad" or "Mac".
+    static var device: String {
+        #if os(tvOS)
+        "Apple TV"
+        #elseif os(macOS)
+        "Mac"
+        #elseif os(iOS)
+        UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
+        #else
+        "device"
+        #endif
     }
 
     /// "1.0 (12)": the app's version and build.
@@ -443,4 +479,19 @@ public struct SettingsTextEdit: Identifiable {
     public let isSecure: Bool
     /// Saves what was typed.
     public let save: () -> Void
+}
+
+/// Someone choosing a photo for their picture, and where from.
+public struct PhotoRequest: Identifiable, Equatable, Sendable {
+    public let profile: ProfileID
+    public let source: Source
+
+    public var id: Source { source }
+
+    public enum Source: Sendable {
+        /// The photo library, through the system's photo picker.
+        case library
+        /// An image file, on a Mac.
+        case file
+    }
 }

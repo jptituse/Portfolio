@@ -36,6 +36,7 @@ extension SettingsViewModel {
         case .picture(let id): picture(id)
         case .services: services
         case .seerr: seerrMenu
+        case .seerrAddress: SettingsMenu(id: .seerrAddress, title: "Address", tile: .symbol(Self.symbol(of: .seerr)), sections: [])
         case .developer: developer
         case .about: about
         }
@@ -79,7 +80,7 @@ extension SettingsViewModel {
         case .servers, .server: "server.rack"
         case .accounts, .profile, .account, .picture: "person.2"
         case .services: "puzzlepiece.extension"
-        case .seerr: "film.stack"
+        case .seerr, .seerrAddress: "film.stack"
         case .developer: "hammer"
         case .about: "info.circle"
         case .root: "gearshape"
@@ -92,8 +93,8 @@ extension SettingsViewModel {
         case .video: "How Portfolio plays Dolby Vision and lower resolutions."
         case .audio: "How Portfolio plays sound, for your speakers and your room."
         case .playback: "Streaming quality, languages, and skipping, for this profile."
-        case .servers: "The servers added to this Apple TV, and how fast they are."
-        case .accounts: "The accounts signed in on this Apple TV."
+        case .servers: "The servers added to this \(Self.device), and how fast they are."
+        case .accounts: "The accounts signed in on this \(Self.device)."
         case .services: "Services that work with your server, such as Seerr."
         case .developer: "What Portfolio shows to help work on it."
         case .about: "Portfolio, its playback engine, and your servers."
@@ -114,8 +115,10 @@ extension SettingsViewModel {
             rows.append(submenu(.hero, title: "Hero", value: Self.name(of: profilePreferences.hero),
                                 description: "What the banner at the top of Home goes through, for this profile."))
         }
+        #if os(tvOS)
         rows.append(submenu(.topShelf, title: "Top Shelf", value: Self.name(of: devicePreferences.topShelf),
                             description: "What Portfolio shows above its icon on the Home Screen."))
+        #endif
         if let profilePreferences {
             rows.append(setting(
                 "spoilers", "Spoiler Protection", isOn: profilePreferences.hidesSpoilers,
@@ -183,13 +186,13 @@ extension SettingsViewModel {
         ])
     }
 
-    private static let felSummary = "Dolby Vision Profile 7 with a full enhancement layer, as on many UHD Blu-rays, carries extra picture detail in a second layer. Playing it takes more of the Apple TV."
+    private static var felSummary: String { "Dolby Vision Profile 7 with a full enhancement layer, as on many UHD Blu-rays, carries extra picture detail in a second layer. Playing it takes more of the \(Self.device)." }
 
     private var dolbyVisionFEL: SettingsMenu {
         let descriptions: [DolbyVisionFEL: String] = [
             .off: "Plays the main layer as Dolby Vision Profile 8.1, without the enhancement layer.",
             .full: "Decodes both layers and combines them, for the full picture.",
-            .fullThroughAVPlayer: "Decodes the main layer with the Apple TV’s own player and adds the enhancement layer to it. Experimental: tested only on a Mac.",
+            .fullThroughAVPlayer: "Decodes the main layer with the \(Self.device)’s own player and adds the enhancement layer to it. Experimental: tested only on a Mac.",
         ]
         return choices(.dolbyVisionFEL, title: "Dolby Vision FEL", summary: Self.felSummary, values: DolbyVisionFEL.allCases,
                        chosen: devicePreferences.dolbyVisionFEL, name: Self.name(of:), description: { descriptions[$0] }) { [devicePreferences] in
@@ -235,7 +238,7 @@ extension SettingsViewModel {
                 }) { [devicePreferences] in devicePreferences.objectAudioLayout = $0 }
     }
 
-    private static let losslessAudioSummary = "Sound the Apple TV can’t send on as it is, such as DTS and Dolby TrueHD, is converted to play. Lossless keeps all of it, up to 7.1, which needs a receiver, or a soundbar on eARC. Otherwise it becomes Dolby Digital Plus 5.1, which plays in surround on any speakers."
+    private static var losslessAudioSummary: String { "Sound the \(Self.device) can’t send on as it is, such as DTS and Dolby TrueHD, is converted to play. Lossless keeps all of it, up to 7.1, which needs a receiver, or a soundbar on eARC. Otherwise it becomes Dolby Digital Plus 5.1, which plays in surround on any speakers." }
 
     private var losslessAudio: SettingsMenu {
         let descriptions: [LosslessAudio: String] = [
@@ -283,9 +286,9 @@ extension SettingsViewModel {
         ]
         let controls = [
             submenu(.skipForward, title: "Skip Forward", value: Self.name(ofSkip: profilePreferences.skipForward),
-                    description: "How far clicking Right on the remote skips ahead."),
+                    description: Self.skipDescription(isForward: true)),
             submenu(.skipBack, title: "Skip Back", value: Self.name(ofSkip: profilePreferences.skipBack),
-                    description: "How far clicking Left on the remote skips back."),
+                    description: Self.skipDescription(isForward: false)),
         ]
         let buttons = MediaSegmentKind.skipButtonKinds.map { kind in
             submenu(.segment(kind), title: Self.name(of: kind), value: Self.name(of: profilePreferences.skipping(kind)),
@@ -372,11 +375,21 @@ extension SettingsViewModel {
 
     private func skip(isForward: Bool) -> SettingsMenu {
         choices(isForward ? .skipForward : .skipBack, title: isForward ? "Skip Forward" : "Skip Back",
-                summary: isForward ? "How far clicking Right on the remote skips ahead." : "How far clicking Left on the remote skips back.",
+                summary: Self.skipDescription(isForward: isForward),
                 values: Self.skips, chosen: (isForward ? profilePreferences?.skipForward : profilePreferences?.skipBack) ?? ProfilePreferences.defaultSkip,
                 name: Self.name(ofSkip:)) { [profilePreferences] in
             if isForward { profilePreferences?.skipForward = $0 } else { profilePreferences?.skipBack = $0 }
         }
+    }
+
+    /// How far a skip goes: with the remote's clickpad on the TV, and with the player's buttons and keys
+    /// elsewhere.
+    private static func skipDescription(isForward: Bool) -> String {
+        #if os(tvOS)
+        isForward ? "How far clicking Right on the remote skips ahead." : "How far clicking Left on the remote skips back."
+        #else
+        isForward ? "How far skipping ahead goes in the player." : "How far skipping back goes in the player."
+        #endif
     }
 
     private func segment(_ kind: MediaSegmentKind) -> SettingsMenu {
@@ -468,7 +481,7 @@ extension SettingsViewModel {
         ])
     }
 
-    private static let addressDescription = "Where this Apple TV reaches the server, such as 192.168.1.10. Its accounts stay signed in."
+    private static var addressDescription: String { "Where this \(Self.device) reaches the server, such as 192.168.1.10. Its accounts stay signed in." }
     private static let portDescription = "Jellyfin listens on 8096 unless it was set up otherwise."
 
     private func speedValue(_ serverID: MediaServer.ID) -> String? {
@@ -488,7 +501,7 @@ extension SettingsViewModel {
             return answer + " It sends at \(Self.name(ofBitrate: bitrate)), enough for \(Self.streamable(bitrate))."
         case .failed(let message): return message
         case .measuring: return "Measuring how quickly the server answers, and how fast it sends."
-        case nil: return "Measures how quickly the server answers, and how fast it sends to this Apple TV."
+        case nil: return "Measures how quickly the server answers, and how fast it sends to this \(Self.device)."
         }
     }
 
@@ -509,7 +522,7 @@ extension SettingsViewModel {
             SettingsMenu.Section(id: "profiles", header: "Profiles", rows: profiles),
             SettingsMenu.Section(id: "accounts", header: "Accounts", rows: accounts),
             SettingsMenu.Section(id: "add", rows: [
-                SettingsMenu.Row(id: "addAccount", title: "Add Account", description: "Signs in to a server added to this Apple TV, or a new one.") { [weak self] in
+                SettingsMenu.Row(id: "addAccount", title: "Add Account", description: "Signs in to a server added to this \(Self.device), or a new one.") { [weak self] in
                     self?.add(.account)
                 },
             ]),
@@ -530,7 +543,7 @@ extension SettingsViewModel {
         ])
     }
 
-    /// An account signed in on this Apple TV: its picture and name, and signing it out.
+    /// An account signed in on this device: its picture and name, and signing it out.
     private func account(_ profile: ProfileID) -> SettingsMenu {
         guard let (saved, user) = person(profile) else {
             return SettingsMenu(id: .account(profile), title: "Account", tile: .symbol(Self.symbol(of: .accounts)), sections: [])
@@ -539,7 +552,7 @@ extension SettingsViewModel {
                             summary: "Signed in to \(saved.server.name).", sections: [
             SettingsMenu.Section(id: "account", rows: identityRows(profile, user, on: saved) + [
                 info("server", "Server", value: saved.server.name),
-                SettingsMenu.Row(id: "signOut", title: "Sign Out", description: "Signs out on this Apple TV. The profile stays on the profile picker, and signs in with its password next time.",
+                SettingsMenu.Row(id: "signOut", title: "Sign Out", description: "Signs out on this \(Self.device). The profile stays on the profile picker, and signs in with its password next time.",
                                  kind: .destructive) { [weak self] in self?.confirmSigningOut(profile) },
             ]),
         ])
@@ -581,10 +594,35 @@ extension SettingsViewModel {
                 Task { await self?.setPicture(nil, for: profile) }
             })
         }
+        var sections = [SettingsMenu.Section(id: "pictures", rows: rows)]
+        #if os(iOS) || os(macOS)
+        sections.insert(SettingsMenu.Section(id: "photo", rows: photoRows(profile, on: saved)), at: 0)
+        #endif
         return SettingsMenu(id: .picture(profile), title: "Picture", tile: picture(of: user, on: saved),
                             summary: "Choose a picture for \(user.name) on \(saved.server.name).",
-                            sections: [SettingsMenu.Section(id: "pictures", rows: rows)])
+                            sections: sections)
     }
+
+    #if os(iOS) || os(macOS)
+    /// A photo of their own for someone's picture, where there's a picker for one (the owner's ask:
+    /// "allow users to upload photos in the profile settings"): from the photo library, and on a Mac
+    /// from a file too.
+    private func photoRows(_ profile: ProfileID, on saved: MediaServer) -> [SettingsMenu.Row] {
+        var rows = [
+            SettingsMenu.Row(id: "photo", title: "Choose Photo…",
+                             description: "A photo from your library, its middle square, as their picture on \(saved.server.name).") { [weak self] in
+                self?.photoRequest = PhotoRequest(profile: profile, source: .library)
+            },
+        ]
+        #if os(macOS)
+        rows.append(SettingsMenu.Row(id: "photoFile", title: "Choose File…",
+                                     description: "An image file, its middle square, as their picture on \(saved.server.name).") { [weak self] in
+            self?.photoRequest = PhotoRequest(profile: profile, source: .file)
+        })
+        #endif
+        return rows
+    }
+    #endif
 
     private func person(_ profile: ProfileID) -> (MediaServer, User)? {
         guard let saved = sessionManager.servers.first(where: { $0.id == profile.serverID }),
@@ -670,7 +708,7 @@ extension SettingsViewModel {
             sections.append(SettingsMenu.Section(id: "account", header: "Account", rows: [account]))
             sections.append(SettingsMenu.Section(id: "disconnect", rows: [
                 SettingsMenu.Row(id: "disconnect", title: "Disconnect Seerr",
-                                 description: "Forgets Seerr for \(session.server.name), and signs everyone on it out of Seerr on this Apple TV.",
+                                 description: "Forgets Seerr for \(session.server.name), and signs everyone on it out of Seerr on this \(Self.device).",
                                  kind: .destructive) { [weak self] in self?.confirmDisconnectingSeerr() },
             ]))
         }
@@ -691,7 +729,7 @@ extension SettingsViewModel {
     }
 
     static func seerrAddressDescription(server: String) -> String {
-        "Where this Apple TV reaches Seerr, such as 192.168.1.10:\(SeerrClient.defaultHTTPPort). Everyone on \(server) uses the same Seerr, each with a sign-in of their own."
+        "Where this \(Self.device) reaches Seerr, such as 192.168.1.10:\(SeerrClient.defaultHTTPPort). Everyone on \(server) uses the same Seerr, each with a sign-in of their own."
     }
 
     // MARK: Developer
@@ -723,14 +761,14 @@ extension SettingsViewModel {
 
     private func submenu(_ menu: SettingsMenu.ID, row: SettingsMenu.Row.ID? = nil, title: String, value: String?, description: String?) -> SettingsMenu.Row {
         let id = row ?? title
-        return SettingsMenu.Row(id: id, title: title, value: value, description: description, kind: .submenu) { [weak self] in
+        return SettingsMenu.Row(id: id, title: title, value: value, description: description, kind: .submenu, opens: menu) { [weak self] in
             self?.open(menu)
         }
     }
 
     /// A setting that's on or off, turned the other way by selecting it.
     private func setting(_ id: String, _ title: String, isOn: Bool, description: String, set: @escaping (Bool) -> Void) -> SettingsMenu.Row {
-        SettingsMenu.Row(id: id, title: title, value: isOn ? "On" : "Off", description: description, kind: .setting) { set(!isOn) }
+        SettingsMenu.Row(id: id, title: title, value: isOn ? "On" : "Off", description: description, kind: .setting, isOn: isOn) { set(!isOn) }
     }
 
     /// One of a menu's choices: choosing it goes back.
