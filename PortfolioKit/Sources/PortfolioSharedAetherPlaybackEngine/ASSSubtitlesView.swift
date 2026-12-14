@@ -1,7 +1,11 @@
 import Metal
 import QuartzCore
 import SwiftUI
+#if canImport(UIKit)
 import UIKit
+#elseif canImport(AppKit)
+import AppKit
+#endif
 
 /// An ASS track as libass draws it, over the picture it's laid on: a frame for every refresh of the
 /// screen, shown at the very refresh it was drawn for, so karaoke fills and signs move with the picture.
@@ -10,6 +14,7 @@ import UIKit
 /// presents the picture's: set as a layer's contents, a frame showed once Core Animation's commit reached
 /// the screen, a refresh or two after the picture it went with. libass draws, and Metal presents, off
 /// the main thread, and only when what shows changes, so nothing else is drawn again for it.
+#if canImport(UIKit)
 struct ASSSubtitlesView: UIViewRepresentable {
     let viewModel: SubtitlesViewModel
 
@@ -25,6 +30,23 @@ struct ASSSubtitlesView: UIViewRepresentable {
         view.stopRefreshing()
     }
 }
+#elseif canImport(AppKit)
+struct ASSSubtitlesView: NSViewRepresentable {
+    let viewModel: SubtitlesViewModel
+
+    func makeNSView(context: Context) -> FrameView {
+        FrameView(viewModel: viewModel)
+    }
+
+    func updateNSView(_ view: FrameView, context: Context) {
+        view.viewModel = viewModel
+    }
+
+    static func dismantleNSView(_ view: FrameView, coordinator: ()) {
+        view.stopRefreshing()
+    }
+}
+#endif
 
 extension ASSSubtitlesView {
     struct Metrics {
@@ -42,19 +64,34 @@ extension ASSSubtitlesView {
 
     /// Asks for libass's frame on every refresh of the screen while it's in a window, for the refresh
     /// `Metrics.lookahead(forRefresh:)` ahead, and has `Presenter` show it then.
-    final class FrameView: UIView {
+    final class FrameView: PlatformView {
+        #if canImport(UIKit)
         override class var layerClass: AnyClass {
             CAMetalLayer.self
         }
+        #elseif canImport(AppKit)
+        override func makeBackingLayer() -> CALayer {
+            CAMetalLayer()
+        }
+
+        /// Takes no clicks: the player's controls under it do.
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            nil
+        }
+        #endif
 
         var viewModel: SubtitlesViewModel
         private var presenter: Presenter?
-        private var displayLink: CADisplayLink?
+        private var refreshLink: CADisplayLink?
 
         init(viewModel: SubtitlesViewModel) {
             self.viewModel = viewModel
             super.init(frame: .zero)
+            #if canImport(UIKit)
             isUserInteractionEnabled = false
+            #elseif canImport(AppKit)
+            wantsLayer = true
+            #endif
             presenter = (layer as? CAMetalLayer).flatMap(Presenter.init)
         }
 
@@ -63,30 +100,69 @@ extension ASSSubtitlesView {
             fatalError("init(coder:) has not been implemented")
         }
 
+        #if canImport(UIKit)
         override func layoutSubviews() {
             super.layoutSubviews()
-            guard let layer = layer as? CAMetalLayer else { return }
-            layer.contentsScale = traitCollection.displayScale
-            layer.drawableSize = pixelSize
+            sizeDrawable()
         }
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
+            startRefreshing()
+        }
+        #elseif canImport(AppKit)
+        override func layout() {
+            super.layout()
+            sizeDrawable()
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            startRefreshing()
+        }
+
+        override func viewDidChangeBackingProperties() {
+            super.viewDidChangeBackingProperties()
+            sizeDrawable()
+        }
+        #endif
+
+        private func sizeDrawable() {
+            guard let layer = layer as? CAMetalLayer else { return }
+            layer.contentsScale = displayScale
+            layer.drawableSize = pixelSize
+        }
+
+        private func startRefreshing() {
             stopRefreshing()
             guard window != nil else { return }
             // The link holds the view until it's let go of, here or once the view goes.
+            #if canImport(UIKit)
             let link = CADisplayLink(target: self, selector: #selector(refresh(_:)))
+            #elseif canImport(AppKit)
+            // A Mac's link follows the screen the view is on.
+            let link = displayLink(target: self, selector: #selector(refresh(_:)))
+            #endif
             link.add(to: .main, forMode: .common)
-            displayLink = link
+            refreshLink = link
         }
 
         func stopRefreshing() {
-            displayLink?.invalidate()
-            displayLink = nil
+            refreshLink?.invalidate()
+            refreshLink = nil
+        }
+
+        /// How many pixels the screen has to a point.
+        private var displayScale: CGFloat {
+            #if canImport(UIKit)
+            traitCollection.displayScale
+            #elseif canImport(AppKit)
+            window?.backingScaleFactor ?? 2
+            #endif
         }
 
         private var pixelSize: CGSize {
-            let scale = traitCollection.displayScale
+            let scale = displayScale
             return CGSize(width: (bounds.width * scale).rounded(), height: (bounds.height * scale).rounded())
         }
 

@@ -66,8 +66,16 @@ public struct ClientIdentity: Hashable, Sendable {
 
     /// The SDK writes header fields unquoted (`Device=Apple TV, Client=…`), so a comma, quote or `=`
     /// in a value would corrupt the header. Those characters are dropped.
+    ///
+    /// A header carries only ASCII: URLSession cuts it off at the first character past it, and a
+    /// Mac's name has one (`Sam’s MacBook Pro`, with a curly apostrophe), so the server got no client
+    /// or version and turned every sign-in away (400). Values are spelled in ASCII first (`’` as `'`,
+    /// `é` as `e`, other scripts in Latin letters), and whatever's still past it is dropped.
     static func sanitized(_ value: String) -> String {
-        let cleaned = value.unicodeScalars.filter { !",=\"".unicodeScalars.contains($0) }
+        let ascii = value.applyingTransform(StringTransform("Any-Latin; Latin-ASCII"), reverse: false) ?? value
+        let cleaned = ascii.unicodeScalars.filter { scalar in
+            (0x20..<0x7F).contains(scalar.value) && !",=\"".unicodeScalars.contains(scalar)
+        }
         let result = String(String.UnicodeScalarView(cleaned)).trimmingCharacters(in: .whitespacesAndNewlines)
         return result.isEmpty ? "Unknown" : result
     }

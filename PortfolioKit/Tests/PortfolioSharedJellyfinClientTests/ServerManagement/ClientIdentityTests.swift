@@ -34,4 +34,26 @@ struct ClientIdentityTests {
     func stripsCharactersThatBreakTheHeader(_ input: String, _ expected: String) {
         #expect(ClientIdentity.sanitized(input) == expected)
     }
+
+    /// URLSession cuts a header off at its first character past ASCII, as a Mac's name has.
+    @Test(arguments: [
+        ("Sam\u{2019}s MacBook Pro", "Sam's MacBook Pro"),
+        ("Café TV", "Cafe TV"),
+        ("Zoë\u{201C}s\u{201D} iPad", "Zoes iPad"),
+        ("Тест", "Test"),
+        ("Line\nBreak", "LineBreak"),
+    ])
+    func spellsValuesInASCII(_ input: String, _ expected: String) {
+        #expect(ClientIdentity.sanitized(input) == expected)
+    }
+
+    @Test func headerCarriesOnlyASCII() {
+        let identity = ClientIdentity(clientName: "Portfolio", version: "1.2", deviceName: "Sam\u{2019}s MacBook Pro", deviceID: "abc")
+
+        let header = identity.authorizationHeader(accessToken: nil)
+        let isASCII = header.unicodeScalars.allSatisfy { $0.isASCII }
+
+        #expect(isASCII)
+        #expect(header.hasSuffix("Client=Portfolio, Version=1.2"))
+    }
 }
