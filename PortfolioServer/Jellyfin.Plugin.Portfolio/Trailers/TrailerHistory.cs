@@ -20,7 +20,11 @@ public enum TrailerOutcome
 /// <param name="Source">The file it was cut from.</param>
 /// <param name="Path">The clip, else null where ffmpeg couldn't make it.</param>
 /// <param name="At">When.</param>
-public sealed record ClipRecord(string Source, string? Path, DateTimeOffset At)
+/// <param name="LooksForBars">
+/// Whether it was made, or looked at since, without black bars burned into its source's picture (<see
+/// cref="BlackBars"/>): false for one made before the plugin cropped them, which is made again without them.
+/// </param>
+public sealed record ClipRecord(string Source, string? Path, DateTimeOffset At, bool LooksForBars = false)
 {
     /// <summary>Gets a value indicating whether it was made.</summary>
     [JsonIgnore]
@@ -83,6 +87,35 @@ public sealed class TrailerHistory
     public TrailerOutcome? OutcomeOf(Guid itemId) =>
         _records.Trailers.TryGetValue(itemId, out var entry) ? entry.Outcome : null;
 
+    /// <summary>
+    /// The items whose trailer was downloaded and whose picture hasn't been looked at since (<see
+    /// cref="TrailerConversion"/>), including those downloaded before the server converted them.
+    /// </summary>
+    /// <returns>The items.</returns>
+    public IReadOnlyList<Guid> DownloadsToConvert() =>
+        _records.Trailers
+            .Where(entry => entry.Value is { Outcome: TrailerOutcome.Downloaded, Conversion: null })
+            .Select(entry => entry.Key)
+            .ToList();
+
+    /// <summary>What became of a downloaded trailer's picture, else null where it hasn't been looked at.</summary>
+    /// <param name="itemId">The item.</param>
+    /// <returns>Its outcome.</returns>
+    public TrailerConversionOutcome? ConversionOf(Guid itemId) =>
+        _records.Trailers.TryGetValue(itemId, out var entry) ? entry.Conversion : null;
+
+    /// <summary>Notes what became of an item's downloaded trailer's picture, and saves the history at once.</summary>
+    /// <param name="itemId">The item.</param>
+    /// <param name="outcome">What became of it.</param>
+    public void RecordConversion(Guid itemId, TrailerConversionOutcome outcome)
+    {
+        if (_records.Trailers.TryGetValue(itemId, out var entry))
+        {
+            _records.Trailers[itemId] = entry with { Conversion = outcome };
+            Save();
+        }
+    }
+
     /// <summary>Notes the outcome of an item's trailer, and saves the history at once.</summary>
     /// <param name="itemId">The item.</param>
     /// <param name="url">Its trailer.</param>
@@ -126,7 +159,7 @@ public sealed class TrailerHistory
         File.Move(temporary, _path, overwrite: true);
     }
 
-    private sealed record TrailerRecord(string Url, TrailerOutcome Outcome, DateTimeOffset At);
+    private sealed record TrailerRecord(string Url, TrailerOutcome Outcome, DateTimeOffset At, TrailerConversionOutcome? Conversion = null);
 
     private sealed class Records
     {

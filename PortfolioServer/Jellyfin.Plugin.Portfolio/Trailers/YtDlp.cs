@@ -36,10 +36,22 @@ internal static class YtDlp
         "bv*[height<=2160][format_id!$=-sr][filesize<?480M][filesize_approx<?480M]+ba/b[height<=2160]/bv*+ba/b";
 
     /// <summary>
-    /// How yt-dlp ranks the pictures and sound a download may be: the most pixels up to 4K first, then H.264,
-    /// else the codec nearest it (VP9 before YouTube's HDR VP9 and AV1), then AAC.
+    /// How yt-dlp ranks the pictures and sound a download may be: sound in the video's original language first
+    /// (<see cref="OriginalLanguage"/>), then the most pixels up to 4K, then H.264, else the codec nearest it
+    /// (VP9 before YouTube's HDR VP9 and AV1), then AAC.
     /// </summary>
-    internal const string DownloadSort = "res:2160,vcodec:h264,acodec:aac";
+    internal const string DownloadSort = OriginalLanguage + ",res:2160,vcodec:h264,acodec:aac";
+
+    /// <summary>
+    /// yt-dlp's field for the language of a video's sound, which ranks first, so a trailer or stream always has
+    /// the sound it was made with (the owner's call). A video YouTube has dubbed has a track of sound per
+    /// language, and yt-dlp ranks the one YouTube calls original first, then the one it plays by default,
+    /// which follows the language of whoever asks, so a server elsewhere could be given a dub: yt-dlp's
+    /// YouTube extractor at 2026.12.12 (<c>get_language_code_and_preference</c>). After the picture and AAC,
+    /// as yt-dlp ranks it unless told, a dub in AAC came before the original where the original was offered
+    /// only as Opus (yt-dlp's choice run offline on a made-up dubbed video).
+    /// </summary>
+    internal const string OriginalLanguage = "lang";
 
     /// <summary>
     /// The pictures a stream may be, with the best sound: up to 1080p, since the server streams H.264 as it is
@@ -49,10 +61,11 @@ internal static class YtDlp
     internal const string StreamFormat = "bv*[height<=1080][format_id!$=-sr]+ba/b[height<=1080]/bv*+ba/b";
 
     /// <summary>
-    /// How yt-dlp ranks the pictures and sound a stream may be: the most pixels up to 1080p first, then H.264,
-    /// which the server keeps as it is, else the codec nearest it, then AAC.
+    /// How yt-dlp ranks the pictures and sound a stream may be: sound in the video's original language first
+    /// (<see cref="OriginalLanguage"/>), then the most pixels up to 1080p, then H.264, which the server keeps
+    /// as it is, else the codec nearest it, then AAC.
     /// </summary>
-    internal const string StreamSort = "res:1080,vcodec:h264,acodec:aac";
+    internal const string StreamSort = OriginalLanguage + ",res:1080,vcodec:h264,acodec:aac";
 
     /// <summary>
     /// yt-dlp's arguments to download <paramref name="url"/> into <paramref name="trailersFolder"/>, printing
@@ -61,7 +74,8 @@ internal static class YtDlp
     /// <item>An MP4 of the picture at the most pixels up to 4K (<see cref="DownloadFormat"/>), H.264 among
     /// those as large, else the codec nearest it in yt-dlp's order, and AAC sound (<see cref="DownloadSort"/>).
     /// YouTube offers H.264 up to 1080p, and past it VP9 and AV1, so 4K comes as VP9 in SDR, which an Apple TV
-    /// decodes in software, like AV1, and some players can't play.</item>
+    /// decodes in software, like AV1, and some players can't play: the server then makes it H.264 (<see
+    /// cref="TrailerConversion"/>).</item>
     /// <item>A pause between requests and before each download, as yt-dlp's own <c>-t sleep</c> does, so a
     /// library's worth of trailers doesn't look like a bot.</item>
     /// <item>Nothing from a configuration file of the server's, no playlists, and never over a file.</item>

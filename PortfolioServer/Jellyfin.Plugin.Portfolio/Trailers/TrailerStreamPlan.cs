@@ -10,7 +10,9 @@ namespace Jellyfin.Plugin.Portfolio.Trailers;
 /// <param name="Headers">The HTTP headers yt-dlp would send with it.</param>
 /// <param name="VideoCodec">Its picture's codec, as yt-dlp names it ("avc1.640028"), "none" for none, else null where yt-dlp doesn't know.</param>
 /// <param name="AudioCodec">Its sound's codec, as yt-dlp names it ("mp4a.40.2"), "none" for none, else null where yt-dlp doesn't know.</param>
-internal sealed record TrailerStreamInput(string Url, IReadOnlyDictionary<string, string> Headers, string? VideoCodec, string? AudioCodec)
+/// <param name="Width">Its picture's width, else 0 where yt-dlp doesn't say.</param>
+/// <param name="Height">Its picture's height, else 0 where yt-dlp doesn't say.</param>
+internal sealed record TrailerStreamInput(string Url, IReadOnlyDictionary<string, string> Headers, string? VideoCodec, string? AudioCodec, int Width = 0, int Height = 0)
 {
     /// <summary>Gets a value indicating whether it may have a picture.</summary>
     public bool HasVideo => VideoCodec != "none";
@@ -23,7 +25,8 @@ internal sealed record TrailerStreamInput(string Url, IReadOnlyDictionary<string
 /// How the server streams a trailer on YouTube to the app: from where yt-dlp found its picture and sound, ffmpeg
 /// reads them as they come and writes them in HLS, which the player opens before it's all there. H.264 and AAC,
 /// which YouTube has up to 1080p for most videos, are kept as they are, so it costs the server next to nothing;
-/// anything else is encoded into them.
+/// anything else is encoded into them, as is a picture with black bars burned in, cropped to what's between
+/// them (<see cref="BlackBars"/>).
 /// </summary>
 /// <param name="Inputs">The picture's stream, then the sound's, else one with both.</param>
 /// <param name="Duration">How long the video is, else null where yt-dlp doesn't say.</param>
@@ -89,35 +92,49 @@ internal sealed partial record TrailerStreamPlan(IReadOnlyList<TrailerStreamInpu
     }
 
     /// <summary>
+    /// ffmpeg's options to read <paramref name="input"/> as yt-dlp found it: only from the web, with the
+    /// headers yt-dlp gave, picking up where it left off if the connection drops.
+    /// </summary>
+    /// <param name="input">The stream.</param>
+    /// <returns>The options, which go before its <c>-i</c>.</returns>
+    public static IReadOnlyList<string> InputOptions(TrailerStreamInput input)
+    {
+        List<string> options = ["-protocol_whitelist", Protocols];
+        if (input.Headers.TryGetValue("User-Agent", out var userAgent))
+        {
+            options.AddRange(["-user_agent", userAgent]);
+        }
+
+        var headers = input.Headers.Where(header => header.Key != "User-Agent").ToList();
+        if (headers.Count > 0)
+        {
+            options.AddRange(["-headers", string.Concat(headers.Select(header => $"{header.Key}: {header.Value}\r\n"))]);
+        }
+
+        options.AddRange(["-reconnect", "1", "-reconnect_on_network_error", "1", "-reconnect_delay_max", "5"]);
+        return options;
+    }
+
+    /// <summary>
     /// ffmpeg's arguments to write the stream in HLS into <paramref name="folder"/>, as it comes:
     /// <list type="bullet">
-    /// <item>Each input read with the headers yt-dlp gave, picking up where it left off if the connection drops.</item>
+    /// <item>Each input read as <see cref="InputOptions"/> has it.</item>
     /// <item>H.264 and AAC kept as they are, else encoded into them as the clips are, the picture within 1080p
-    /// with a keyframe at each segment's start.</item>
+    /// with a keyframe at each segment's start; a picture with black bars is encoded too, cropped.</item>
     /// <item>Segments of fragmented MP4 a little over <see cref="SegmentSeconds"/> each, each written whole
     /// before the playlist lists it, the playlist growing until it's all there (an event playlist).</item>
     /// </list>
     /// </summary>
     /// <param name="folder">The trailer's folder in the cache, which is there and empty.</param>
+    /// <param name="crop">The picture between its black bars, else null with none.</param>
     /// <returns>The arguments.</returns>
-    public IReadOnlyList<string> FfmpegArguments(string folder)
+    public IReadOnlyList<string> FfmpegArguments(string folder, PictureCrop? crop = null)
     {
         List<string> arguments = ["-hide_banner", "-nostdin", "-loglevel", "error"];
         foreach (var input in Inputs)
         {
-            arguments.AddRange(["-protocol_whitelist", Protocols]);
-            if (input.Headers.TryGetValue("User-Agent", out var userAgent))
-            {
-                arguments.AddRange(["-user_agent", userAgent]);
-            }
-
-            var headers = input.Headers.Where(header => header.Key != "User-Agent").ToList();
-            if (headers.Count > 0)
-            {
-                arguments.AddRange(["-headers", string.Concat(headers.Select(header => $"{header.Key}: {header.Value}\r\n"))]);
-            }
-
-            arguments.AddRange(["-reconnect", "1", "-reconnect_on_network_error", "1", "-reconnect_delay_max", "5", "-i", input.Url]);
+            arguments.AddRange(InputOptions(input));
+            arguments.AddRange(["-i", input.Url]);
         }
 
         var video = Inputs.ToList().IndexOf(Video);
@@ -129,12 +146,12 @@ internal sealed partial record TrailerStreamPlan(IReadOnlyList<TrailerStreamInpu
         }
 
         arguments.AddRange(["-map_metadata", "-1", "-map_chapters", "-1"]);
-        arguments.AddRange(CopiesVideo
+        arguments.AddRange(CopiesVideo && crop is null
             ? ["-c:v", "copy"]
             :
             [
                 "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-profile:v", "high",
-                "-vf", $"{Clips.Scale},format=yuv420p",
+                "-vf", crop is null ? $"{Clips.Scale},format=yuv420p" : $"{crop.Filter},{Clips.Scale},format=yuv420p",
                 "-force_key_frames", $"expr:gte(t,n_forced*{SegmentSeconds})",
             ]);
         arguments.AddRange(Audio is null ? ["-an"] : CopiesAudio ? ["-c:a", "copy"] : ["-c:a", "aac", "-b:a", "160k", "-ac", "2"]);
@@ -237,8 +254,11 @@ internal sealed partial record TrailerStreamPlan(IReadOnlyList<TrailerStreamInpu
             }
         }
 
-        return new TrailerStreamInput(url, headers, String(format, "vcodec"), String(format, "acodec"));
+        return new TrailerStreamInput(url, headers, String(format, "vcodec"), String(format, "acodec"), Number(format, "width"), Number(format, "height"));
     }
+
+    private static int Number(JsonElement element, string name) =>
+        element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var number) ? number : 0;
 
     private static string? String(JsonElement element, string name) =>
         element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;

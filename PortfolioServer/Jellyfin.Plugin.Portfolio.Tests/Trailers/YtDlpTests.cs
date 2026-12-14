@@ -23,7 +23,7 @@ public class YtDlpTests
         Assert.Equal(
             "bv*[height<=2160][format_id!$=-sr][filesize<?480M][filesize_approx<?480M]+ba/b[height<=2160]/bv*+ba/b",
             After(arguments, "--format"));
-        Assert.Equal("res:2160,vcodec:h264,acodec:aac", After(arguments, "--format-sort"));
+        Assert.Equal("lang,res:2160,vcodec:h264,acodec:aac", After(arguments, "--format-sort"));
         Assert.Equal("500M", After(arguments, "--max-filesize"));
         Assert.Equal("mp4", After(arguments, "--merge-output-format"));
         Assert.Equal("mp4", After(arguments, "--remux-video"));

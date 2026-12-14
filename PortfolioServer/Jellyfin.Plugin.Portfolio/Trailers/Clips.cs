@@ -73,15 +73,16 @@ internal static class Clips
 
     /// <summary>
     /// ffmpeg's arguments to cut the clip from <paramref name="source"/> into <paramref name="output"/>:
-    /// H.264 within 1080p and stereo AAC in MP4, starting to play at once, HDR tone-mapped into SDR as the
-    /// server's own transcodes are (Jellyfin's software chain: the source's colors set, scaled, then
-    /// tonemapx).
+    /// cropped to the picture between any black bars, H.264 within 1080p and stereo AAC in MP4, starting to
+    /// play at once, HDR tone-mapped into SDR as the server's own transcodes are (Jellyfin's software chain:
+    /// the source's colors set, scaled, then tonemapx).
     /// </summary>
     /// <param name="source">What it's cut from, with no <see cref="Obstacle"/>.</param>
     /// <param name="output">The MP4 to make.</param>
     /// <param name="toneMapping">How the server tone-maps HDR.</param>
+    /// <param name="crop">The picture between its black bars, else null with none.</param>
     /// <returns>The arguments.</returns>
-    public static IReadOnlyList<string> Arguments(ClipSource source, string output, ToneMapping? toneMapping)
+    public static IReadOnlyList<string> Arguments(ClipSource source, string output, ToneMapping? toneMapping, PictureCrop? crop = null)
     {
         var (start, length) = Span(source.Runtime) ?? throw new ArgumentException("The source is too short for a clip", nameof(source));
         var picture = source.DynamicRange switch
@@ -89,6 +90,11 @@ internal static class Clips
             ClipDynamicRange.Sdr => $"{Scale},format=yuv420p",
             _ => $"{SourceColors(source.DynamicRange)},{Scale},{ToneMap(toneMapping ?? throw new ArgumentException("HDR needs tone mapping", nameof(toneMapping)))}",
         };
+        if (crop is not null)
+        {
+            picture = $"{crop.Filter},{picture}";
+        }
+
         List<string> arguments =
         [
             "-hide_banner",

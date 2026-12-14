@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Jellyfin.Plugin.Portfolio.Trailers;
 
 namespace Jellyfin.Plugin.Portfolio.Tests.Trailers;
@@ -26,19 +27,63 @@ public sealed class FakeLibrary : ITrailerLibrary
     public ClipSource? ClipSourceOf(Guid itemId) => ClipSources.GetValueOrDefault(itemId);
 
     public void Refresh(Guid itemId) => Refreshed.Add(itemId);
+
+    public string? FolderOf(Guid itemId) => Movies.Concat(Shows).FirstOrDefault(item => item.Id == itemId)?.Folder;
 }
 
 /// <summary>
-/// yt-dlp and ffmpeg, as the downloader runs them. yt-dlp writes a trailer where it was told and prints its
-/// path, or fails as YouTube would; ffmpeg writes the clip it was asked for, or fails.
+/// yt-dlp, ffprobe and ffmpeg, as the downloader runs them. yt-dlp writes a trailer where it was told and
+/// prints its path, or fails as YouTube would; ffprobe says a trailer's codecs, VP9 and AAC unless a test
+/// says, and H.264 once it's been converted; ffmpeg writes the clip or the H.264 trailer it was asked for,
+/// or fails.
 /// </summary>
 public sealed class FakeTools : IProcessRunner
 {
     public const string YtDlpPath = "/tools/yt-dlp";
     public const string FfmpegPath = "/usr/lib/jellyfin-ffmpeg/ffmpeg";
+    public const string FfprobePath = "/usr/lib/jellyfin-ffmpeg/ffprobe";
+
+    /// <summary>Gets or sets what ffprobe says of each trailer it hasn't converted, as JSON.</summary>
+    public string ProbedStreams { get; set; } = Probe("vp9", "aac");
+
+    /// <summary>Gets each run of ffmpeg's arguments that converted a trailer.</summary>
+    public List<IReadOnlyList<string>> Conversions { get; } = [];
+
+    /// <summary>Gets the trailers ffprobe read.</summary>
+    public List<string> Probes { get; } = [];
+
+    /// <summary>ffprobe's answer for a trailer of these codecs, 1920 by 1080 and 150.5 s long unless said.</summary>
+    public static string Probe(string video, string? audio, string transfer = "bt709", int width = 1920, int height = 1080, string? duration = "150.500000")
+    {
+        List<object> streams = [new { codec_name = video, codec_type = "video", color_transfer = transfer, width, height }];
+        if (audio is not null)
+        {
+            streams.Add(new { codec_name = audio, codec_type = "audio" });
+        }
+
+        return duration is null
+            ? JsonSerializer.Serialize(new { streams })
+            : JsonSerializer.Serialize(new { streams, format = new { duration } });
+    }
+
+    /// <summary>What cropdetect logs for <paramref name="frames"/> frames of a picture with bars this deep.</summary>
+    public static string CropLog(int width, int height, int top, int left = 0, int frames = 27)
+    {
+        var line = $"[Parsed_cropdetect_0 @ 0x600] x1:{left} x2:{width - 1 - left} y1:{top} y2:{height - 1 - top} "
+            + $"w:{width - (2 * left)} h:{height - (2 * top)} x:{left} y:{top} pts:0 t:0.000000 limit:0.094000 crop={width - (2 * left)}:{height - (2 * top)}:{left}:{top}\n";
+        return string.Concat(Enumerable.Repeat(line, frames));
+    }
+
+    /// <summary>Gets each run of ffmpeg's arguments that looked for black bars.</summary>
+    public List<IReadOnlyList<string>> Detections { get; } = [];
+
+    /// <summary>Gives the file black bars this deep in a picture of this size, which cropdetect finds.</summary>
+    public void HasBars(string path, int width, int height, int top, int left = 0) => _bars[path] = CropLog(width, height, top, left);
 
     private readonly Dictionary<string, string> _errors = [];
     private readonly HashSet<string> _unreadable = [];
+    private readonly HashSet<string> _unconvertible = [];
+    private readonly Dictionary<string, string> _bars = [];
 
     /// <summary>Gets the links yt-dlp was asked for.</summary>
     public List<string> Downloads { get; } = [];
@@ -55,19 +100,52 @@ public sealed class FakeTools : IProcessRunner
     /// <summary>Makes ffmpeg fail to read the file.</summary>
     public void CantRead(string path) => _unreadable.Add(path);
 
-    public Task<ProcessResult> RunAsync(string fileName, IReadOnlyList<string> arguments, TimeSpan timeout, CancellationToken cancellationToken) =>
-        Task.FromResult(fileName == FfmpegPath ? Ffmpeg(arguments) : YtDlp(arguments));
+    /// <summary>Gets or sets a value indicating whether ffmpeg fails to make any clip, though it reads the file.</summary>
+    public bool CantConvertClips { get; set; }
 
-    private ProcessResult Ffmpeg(IReadOnlyList<string> arguments)
+    /// <summary>Makes ffmpeg fail to convert the trailer, which ffprobe still reads.</summary>
+    public void CantConvert(string path) => _unconvertible.Add(path);
+
+    public Task<ProcessResult> RunAsync(string fileName, IReadOnlyList<string> arguments, TimeSpan timeout, CancellationToken cancellationToken) =>
+        Task.FromResult(fileName switch
+        {
+            FfmpegPath => Ffmpeg(arguments),
+            FfprobePath => Ffprobe(arguments),
+            _ => YtDlp(arguments),
+        });
+
+    private ProcessResult Ffprobe(IReadOnlyList<string> arguments)
     {
-        Clips.Add(arguments);
         var input = arguments[arguments.ToList().IndexOf("-i") + 1];
+        Probes.Add(input);
         if (_unreadable.Contains(input))
         {
             return new ProcessResult(1, string.Empty, $"{input}: Invalid data found when processing input");
         }
 
-        File.WriteAllText(arguments[^1], $"a clip of {input}");
+        var converted = File.ReadAllText(input).StartsWith("H.264 of ", StringComparison.Ordinal);
+        return new ProcessResult(0, converted ? Probe("h264", "aac") : ProbedStreams, string.Empty);
+    }
+
+    private ProcessResult Ffmpeg(IReadOnlyList<string> arguments)
+    {
+        var input = arguments[arguments.ToList().IndexOf("-i") + 1];
+        if (BlackBars.IsDetection(arguments))
+        {
+            Detections.Add(arguments);
+            return _unreadable.Contains(input)
+                ? new ProcessResult(1, string.Empty, $"{input}: Invalid data found when processing input")
+                : new ProcessResult(0, string.Empty, _bars.GetValueOrDefault(input, string.Empty));
+        }
+
+        var isClip = arguments.Contains("-ss");
+        (isClip ? Clips : Conversions).Add(arguments);
+        if (_unreadable.Contains(input) || (!isClip && _unconvertible.Contains(input)) || (isClip && CantConvertClips))
+        {
+            return new ProcessResult(1, string.Empty, $"{input}: Invalid data found when processing input");
+        }
+
+        File.WriteAllText(arguments[^1], isClip ? $"a clip of {input}" : $"H.264 of {File.ReadAllText(input)}");
         return new ProcessResult(0, string.Empty, string.Empty);
     }
 

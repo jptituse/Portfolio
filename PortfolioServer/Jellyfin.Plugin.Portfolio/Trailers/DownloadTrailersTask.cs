@@ -88,11 +88,13 @@ public class DownloadTrailersTask : IScheduledTask
             tools.Ffmpeg,
             ToneMapping(),
             Path.Combine(_applicationPaths.TempDirectory, "portfolio-trailers"),
-            Path.Combine(plugin.DataFolderPath, "trailers.json"));
+            Path.Combine(plugin.DataFolderPath, "trailers.json"),
+            string.IsNullOrEmpty(_mediaEncoder.ProbePath) ? null : _mediaEncoder.ProbePath);
         var summary = await _downloader.RunAsync(run, progress, cancellationToken).ConfigureAwait(false);
         _logger.LogInformation(
-            "Downloaded {Downloaded} trailers and made {Clipped} clips; {Unavailable} trailers aren't on YouTube any more, and {Failed} trailers or clips failed",
+            "Downloaded {Downloaded} trailers, made {Converted} H.264 and made {Clipped} clips; {Unavailable} trailers aren't on YouTube any more, and {Failed} trailers or clips failed",
             summary.Downloaded,
+            summary.Converted,
             summary.Clipped,
             summary.Unavailable,
             summary.Failed);

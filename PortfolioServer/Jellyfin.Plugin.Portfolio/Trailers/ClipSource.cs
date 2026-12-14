@@ -22,7 +22,9 @@ public enum ClipDynamicRange
 /// <param name="VideoStream">Its picture, as ffmpeg numbers the file's streams.</param>
 /// <param name="DynamicRange">How its picture is encoded.</param>
 /// <param name="AudioStream">Its sound, as ffmpeg numbers the file's streams, else null with none.</param>
-public sealed record ClipSource(string Path, TimeSpan Runtime, int VideoStream, ClipDynamicRange DynamicRange, int? AudioStream);
+/// <param name="Width">Its picture's width, else 0 where the server doesn't know it.</param>
+/// <param name="Height">Its picture's height, else 0 where the server doesn't know it.</param>
+public sealed record ClipSource(string Path, TimeSpan Runtime, int VideoStream, ClipDynamicRange DynamicRange, int? AudioStream, int Width = 0, int Height = 0);
 
 /// <summary>How the server tone-maps HDR into SDR in software, from its own playback settings.</summary>
 /// <param name="Algorithm">tonemapx's curve, such as bt2390.</param>
