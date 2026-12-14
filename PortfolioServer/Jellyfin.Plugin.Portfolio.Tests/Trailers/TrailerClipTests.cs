@@ -15,7 +15,7 @@ public sealed class TrailerClipTests : IDisposable
 
     public TrailerClipTests()
     {
-        _downloader = new TrailerDownloader(_library, _tools, TimeProvider.System, NullLogger<TrailerDownloader>.Instance);
+        _downloader = new TrailerDownloader(_library, _tools, new YouTubeGate(TimeProvider.System), TimeProvider.System, NullLogger<TrailerDownloader>.Instance);
         _library.Folders.Add(_folder.Folder("media", "Movies"));
     }
 

@@ -15,8 +15,11 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
     {
         serviceCollection.TryAddSingleton(TimeProvider.System);
         serviceCollection.AddSingleton<ToolInstaller>();
+        serviceCollection.AddSingleton<ITrailerTools, TrailerTools>();
         serviceCollection.AddSingleton<IProcessRunner, ProcessRunner>();
+        serviceCollection.AddSingleton<YouTubeGate>();
         serviceCollection.AddSingleton<ITrailerLibrary, TrailerLibrary>();
         serviceCollection.AddSingleton<TrailerDownloader>();
+        serviceCollection.AddSingleton<TrailerStreams>();
     }
 }

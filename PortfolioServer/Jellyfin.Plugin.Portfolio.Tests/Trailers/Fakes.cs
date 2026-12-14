@@ -95,6 +95,16 @@ public sealed class FakeTools : IProcessRunner
         arguments.First(argument => argument.StartsWith(prefix, StringComparison.Ordinal))[prefix.Length..];
 }
 
+/// <summary>A clock that moves only when a test moves it.</summary>
+public sealed class ManualTime : TimeProvider
+{
+    public DateTimeOffset Now { get; set; } = new(2026, 12, 13, 4, 0, 0, TimeSpan.Zero);
+
+    public override DateTimeOffset GetUtcNow() => Now;
+
+    public void Advance(TimeSpan time) => Now += time;
+}
+
 /// <summary>Collects progress as it's reported, without a synchronization context's delay.</summary>
 public sealed class RecordedProgress : IProgress<double>
 {

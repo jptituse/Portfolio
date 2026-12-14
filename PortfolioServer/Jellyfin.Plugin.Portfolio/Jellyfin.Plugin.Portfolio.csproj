@@ -20,6 +20,11 @@
     </PackageReference>
   </ItemGroup>
 
+  <!-- For the plugin's API, which the server serves with its own. -->
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
   <ItemGroup>
     <None Remove="Configuration\configPage.html" />
     <EmbeddedResource Include="Configuration\configPage.html" />

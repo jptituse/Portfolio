@@ -31,8 +31,11 @@ internal static class Clips
     /// </summary>
     public static readonly TimeSpan Timeout = TimeSpan.FromMinutes(30);
 
-    // Within 1920 by 1080, keeping the picture's shape and never enlarging it.
-    private const string Scale = @"scale=w=min(1920\,iw):h=min(1080\,ih):force_original_aspect_ratio=decrease:force_divisible_by=2";
+    /// <summary>
+    /// Within 1920 by 1080, keeping the picture's shape and never enlarging it, as a streamed trailer that's
+    /// encoded is too.
+    /// </summary>
+    public const string Scale = @"scale=w=min(1920\,iw):h=min(1080\,ih):force_original_aspect_ratio=decrease:force_divisible_by=2";
 
     /// <summary>Where the clip starts in a video, and how long it is, else null for a video too short.</summary>
     /// <param name="runtime">How long the video plays.</param>
