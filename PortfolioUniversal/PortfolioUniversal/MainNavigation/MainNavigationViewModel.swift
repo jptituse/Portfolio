@@ -83,6 +83,23 @@ final class MainNavigationViewModel {
         requests?.isListed ?? false
     }
 
+    /// The sections the Go menu numbers ⌘1 onward, in the sidebar's order: Home, the libraries, then
+    /// Discover and Requests while they're listed. Search has ⌘F.
+    var numberedSections: [MainSection] {
+        [.home] + librarySections + (listsDiscover ? [.discover] : []) + (listsRequests ? [.requests] : [])
+    }
+
+    /// Whether the section showing has a page to go back from.
+    var canGoBack: Bool {
+        !paths[selection, default: []].isEmpty
+    }
+
+    /// Goes back a page in the section showing, as its back button does.
+    func goBack() {
+        guard canGoBack else { return }
+        paths[selection]?.removeLast()
+    }
+
     /// Called as Discover's or Requests' listing changes: a section that has gone gives way to Home.
     func listingChanged() {
         if selection == .discover, !listsDiscover { selection = .home }
