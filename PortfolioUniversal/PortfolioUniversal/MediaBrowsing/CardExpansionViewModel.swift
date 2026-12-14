@@ -36,6 +36,15 @@ final class CardExpansionViewModel {
     @ObservationIgnored var trailers: TrailerPreviews?
     /// Asks ahead for a card's details and where its item plays from, as it widens.
     @ObservationIgnored var prepare: (MediaCardViewModel) -> Void = { _ in }
+    /// Whether the pointer widens nothing and narrows nothing back: while Request's choices are open from
+    /// a poster's plus or a widened card's Request (#100), whose popover the pointer moves into.
+    @ObservationIgnored var isPaused = false {
+        didSet {
+            guard isPaused else { return }
+            pending?.task.cancel()
+            pending = nil
+        }
+    }
 
     @ObservationIgnored private var pending: Pending?
     @ObservationIgnored private let expandDelay: Duration
@@ -87,6 +96,7 @@ final class CardExpansionViewModel {
     ///
     /// - Parameter playsTrailer: whether the card plays its trailer once it has widened.
     func pointerEntered(_ card: MediaCardViewModel, playsTrailer: Bool) {
+        guard !isPaused else { return }
         if let expanded, expanded.card === card {
             if !expanded.isGrown { grow() }
             return
@@ -105,6 +115,7 @@ final class CardExpansionViewModel {
 
     /// The pointer left `card`'s poster: one about to widen doesn't, and one widened narrows back.
     func pointerLeft(_ card: MediaCardViewModel) {
+        guard !isPaused else { return }
         if let pending, pending.card === card {
             pending.task.cancel()
             self.pending = nil

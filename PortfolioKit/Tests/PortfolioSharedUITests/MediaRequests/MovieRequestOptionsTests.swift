@@ -101,6 +101,40 @@ struct MovieRequestOptionsTests {
         #expect(asked("service/radarr", of: server) == 0)
     }
 
+    @Test func confirmsForSomeoneWithNothingToChooseWhereAskedTo() async throws {
+        let server = makeSeerr(permissions: MockSeerrServer.requestPermission)
+        let page = try await page(on: server)
+        page.confirmsWithoutChoices = true
+
+        await pressRequest(on: page)
+
+        // A panel with nothing in it but Request, which asks as Request would have at once.
+        let options = try #require(page.requestOptions)
+        #expect(options.menu.sections.isEmpty)
+        #expect(options.requestButton.title == "Request")
+        #expect(server.movieRequests.isEmpty)
+
+        options.choose(options.requestButton)
+        await waitUntil { !page.isRequesting && page.status == .requested }
+
+        #expect(page.requestOptions == nil)
+        #expect(server.movieRequests.map(\.tmdbID) == [2])
+        #expect(try #require(server.requestBodies.last).keys.sorted() == ["mediaId", "mediaType"])
+    }
+
+    @Test func closingTheConfirmationAsksNothing() async throws {
+        let server = makeSeerr(permissions: MockSeerrServer.requestPermission)
+        let page = try await page(on: server)
+        page.confirmsWithoutChoices = true
+        await pressRequest(on: page)
+
+        try #require(page.requestOptions).back()
+
+        #expect(page.requestOptions == nil)
+        #expect(server.movieRequests.isEmpty)
+        #expect(page.status == .notRequested)
+    }
+
     @Test func offersTheVersionToSomeoneWhoMayAskFor4K() async throws {
         let server = makeSeerr(permissions: MockSeerrServer.requestPermission | MockSeerrServer.request4KMoviePermission)
         let page = try await page(on: server)

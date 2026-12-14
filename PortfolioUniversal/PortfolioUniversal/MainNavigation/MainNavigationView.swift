@@ -16,6 +16,8 @@ import SwiftUI
 /// sidebar can show, in the toolbar.
 struct MainNavigationView: View {
     @State private var navigation: MainNavigationViewModel
+    /// Where the window's content is, which popovers open within (`mainWindowFrame`).
+    @State private var windowFrame: CGRect?
     let app: AppViewModel
 
     @Environment(\.scenePhase) private var scenePhase
@@ -72,6 +74,8 @@ struct MainNavigationView: View {
             #endif
         }
         .tabViewStyle(.sidebarAdaptable)
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { windowFrame = $0 }
+        .environment(\.mainWindowFrame, windowFrame)
         .placesTabs()
         #if os(macOS)
         // A Mac's sidebar a size down from the app's text (the owner's ask: "a bit smaller"): rows of the

@@ -40,6 +40,10 @@ public final class MovieRequestViewModel: Identifiable {
     /// Why requesting failed, in Seerr's words, for an alert (`failureTitle`) until it's dismissed
     /// (`dismissFailure()`): nothing beside Request says it.
     public private(set) var failure: String?
+    /// Whether Request opens its panel for someone with nothing to choose, with nothing in it but
+    /// Request, rather than asking at once: as a poster's plus does on iPhone, iPad and Mac, which is
+    /// easily pressed by mistake.
+    @ObservationIgnored public var confirmsWithoutChoices = false
     /// The alert's title where it isn't the usual (`failureTitle`): for a collection, how many of its
     /// movies Seerr didn't take.
     private var failureHeading: String?
@@ -179,7 +183,16 @@ public final class MovieRequestViewModel: Identifiable {
             return
         }
         guard let offer, offer.offersChoices else {
-            ask(with: nil)
+            if confirmsWithoutChoices {
+                // Asks as it would at once, with nothing chosen.
+                requestOptions = MovieRequestOptionsViewModel(
+                    offer: offer ?? Self.movieOfferWithoutChoices,
+                    onRequest: { [weak self] _ in self?.ask(with: nil) },
+                    onClose: { [weak self] in self?.requestOptions = nil }
+                )
+            } else {
+                ask(with: nil)
+            }
             return
         }
         requestOptions = MovieRequestOptionsViewModel(

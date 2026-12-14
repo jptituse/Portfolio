@@ -134,6 +134,17 @@ struct CardExpansionViewModelTests {
         #expect(!trailers.isPlaying(in: card))
     }
 
+    @Test func whileRequestsChoicesAreOpenThePointerWidensNothing() async throws {
+        let expansion = makeExpansion()
+        let card = card()
+        expansion.isPaused = true
+
+        expansion.pointerEntered(card, playsTrailer: true)
+        try await waitForExpansion()
+
+        #expect(expansion.expanded == nil)
+    }
+
     @Test func homeHoldsItsRowsWhileACardIsExpanded() async throws {
         let expansion = makeExpansion()
         let card = card()

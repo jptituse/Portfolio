@@ -33,11 +33,14 @@ struct ExpandedCardView: View {
     @Environment(\.requestsServerName) private var serverName
     @Environment(\.hidesSpoilers) private var hidesSpoilers
     @Environment(\.cardExpansion) private var expansion
+    @Environment(\.makeRequest) private var makeRequest
+    /// Request from the card, while there's anything to show of it.
+    @State private var requesting: CardRequestViewModel?
 
     var body: some View {
         if showsActions {
             content
-                .contextMenu { MediaCardMenu(card: card) }
+                .contextMenu { MediaCardMenu(card: card, request: startRequest) }
         } else {
             content
         }
@@ -185,16 +188,18 @@ struct ExpandedCardView: View {
         .lineLimit(1)
     }
 
+    /// Request, which opens its choices from it (#100), as the poster's plus does.
     private var requestButton: some View {
         let actions = card.requestActions(serverName: serverName)
-        return Button {
-            // FIXME: Request's choices, as a popover from this button (#100).
-            openPage(card)
-        } label: {
+        let isAsking = requesting?.isAsking == true
+        return Button(action: startRequest) {
             Label {
-                Text(actions.title)
+                Text(isAsking ? String(localized: "Requesting…") : actions.title)
             } icon: {
-                if let indicator = actions.indicator {
+                if isAsking {
+                    ProgressView()
+                        .controlSize(.small)
+                } else if let indicator = actions.indicator {
                     MediaRequestIndicatorView(indicator)
                 } else {
                     Image(systemName: actions.symbol)
@@ -202,7 +207,24 @@ struct ExpandedCardView: View {
             }
         }
         .buttonStyle(.glassProminent)
-        .disabled(!actions.isEnabled)
+        .disabled(!actions.isEnabled || isAsking)
+        .cardRequest(requesting)
+        // The card stays while its choices are open, as the pointer moves into them.
+        .onChange(of: requesting?.isActive ?? false) { _, isActive in
+            expansion?.isPaused = isActive
+            if !isActive { requesting = nil }
+        }
+        .onDisappear {
+            if requesting != nil { expansion?.isPaused = false }
+        }
+    }
+
+    /// Opens Request's choices from the card.
+    private func startRequest() {
+        let request = requesting ?? CardRequestViewModel(card: card)
+        requesting = request
+        request.start { makeRequest($0) }
+        if !request.isActive { requesting = nil }
     }
 
     private func iconButton(_ title: String, systemImage: String, action: @escaping () -> Void) -> some View {
