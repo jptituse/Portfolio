@@ -582,6 +582,43 @@ struct PlayerViewModelTests {
         #expect(player.showsControls)
     }
 
+    @Test func skippingMovesPlaybackWhilePausedWithTheControlsUp() async {
+        let player = await playingPlayer(at: .seconds(40), playbackDefaults: skips)
+        player.togglePlayPause()
+
+        player.skip(.forward)
+
+        await waitUntil { engine.currentTime == .seconds(70) }
+        #expect(engine.currentTime == .seconds(70))
+        #expect(player.isPaused)
+        #expect(engine.status == .paused)
+        #expect(!player.isScrubbing)
+        #expect(player.skipHint == PlayerViewModel.SkipHint(direction: .forward, seconds: 30))
+    }
+
+    @Test func skippingPutsAwayTheSpotPickedAndSkipsFromWherePlaybackIs() async {
+        let player = await playingPlayer(at: .seconds(40), playbackDefaults: skips)
+        player.togglePlayPause()
+        player.beginScrubbing()
+        player.scrub(to: 0.5)
+
+        player.skip(.back)
+
+        #expect(!player.isScrubbing)
+        await waitUntil { engine.currentTime == .seconds(30) }
+        #expect(engine.currentTime == .seconds(30))
+        #expect(player.isPaused)
+    }
+
+    @Test func namesItsSkipsBySettingsAmounts() {
+        let player = PlayerViewModel(title: "Arrival", source: stream, playbackDefaults: PlaybackDefaults(skipBack: .seconds(15), skipForward: .seconds(20))) { engine }
+
+        #expect(player.skipInterval(.back) == .seconds(15))
+        #expect(player.skipSymbol(.back) == "gobackward.15")
+        // SF Symbols draws no arrow with 20 in it.
+        #expect(player.skipSymbol(.forward) == "goforward")
+    }
+
     @Test func scrubbingAClickMovesTheSpotWithinTheMedia() async {
         let player = await playingPlayer(duration: .seconds(200), at: .seconds(5))
         player.togglePlayPause()
@@ -1521,6 +1558,24 @@ struct PlayerViewModelTests {
         let next = FakePlaybackEngine()
         _ = PlayerViewModel(title: "Arrival", makeEngine: { next }, source: { _ in film }, describe: { _ in "" }, preferences: preferences)
         #expect(next.reducesLoudSounds)
+    }
+
+    @Test func itsVolumeIsTheEnginesAndIsRemembered() async throws {
+        let (player, _) = await filmPlayer()
+        #expect(player.volume == 1)
+
+        player.volume = 0.4
+
+        #expect(engine.volume == 0.4)
+        // Out of range, it's held to it.
+        player.volume = 3
+        #expect(player.volume == 1)
+        player.volume = 0.25
+        // The next player starts at it.
+        let next = FakePlaybackEngine()
+        let nextPlayer = PlayerViewModel(title: "Arrival", makeEngine: { next }, source: { _ in film }, describe: { _ in "" }, preferences: preferences)
+        #expect(nextPlayer.volume == 0.25)
+        #expect(next.volume == 0.25)
     }
 
     @Test func choosingATrackClosesTheMenu() async throws {
