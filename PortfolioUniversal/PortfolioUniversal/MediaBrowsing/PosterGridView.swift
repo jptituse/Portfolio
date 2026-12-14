@@ -10,6 +10,8 @@ struct PosterGridView<Data: RandomAccessCollection, ID: Hashable, Cell: View>: V
     /// The cells' shape, width over height.
     let aspectRatio: CGFloat
     let cell: (Data.Element, CGSize) -> Cell
+    /// Told the cells' size whenever it changes, once it's known (`onCellSizeChange(perform:)`).
+    private var cellSizeChanged: ((CGSize) -> Void)?
 
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -41,6 +43,17 @@ struct PosterGridView<Data: RandomAccessCollection, ID: Hashable, Cell: View>: V
         // narrow it (the owner saw it).
         .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         .onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
+        .onChange(of: layout.cellSize, initial: true) { _, size in
+            if size != .zero { cellSizeChanged?(size) }
+        }
+    }
+
+    /// Tells `action` the cells' size whenever it changes, once it's known: a library sizes the posters
+    /// it loads ahead by it.
+    func onCellSizeChange(perform action: @escaping (CGSize) -> Void) -> Self {
+        var grid = self
+        grid.cellSizeChanged = action
+        return grid
     }
 
     /// How narrow a 2:3 poster may be: three to a row on an iPhone, more on an iPad or a Mac (mine).

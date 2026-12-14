@@ -2,9 +2,10 @@ import PortfolioShared
 import PortfolioSharedUI
 import SwiftUI
 
-/// The View menu's commands for the section showing (mine), on a Mac and on an iPad with a keyboard:
-/// Search's filters once something's typed, each with ⌥⌘1, ⌥⌘2 and so on in order, and the genres of
-/// what was found in a submenu. They act on the key window's main UI (`FocusedValues.mainNavigation`).
+/// The View menu's commands for the section showing (mine), on a Mac and on an iPad with a keyboard: a
+/// library's or Discover's lists, Search's filters once something's typed, or Requests' filters, each
+/// with ⌥⌘1, ⌥⌘2 and so on in order, and the genres in a submenu. They act on the key window's main UI
+/// (`FocusedValues.mainNavigation`), while the section's own view shows, not a page over it.
 struct BrowsingCommands: Commands {
     @FocusedValue(\.mainNavigation) private var navigation
 
@@ -23,12 +24,69 @@ extension BrowsingCommands {
         let navigation: MainNavigationViewModel
 
         var body: some View {
-            switch navigation.selection {
-            case .search:
-                SearchItems(viewModel: navigation.search)
-            default:
-                EmptyView()
+            if navigation.paths[navigation.selection, default: []].isEmpty {
+                switch navigation.selection {
+                case .search:
+                    SearchItems(viewModel: navigation.search)
+                case .library(let scope):
+                    LibraryItems(viewModel: navigation.libraries.viewModel(for: scope))
+                case .discover:
+                    LibraryItems(viewModel: navigation.discover)
+                case .requests:
+                    if let requests = navigation.requests {
+                        RequestItems(viewModel: requests)
+                    }
+                default:
+                    EmptyView()
+                }
             }
+        }
+    }
+
+    /// A library's lists, or Discover's, as its toolbar has them: Recently Added and All, or Discover's
+    /// lists, then the genres.
+    struct LibraryItems: View {
+        let viewModel: LibraryViewModel
+
+        var body: some View {
+            ForEach(Array(viewModel.mainSidebarItems.enumerated()), id: \.element) { index, sidebarItem in
+                toggle(viewModel.title(of: sidebarItem), for: sidebarItem)
+                    .keyboardShortcut(Metrics.shortcut(at: index))
+            }
+            if !viewModel.genres.isEmpty {
+                Menu("Genre") {
+                    ForEach(viewModel.genres) { genre in
+                        toggle(genre.name, for: .genre(genre))
+                    }
+                }
+            }
+            Divider()
+        }
+
+        /// A list, checked while it's the one chosen.
+        private func toggle(_ title: String, for sidebarItem: LibrarySidebarItem) -> some View {
+            Toggle(title, isOn: Binding {
+                viewModel.chosenSidebarItem == sidebarItem
+            } set: { isOn in
+                if isOn { viewModel.showList(sidebarItem) }
+            })
+        }
+    }
+
+    /// Requests' filters: Pending, Approved, Declined and All.
+    struct RequestItems: View {
+        let viewModel: MediaRequestsViewModel
+
+        var body: some View {
+            ForEach(Array(viewModel.filters.enumerated()), id: \.element) { index, filter in
+                Toggle(filter.title, isOn: Binding {
+                    viewModel.chosenFilter == filter
+                } set: { isOn in
+                    if isOn { viewModel.filterSelected(filter) }
+                })
+                .keyboardShortcut(Metrics.shortcut(at: index))
+            }
+            Divider()
         }
     }
 
