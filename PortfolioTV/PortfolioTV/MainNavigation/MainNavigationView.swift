@@ -43,14 +43,19 @@ struct MainNavigationView: View {
     @FocusState private var focusedSection: MainSection?
     @Environment(\.scenePhase) private var scenePhase
 
-    /// - Parameter playbackEngine: the playback engine's name and version, for Settings' About.
+    /// - Parameters:
+    ///   - playbackEngine: the playback engine's name and version, for Settings' About.
+    ///   - makePreviewEngine: makes the engine trailers play in while browsing, one that never changes the
+    ///     TV's mode. Without one, no trailers play.
     init(
         currentProfile: CurrentProfileViewModel,
         playbackEngine: (name: String, version: String),
+        makePreviewEngine: TrailerPreviews.MakeEngine? = nil,
         makePlaybackEngine: @escaping () throws -> any PlaybackEngine
     ) {
         self.currentProfile = currentProfile
         self.makePlaybackEngine = makePlaybackEngine
+        currentProfile.trailers.makeEngine = makePreviewEngine
         _viewModel = State(initialValue: MainNavigationViewModel(
             libraries: currentProfile.makeLibrariesViewModel(),
             seerrIsAvailable: Self.seerrIsAvailable(to: currentProfile),
@@ -174,6 +179,14 @@ struct MainNavigationView: View {
         .environment(\.prepareDetails, PrepareDetailsAction(currentProfile))
         .environment(\.profilePreferences, currentProfile.preferences)
         .environment(\.markWatched, MarkWatchedAction(currentProfile))
+        .environment(\.trailerPreviews, currentProfile.trailers)
+        // No trailer plays under the player, nor while the app is away, and the trailers' engine is let go
+        // of meanwhile.
+        .onChange(of: holdsTrailers, initial: true) { _, holds in currentProfile.trailers.isHeld = holds }
+        // Nor in a section left, or under a page opening over the card it played in, which shows its own
+        // backdrop.
+        .onChange(of: viewModel.selection) { currentProfile.trailers.stop() }
+        .onChange(of: viewModel.detailPages.count(where: \.isRevealed)) { currentProfile.trailers.stop() }
         .fullScreenCover(item: $player, onDismiss: playerDidClose) { presentation in
             PlayerView(viewModel: presentation.player, fadesIn: presentation.fadesIn, onClose: closePlayer)
                 // A player of its own for each episode, from the start.
@@ -344,6 +357,8 @@ struct MainNavigationView: View {
 
     private func present(_ item: MediaItem, from start: PlaybackStart, showDetails: (() -> Void)?) {
         showDetailsOnClose = showDetails
+        // The trailers' engine goes before the player's comes.
+        currentProfile.trailers.isHeld = true
         isPlayerUp = true
         let player = currentProfile.makePlayer(for: item, from: start, makeEngine: makePlaybackEngine)
         // Other apps' playback commands go to it.
@@ -376,6 +391,11 @@ struct MainNavigationView: View {
         case .ignore:
             break
         }
+    }
+
+    /// Whether no trailer may play: while the player is up, and while the app isn't active.
+    private var holdsTrailers: Bool {
+        isPlayerUp || scenePhase != .active
     }
 
     /// Whether something other than the player is presented over the main UI, such as Settings' Add

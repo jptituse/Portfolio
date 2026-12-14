@@ -122,6 +122,7 @@ extension MockSeerrServer {
             "crew": [] as [Any],
         ]
         json["keywords"] = show.isAnime ? [["id": 210_024, "name": "anime"]] : [] as [Any]
+        json["relatedVideos"] = show.videos.map(\.json)
         json["productionCompanies"] = [["id": 1, "name": "Studio"]]
         json["productionCountries"] = [["iso_3166_1": "US", "name": "United States of America"]]
         json["originalLanguage"] = "en"

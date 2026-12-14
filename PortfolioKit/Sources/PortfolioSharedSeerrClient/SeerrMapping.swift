@@ -89,7 +89,8 @@ extension MediaItemDetails {
             budget: dollars(movie.budget),
             revenue: dollars(movie.revenue),
             homeReleaseDate: homeRelease(of: movie),
-            collection: movie.collection.map(MediaItem.init)
+            collection: movie.collection.map(MediaItem.init),
+            youTubeTrailerID: SeerrAPI.Video.youTubeTrailerID(in: movie.relatedVideos)
         )
     }
 }

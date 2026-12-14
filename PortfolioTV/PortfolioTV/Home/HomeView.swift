@@ -34,6 +34,7 @@ struct HomeView: View {
     @Environment(\.isPlayerUp) private var isPlayerUp
     @Environment(\.preparePlayback) private var preparePlayback
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.trailerPreviews) private var trailers
 
     init(viewModel: HomeViewModel, isShowing: Bool, onPlay: @escaping PlayAction) {
         self.viewModel = viewModel
@@ -100,6 +101,9 @@ struct HomeView: View {
                 banner.stopAdvancing()
             }
         }
+        .onChange(of: playsBannerTrailers, initial: true) { _, plays in
+            banner.playTrailers(in: plays ? trailers : nil)
+        }
         .onExitCommand(perform: exitAction)
         .task(id: isShowing) {
             if isShowing { await viewModel.load() }
@@ -135,12 +139,19 @@ struct HomeView: View {
         isShowing && Self.isInBanner(focus) && !banner.detailsAreAway
     }
 
+    /// Whether the banner's item plays its trailer: while focus is on the banner, and on as it becomes
+    /// the item's detail view, but not under the player.
+    private var playsBannerTrailers: Bool {
+        isShowing && !isPlayerUp && (Self.isInBanner(focus) || banner.detailsAreAway)
+    }
+
     @ViewBuilder private var content: some View {
         #if DEBUG
         if Self.showsSampleRow {
             MediaBrowsingView(
                 groups: Self.sampleRows,
                 requestUpdates: viewModel.requestUpdates,
+                trailers: trailers,
                 isShowing: isShowing,
                 backdrop: backdrop
             ) { EmptyView() }
@@ -177,6 +188,7 @@ struct HomeView: View {
                 images: viewModel.images,
                 userDataUpdates: viewModel.userDataUpdates,
                 requestUpdates: viewModel.requestUpdates,
+                trailers: trailers,
                 isShowing: isShowing,
                 backdrop: backdrop,
                 onPlay: onPlay,
@@ -193,6 +205,7 @@ struct HomeView: View {
                 images: viewModel.images,
                 userDataUpdates: viewModel.userDataUpdates,
                 requestUpdates: viewModel.requestUpdates,
+                trailers: trailers,
                 topPadding: 0,
                 scrollToTopRequests: scrollToTopRequests,
                 // A quarter of the way down the screen (a sixth for a ranking), past where tvOS's own

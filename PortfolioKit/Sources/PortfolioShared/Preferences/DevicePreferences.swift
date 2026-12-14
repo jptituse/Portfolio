@@ -6,8 +6,8 @@ import Observation
 /// from then on, to a player from the next play. A player's own More menu changes how it plays too,
 /// and plays on with the change.
 ///
-/// Some are kept before what reads them is built: `mutesPreviews` for trailers and previews, and
-/// `topShelf` for the Top Shelf extension.
+/// `mutesPreviews` is read as each trailer plays while browsing. `topShelf` is kept before what reads it
+/// is built: the Top Shelf extension.
 @MainActor
 @Observable
 public final class DevicePreferences {

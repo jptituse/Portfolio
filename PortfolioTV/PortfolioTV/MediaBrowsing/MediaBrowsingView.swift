@@ -46,6 +46,8 @@ struct MediaBrowsingView<Header: View>: View {
     ///     cards show over what the items loaded with.
     ///   - requestUpdates: where asking for movies beyond the server has got to since they loaded, which
     ///     their posters show over what they loaded with.
+    ///   - trailers: where the items' trailers play: in a poster once it has widened, and in a row's open
+    ///     card. Without it, none do.
     ///   - topPadding: room above the header, inside the safe area. A header that reaches the top of
     ///     the screen, such as Home's banner, has none, and draws past the safe area itself: nothing
     ///     here clips it.
@@ -72,6 +74,7 @@ struct MediaBrowsingView<Header: View>: View {
         images: (any MediaImageResolver)? = nil,
         userDataUpdates: UserDataUpdates? = nil,
         requestUpdates: MediaRequestUpdates? = nil,
+        trailers: TrailerPreviews? = nil,
         topPadding: CGFloat = Metrics.verticalPadding,
         scrollToTopRequests: Int = 0,
         firstRowTop: CGFloat? = nil,
@@ -89,6 +92,7 @@ struct MediaBrowsingView<Header: View>: View {
             images: images,
             userDataUpdates: userDataUpdates,
             requestUpdates: requestUpdates,
+            trailers: trailers,
             onPlay: onPlay
         ))
         self.groups = groups

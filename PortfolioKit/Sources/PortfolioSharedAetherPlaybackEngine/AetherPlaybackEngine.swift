@@ -1,5 +1,6 @@
 import AetherEngine
 import AVFAudio
+import AVFoundation
 import Observation
 import PortfolioShared
 import PortfolioSharedPlaybackEngine
@@ -62,11 +63,41 @@ public final class AetherPlaybackEngine: PlaybackEngine {
     /// nothing open.
     @ObservationIgnored private var openBridgeMode: AudioBridgeMode?
     @ObservationIgnored private var lifecycleObservers: [any NSObjectProtocol] = []
+    /// Whether it plays previews, such as trailers while browsing (`init(previewing:)`).
+    @ObservationIgnored private let isPreview: Bool
+    #if canImport(UIKit)
+    /// A preview's one view of AetherEngine's, bound for the engine's whole life (`PreviewSurface`).
+    @ObservationIgnored private var previewView: AetherPlayerView?
+    #endif
 
     /// - Parameter preferences: how this device plays, as Settings has it when the player opens.
     /// - Throws: if AetherEngine can't start, such as when its audio session is unavailable.
-    public init(preferences: PlaybackPreferences = PlaybackPreferences()) throws {
+    public convenience init(preferences: PlaybackPreferences = PlaybackPreferences()) throws {
+        try self.init(preferences: preferences, isPreview: false)
+    }
+
+    /// An engine for previews, such as trailers playing in cards while browsing: it never changes the
+    /// TV's mode (`DisplayCriteriaOwner.host`, which writes no display criteria), since a switch took the
+    /// TV 2.5 to 2.9 s, blacking the screen out, and would happen while browsing; its picture covers the
+    /// view it's drawn in, as a card's art does, never stretched, cropping what runs past it evenly about
+    /// its middle (`PreviewSurface`); and it plays as playback's defaults have it, not Settings' choices
+    /// for the player.
+    ///
+    /// - Throws: as `init(preferences:)`.
+    public static func previewing() throws -> AetherPlaybackEngine {
+        let preview = try AetherPlaybackEngine(preferences: PlaybackPreferences(), isPreview: true)
+        preview.engine.videoGravity = .resizeAspectFill
+        #if canImport(UIKit)
+        let view = AetherPlayerView(frame: CGRect(origin: .zero, size: PreviewSurface.size))
+        preview.engine.bind(view: view)
+        preview.previewView = view
+        #endif
+        return preview
+    }
+
+    private init(preferences: PlaybackPreferences, isPreview: Bool) throws {
         self.preferences = preferences
+        self.isPreview = isPreview
         engine = try AetherEngine()
         // Nothing here moves subtitles in time, so the engine needn't keep pictures it has drawn.
         engine.maximumSubtitleOffsetSeconds = 0
@@ -125,11 +156,19 @@ public final class AetherPlaybackEngine: PlaybackEngine {
     }
 
     public var surface: AnyView {
-        AnyView(AetherPlayerSurface(engine: engine))
+        #if canImport(UIKit)
+        if let previewView { return AnyView(PreviewSurface(view: previewView)) }
+        #endif
+        return AnyView(AetherPlayerSurface(engine: engine))
     }
 
     public var subtitles: AnyView {
         AnyView(SubtitlesView(viewModel: subtitlesViewModel))
+    }
+
+    public var volume: Double {
+        get { Double(engine.volume) }
+        set { engine.volume = Float(min(max(newValue, 0), 1)) }
     }
 
     /// Opens `source` with its subtitle files, on its audio track: the file's tracks are only known once
@@ -152,6 +191,7 @@ public final class AetherPlaybackEngine: PlaybackEngine {
         receivedBitrate.reset()
         let opensWith = preferences
         var options = Self.options(for: source, preferences, reducesLoudSounds: reducesLoudSounds, outputChannels: outputChannels)
+        if isPreview { options.displayCriteriaOwner = .host }
         openBridgeMode = options.audioBridgeMode
         options.externalSubtitles = TrackNumbering.subtitleFiles(in: source).map { file in
             ExternalSubtitleTrack(

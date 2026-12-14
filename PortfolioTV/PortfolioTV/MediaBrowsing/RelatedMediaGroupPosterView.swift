@@ -92,7 +92,8 @@ struct RelatedMediaGroupPosterView: View, Equatable {
         return Button {
             browsing.select(item, in: viewModel)
         } label: {
-            MediaCardView(viewModel: card)
+            // Its trailer plays in it until the row opens, then in the open card.
+            MediaCardView(viewModel: card, hostsTrailer: !isOpen)
                 .frame(width: size.width, height: size.height)
                 .posterLift(size: size, isEnabled: liftsPosters)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in

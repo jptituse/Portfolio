@@ -259,6 +259,7 @@ extension SeerrAPI {
         let productionCountries: [Country]?
         let originalLanguage: String?
         let spokenLanguages: [SpokenLanguage]?
+        let relatedVideos: [Video]?
         let mediaInfo: MediaInfo?
 
         /// TMDb's content ratings, by country.

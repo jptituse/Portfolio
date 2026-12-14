@@ -14,6 +14,10 @@ import SwiftUI
 /// Right and › go round from the last banner to the first, and Left stops at the first, where it
 /// brings in the sidebar. It moves on by itself every `interval` while it's advancing (Home has it
 /// advance only while focus is on it), counting again from each move, until it reaches the last.
+///
+/// While Home lets it (`playTrailers(in:)`: focus on the banner, or the banner its item's detail view),
+/// each banner's item plays its trailer over its artwork once it has shown for `trailerDelay`. The
+/// countdown holds while it plays, and the banner moves on once it ends.
 @MainActor
 @Observable
 final class HomeBannerViewModel {
@@ -48,6 +52,8 @@ final class HomeBannerViewModel {
     private(set) var countdown = 0
     /// How long a banner shows before the next one slides in.
     let interval: Duration
+    /// How long a banner shows before its item's trailer plays.
+    let trailerDelay: Duration
     /// The button focus was on last, where it lands coming back to the banner: from the rows, or once a
     /// banner has moved in.
     private(set) var lastButton: HomeFocus = .bannerPlay
@@ -61,21 +67,28 @@ final class HomeBannerViewModel {
     @ObservationIgnored private var advancing: Task<Void, Never>?
     /// What to do once the text and buttons are back, after the move under way.
     @ObservationIgnored private var whenLabelsReturn: [() -> Void] = []
+    /// Where its items' trailers play, while Home lets them.
+    @ObservationIgnored private var trailers: TrailerPreviews?
+    /// Whether the item's trailer shows, which holds the countdown.
+    @ObservationIgnored private var showsTrailer = false
+
 
     /// - Parameters:
     ///   - userDataUpdates: where the user got to in what they've played since the items loaded.
     ///   - interval: how long a banner shows before the next one slides in.
-    // FIXME: Play each item's trailer, and move on once it ends, once trailers exist.
+    ///   - trailerDelay: how long a banner shows before its item's trailer plays: by default, 2 s (mine).
     init(
         images: (any MediaImageResolver)?,
         userDataUpdates: UserDataUpdates? = nil,
         pipeline: ImagePipeline = .shared,
-        interval: Duration = .seconds(8)
+        interval: Duration = .seconds(8),
+        trailerDelay: Duration = .seconds(2)
     ) {
         self.images = images
         self.userDataUpdates = userDataUpdates
         self.pipeline = pipeline
         self.interval = interval
+        self.trailerDelay = trailerDelay
     }
 
     var current: MediaItem? {
@@ -100,16 +113,20 @@ final class HomeBannerViewModel {
     /// The items to go through. The banner stays on the item it shows if that's still among them.
     func setItems(_ items: [MediaItem]) {
         guard items != self.items else { return }
-        let showing = current?.id
+        let showing = current
         self.items = items
         // Cards made already show the items as they loaded now, such as where the user got to elsewhere.
         for item in items {
             if let card = cards[item.id], card.item != item { card.item = item }
         }
-        index = items.firstIndex { $0.id == showing } ?? 0
+        index = items.firstIndex { $0.id == showing?.id } ?? 0
         incomingIndex = nil
         incomingHasSlidIn = false
         warmNextArtwork()
+        if current?.id != showing?.id {
+            stopTrailer(of: showing)
+            playTrailer()
+        }
         // Home starts counting down before its items arrive, with nowhere to go yet.
         restartAdvancing()
     }
@@ -206,6 +223,8 @@ final class HomeBannerViewModel {
     }
 
     private func move(to target: Int, fromLeading: Bool) {
+        // The trailer playing stops, and the new banner's plays once it's in.
+        stopTrailer(of: current)
         // The countdown starts again once the new banner is in.
         advancing?.cancel()
         isCountingDown = false
@@ -232,6 +251,7 @@ final class HomeBannerViewModel {
                 whenLabelsReturn = []
                 completions.forEach { $0() }
                 restartAdvancing()
+                playTrailer()
             }
         }
     }
@@ -320,8 +340,8 @@ final class HomeBannerViewModel {
 
     private func restartAdvancing() {
         advancing?.cancel()
-        // By itself, it stops at the last banner.
-        guard isAdvancing, index < items.count - 1 else {
+        // By itself, it stops at the last banner, and it holds while a trailer plays.
+        guard isAdvancing, !showsTrailer, index < items.count - 1 else {
             isCountingDown = false
             return
         }
@@ -332,6 +352,39 @@ final class HomeBannerViewModel {
             guard !Task.isCancelled else { return }
             self?.next()
         }
+    }
+
+    // MARK: Trailers
+
+    /// Plays each banner's trailer in `trailers` from now on, as Home lets them; nil stops the one
+    /// playing.
+    func playTrailers(in trailers: TrailerPreviews?) {
+        guard trailers !== self.trailers else { return }
+        stopTrailer(of: current)
+        self.trailers = trailers
+        playTrailer()
+    }
+
+    /// Plays the banner's item's trailer once it has shown for `trailerDelay`, holding the countdown
+    /// while it plays, and moving on once it ends: by itself, it stops at the last banner.
+    private func playTrailer() {
+        guard let trailers, incomingIndex == nil, let item = current else { return }
+        trailers.play(in: card(for: item), after: trailerDelay) { [weak self] in
+            guard let self else { return }
+            showsTrailer = true
+            advancing?.cancel()
+            advancing = nil
+            isCountingDown = false
+        } onEnd: { [weak self] in
+            guard let self else { return }
+            showsTrailer = false
+            if isAdvancing, index < items.count - 1 { next() }
+        }
+    }
+
+    private func stopTrailer(of item: MediaItem?) {
+        if let item { trailers?.stop(in: card(for: item)) }
+        showsTrailer = false
     }
 
     private func setArtworkSizes(of card: MediaCardViewModel) {

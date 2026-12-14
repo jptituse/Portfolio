@@ -52,6 +52,7 @@ final class MediaBrowsingViewModel {
     @ObservationIgnored private let images: (any MediaImageResolver)?
     @ObservationIgnored private let userDataUpdates: UserDataUpdates?
     @ObservationIgnored private let requestUpdates: MediaRequestUpdates?
+    @ObservationIgnored private let trailers: TrailerPreviews?
     /// The screen's scale and size, which each group's artwork is fetched for, rows added later included.
     @ObservationIgnored private var screen: (scale: CGFloat, size: CGSize)?
 
@@ -59,17 +60,21 @@ final class MediaBrowsingViewModel {
     ///   - images: where the items' artwork comes from.
     ///   - userDataUpdates: where the user got to in what they've played since the items loaded.
     ///   - requestUpdates: where asking for movies beyond the server has got to since they loaded.
+    ///   - trailers: where the items' trailers play: in a poster once it has widened, and in the open
+    ///     card. Without it, none do.
     ///   - onPlay: plays an item, from the beginning or resuming. Without it, nothing plays.
     init(
         groups: [RelatedMediaGroup],
         images: (any MediaImageResolver)? = nil,
         userDataUpdates: UserDataUpdates? = nil,
         requestUpdates: MediaRequestUpdates? = nil,
+        trailers: TrailerPreviews? = nil,
         onPlay: PlayAction? = nil
     ) {
         self.images = images
         self.userDataUpdates = userDataUpdates
         self.requestUpdates = requestUpdates
+        self.trailers = trailers
         self.onPlay = onPlay
         self.groups = groups.map { makeViewModel(for: $0) }
     }
@@ -96,7 +101,8 @@ final class MediaBrowsingViewModel {
             group: group,
             images: images,
             userDataUpdates: userDataUpdates,
-            requestUpdates: requestUpdates
+            requestUpdates: requestUpdates,
+            trailers: trailers
         )
         if let screen { viewModel.setScreen(scale: screen.scale, size: screen.size) }
         return viewModel
@@ -249,6 +255,19 @@ final class MediaBrowsingViewModel {
         // A card that went straight to full screen gives focus to its actions.
         moveFocus(focus, to: group.highlightedCard?.viewState == .root ? .detail(item) : .platter(item))
         withAnimation(animatesLabels ? MediaCardView.Metrics.labelFadeIn : nil) { group.setLabelsShowing(true) }
+        // The open card plays its trailer, or plays on with the one its poster played. Not opening as
+        // the player closes, onto what just played.
+        if animatesLabels { playTrailer(in: group) }
+    }
+
+    /// How long focus rests on a platter before its trailer plays, so sliding along the row asks for
+    /// none on the way: mine.
+    static let platterTrailerDelay: Duration = .seconds(1)
+
+    /// Plays the open card's trailer once focus has rested on it for a moment, unless it plays already.
+    private func playTrailer(in group: RelatedMediaGroupViewModel) {
+        guard group.playsTrailers, let card = group.highlightedCard else { return }
+        group.trailers?.play(in: card, after: Self.platterTrailerDelay)
     }
 
     /// The page is scrolling back to its top, as focus comes up into the header.
@@ -291,6 +310,7 @@ final class MediaBrowsingViewModel {
             // Moving between platters makes the newly focused one the open card; the row slides.
             guard let group = openGroup, viewState == .preview, group.highlightedCard?.viewState == .preview, item != group.highlightedItem else { return }
             withAnimation(RelatedMediaGroupCarouselView.Metrics.platterSlide) { group.highlightPlatter(item) }
+            playTrailer(in: group)
         case .detail:
             break
         case nil:
@@ -349,6 +369,7 @@ final class MediaBrowsingViewModel {
     /// into the row lands. A motion still running finds the row closed and leaves it be.
     func closeAtOnce() {
         guard let group = openGroup else { return }
+        if let card = group.highlightedCard { trailers?.stop(in: card) }
         var transaction = Transaction()
         transaction.disablesAnimations = true
         withTransaction(transaction) {
@@ -375,6 +396,8 @@ final class MediaBrowsingViewModel {
     }
 
     private func close(_ group: RelatedMediaGroupViewModel, on item: MediaItem.ID, focus: Focus, fromFullScreen: Bool = false) {
+        // A trailer playing in the open card plays on in the poster it closes onto (the owner's call),
+        // which widens at once to show it if it's narrow (`RelatedMediaGroupViewModel.posterFocused`).
         closingGroup = group
         isReturningFocusToPoster = true
         closesStraightToPoster = false

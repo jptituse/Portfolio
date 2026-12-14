@@ -37,6 +37,9 @@ public struct MediaItemDetails: Hashable, Sendable {
     /// The collection it's part of, such as a series of films, as a poster shows it, where a source such
     /// as The Movie Database says. A page can leave it out, as one hiding adult content does.
     public var collection: MediaItem?
+    /// Its trailer's video ID on YouTube, where a source such as The Movie Database lists one: for a title
+    /// beyond the server, whose trailer the server can stream.
+    public let youTubeTrailerID: String?
 
     public init(
         credits: [Credit] = [],
@@ -54,7 +57,8 @@ public struct MediaItemDetails: Hashable, Sendable {
         seasons: [ShowSeason] = [],
         networks: [String] = [],
         showStatus: ShowStatus? = nil,
-        collection: MediaItem? = nil
+        collection: MediaItem? = nil,
+        youTubeTrailerID: String? = nil
     ) {
         self.credits = credits
         self.studios = studios
@@ -72,5 +76,6 @@ public struct MediaItemDetails: Hashable, Sendable {
         self.networks = networks
         self.showStatus = showStatus
         self.collection = collection
+        self.youTubeTrailerID = youTubeTrailerID
     }
 }

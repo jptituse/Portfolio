@@ -60,8 +60,8 @@ final class RelatedMediaGroupViewModel: Identifiable {
     @ObservationIgnored private let images: (any MediaImageResolver)?
     @ObservationIgnored private let userDataUpdates: UserDataUpdates?
     @ObservationIgnored private let requestUpdates: MediaRequestUpdates?
-    /// The sizes the cards' artwork is fetched at, in pixels: a poster's, and the screen's for
-    /// landscape art.
+    /// Where the items' trailers play: in a poster once it has widened, and in the open card.
+    @ObservationIgnored let trailers: TrailerPreviews?
     /// The screen's scale and size, which the artwork's sizes in pixels follow.
     @ObservationIgnored private var screen: (scale: CGFloat, size: CGSize)?
 
@@ -69,17 +69,20 @@ final class RelatedMediaGroupViewModel: Identifiable {
     ///   - images: where the items' artwork comes from.
     ///   - userDataUpdates: where the user got to in what they've played since the items loaded.
     ///   - requestUpdates: where asking for movies beyond the server has got to since they loaded.
+    ///   - trailers: where the items' trailers play. Without it, none do.
     init(
         group: RelatedMediaGroup,
         images: (any MediaImageResolver)? = nil,
         userDataUpdates: UserDataUpdates? = nil,
         requestUpdates: MediaRequestUpdates? = nil,
+        trailers: TrailerPreviews? = nil,
         idleDelay: Duration = RelatedMediaGroupPosterView.Metrics.idleDelay
     ) {
         self.group = group
         self.images = images
         self.userDataUpdates = userDataUpdates
         self.requestUpdates = requestUpdates
+        self.trailers = trailers
         self.idleDelay = idleDelay
     }
 
@@ -119,6 +122,9 @@ final class RelatedMediaGroupViewModel: Identifiable {
     /// Whether a poster widens once focus has stayed on it: in a row of posters or a ranking (the
     /// owner's ask). Cards in progress are wide already.
     private var widens: Bool { group.style != .inProgress }
+
+    /// Whether its items' trailers play: in a row whose posters widen, not one of what's in progress.
+    var playsTrailers: Bool { widens }
 
     /// The space between posters.
     var posterSpacing: CGFloat {
@@ -236,12 +242,16 @@ final class RelatedMediaGroupViewModel: Identifiable {
 
     // MARK: Focus
 
-    /// A poster got focus: it's now the highlighted card, and it widens if focus stays on it.
+    /// A poster got focus: it's now the highlighted card, and it widens if focus stays on it, or at once
+    /// if its trailer plays already, as when the row closes onto it with its trailer playing on: a
+    /// narrow poster shows no landscape art, so it would play unseen.
     func posterFocused(_ item: MediaItem.ID) {
         idleTimer?.cancel()
         drawPosters(beyond: item)
         withAnimation(RelatedMediaGroupPosterView.Metrics.extend) { moveHighlight(to: item) }
-        if widens, highlightedCard?.isExtended != true { startIdleTimer(for: item) }
+        if widens, let card = highlightedCard, !card.isExtended {
+            startIdleTimer(for: item, widensAtOnce: trailers?.isPlaying(in: card) == true)
+        }
         warmLandscapeArtwork(around: item)
     }
 
@@ -416,6 +426,8 @@ final class RelatedMediaGroupViewModel: Identifiable {
         // A poster still widening narrows back, the posters it pushed going back with it, in the same
         // animation.
         if widenShift != 0 { widenShift = 0 }
+        // Its trailer stops at once as it narrows, or as another platter becomes the open card.
+        if let card = highlightedCard { trailers?.stop(in: card) }
         highlightedCard?.isFocused = false
         if widens { highlightedCard?.isExtended = false }
         highlightedItem = item
@@ -424,15 +436,20 @@ final class RelatedMediaGroupViewModel: Identifiable {
         }
     }
 
-    private func startIdleTimer(for item: MediaItem.ID) {
+    private func startIdleTimer(for item: MediaItem.ID, widensAtOnce: Bool = false) {
         idleTimer = Task { [weak self, idleDelay] in
-            try? await Task.sleep(for: idleDelay)
+            if !widensAtOnce {
+                // Its trailer gets ready a while before the poster widens to play it.
+                let preparing = min(RelatedMediaGroupPosterView.Metrics.trailerPrepareDelay, idleDelay)
+                try? await Task.sleep(for: preparing)
+                guard !Task.isCancelled, let self, self.highlightedItem == item else { return }
+                if let card = self.highlightedCard { self.trailers?.prepare(card.item) }
+                try? await Task.sleep(for: idleDelay - preparing)
+            }
             guard !Task.isCancelled, let self, self.highlightedItem == item else { return }
             self.isMakingRoomToExtend = true
             try? await Task.sleep(for: RelatedMediaGroupPosterView.Metrics.makingRoomDelay)
             guard !Task.isCancelled, self.highlightedItem == item else { return }
-            // FIXME: Start the item's trailer here once trailers exist, and keep it playing as the card
-            // grows into its platter and on to full screen.
             let shift = self.shift(toShowWidening: item)
             self.widenings += 1
             let widening = self.widenings
@@ -443,7 +460,11 @@ final class RelatedMediaGroupViewModel: Identifiable {
                 self.isMakingRoomToExtend = false
                 self.widenShift = shift
             } completion: { [weak self] in
-                self?.settleShift(after: widening)
+                guard let self else { return }
+                settleShift(after: widening)
+                // Once it has widened, its trailer plays in it, and plays on as it grows into its platter
+                // and on to full screen.
+                if widening == widenings, let card = highlightedCard, card.isExtended { trailers?.play(in: card) }
             }
         }
     }

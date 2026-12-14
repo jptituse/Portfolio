@@ -335,15 +335,29 @@ public final class HomeViewModel {
     }
 
     private func loadHead(session: UserSession) async throws -> Head {
-        async let banner = bannerItems(for: preferences?.hero ?? .recentlyAdded, session: session)
         async let resume = client.resumeItems(for: session)
         async let nextUp = client.nextUp(for: session)
+        async let latestLibraries = latestLibraries(session: session)
+        let bannerItems: [MediaItem]
+        switch preferences?.hero ?? .recentlyAdded {
+        case .recentlyAdded:
+            // From the libraries with a Latest row, so not those the user leaves out of their latest items.
+            let libraries = try await latestLibraries.filter { Self.holdsMoviesOrShows($0.kind) }
+            let newest = try await client.recentlyAdded(for: session, inEach: libraries.map(\.id), limit: Self.bannerCount)
+            bannerItems = Self.recentlyAddedBanner(from: newest)
+        case .collection(let id, _), .playlist(let id, _):
+            bannerItems = try await client.items(in: id, for: session, limit: Self.bannerCount)
+        }
+        let continueWatching = Self.continueWatching(resume: try await resume, nextUp: try await nextUp)
+        return Head(bannerItems: bannerItems, continueWatching: continueWatching, latestLibraries: try await latestLibraries)
+    }
+
+    /// The libraries with a Latest row, in the user's order.
+    private func latestLibraries(session: UserSession) async throws -> [Library] {
         async let libraries = client.libraries(for: session)
         // Without the user's settings, every library has a Latest row.
         async let leftOut = (try? await client.librariesLeftOutOfLatest(for: session)) ?? []
-        let continueWatching = Self.continueWatching(resume: try await resume, nextUp: try await nextUp)
-        let latestLibraries = Self.librariesWithLatestRows(try await libraries, leavingOut: await leftOut)
-        return Head(bannerItems: try await banner, continueWatching: continueWatching, latestLibraries: latestLibraries)
+        return Self.librariesWithLatestRows(try await libraries, leavingOut: await leftOut)
     }
 
     /// The rows `source` gives, in order: none if it has nothing to show or can't be loaded. Those of a
@@ -462,11 +476,24 @@ public final class HomeViewModel {
         }
     }
 
-    /// The items the banner goes through for the profile's Hero.
-    private func bannerItems(for hero: ProfilePreferences.Hero, session: UserSession) async throws -> [MediaItem] {
-        switch hero {
-        case .recentlyAdded: try await client.recentlyAdded(for: session, limit: Self.bannerCount)
-        case .collection(let id, _), .playlist(let id, _): try await client.items(in: id, for: session, limit: Self.bannerCount)
+    /// Recently Added's banner, from the newest items, newest first: the `bannerShare` newest movies
+    /// and the `bannerShare` newest shows (the owner's call), and where there are fewer of one, more of
+    /// the other, up to `bannerCount` (mine).
+    static func recentlyAddedBanner(from newest: [MediaItem]) -> [MediaItem] {
+        let titles = newest.filter { $0.kind == .movie || $0.kind == .series }
+        var chosen: Set<MediaItem.ID> = []
+        for kind in [MediaItem.Kind.movie, .series] {
+            chosen.formUnion(titles.lazy.filter { $0.kind == kind }.prefix(bannerShare).map(\.id))
+        }
+        for title in titles where chosen.count < bannerCount { chosen.insert(title.id) }
+        return titles.filter { chosen.contains($0.id) }
+    }
+
+    /// Whether a library of `kind` can hold movies or shows, which Recently Added's banner goes through.
+    static func holdsMoviesOrShows(_ kind: Library.Kind) -> Bool {
+        switch kind {
+        case .movies, .tvShows, .mixed: true
+        default: false
         }
     }
 
@@ -812,8 +839,12 @@ public final class HomeViewModel {
     }
 
     static let continueWatchingID = "continue-watching"
-    /// How many of the newest items the banner goes through.
-    static let bannerCount = 8
+    /// How many items the banner goes through at most: Recently Added's movies and shows, or the first
+    /// of the collection or playlist the profile chose. Mine, as twice `bannerShare`.
+    static let bannerCount = 12
+    /// How many of the newest movies, and of the newest shows, Recently Added's banner goes through,
+    /// at least, where there are that many: the owner's call.
+    static let bannerShare = 6
     /// How many rows Home keeps loaded past the row focus is in, so the rows below are there before
     /// focus reaches them.
     static let rowsAhead = 3

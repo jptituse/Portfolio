@@ -90,7 +90,25 @@ enum SeerrAPI {
         let revenue: Double?
         /// The collection it's part of, if TMDb puts it in one (`SeerrClient+Collections.swift`).
         let collection: CollectionSummary?
+        let relatedVideos: [Video]?
         let mediaInfo: MediaInfo?
+    }
+
+    /// `RelatedVideo`: one of TMDb's videos of a movie or show, which Seerr passes on from TMDb's
+    /// `videos` (`mapVideos` in `server/models/common.ts`).
+    struct Video: Decodable {
+        /// The video's ID on its site: on YouTube, what follows `watch?v=`.
+        let key: String?
+        /// "Trailer", "Teaser", "Clip", "Featurette", "Opening Credits", "Behind the Scenes" or "Bloopers".
+        let type: String?
+        /// "YouTube", or another site TMDb lists, such as "Vimeo".
+        let site: String?
+
+        /// The YouTube video ID of the trailer among `videos`, in TMDb's order, else of a teaser.
+        static func youTubeTrailerID(in videos: [Video]?) -> String? {
+            let onYouTube = (videos ?? []).filter { $0.site == "YouTube" && $0.key?.isEmpty == false }
+            return (onYouTube.first { $0.type == "Trailer" } ?? onYouTube.first { $0.type == "Teaser" })?.key
+        }
     }
 
     /// Of `MovieDetails`, only what Seerr knows of the movie: where asking for it has got to.

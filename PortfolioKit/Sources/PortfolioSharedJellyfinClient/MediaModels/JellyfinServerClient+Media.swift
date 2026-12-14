@@ -30,10 +30,73 @@ extension JellyfinServerClient {
         return await showsInPlaceOfSeasonsAndEpisodes(items, session: session)
     }
 
+    /// The items most recently added to each of `libraryIDs`, up to `limit` from each, as each library's
+    /// latest items list them (`recentlyAdded(for:in:limit:)`), together, newest first: a movie by when
+    /// it was added, a show by when its newest episode was. Each library is asked on its own, since
+    /// 12.4 lists the latest items of every library as only the first library's kind has them (a
+    /// first library of movies, and every episode comes on its own, so a season added together filled
+    /// the list as one show).
+    ///
+    /// A library the server can't list is left out.
+    ///
+    /// - Throws: as `recentlyAdded(for:in:limit:)`, if no library could be listed.
+    public func recentlyAdded(for session: UserSession, inEach libraryIDs: [String], limit: Int) async throws -> [MediaItem] {
+        let fields = Self.cardFields + [.dateLastMediaAdded]
+        typealias Dated = [(item: MediaItem, added: Date?)]
+        let lists = await withTaskGroup(of: Result<Dated, any Error>.self) { group in
+            for library in libraryIDs {
+                group.addTask {
+                    let parameters = Paths.GetLatestMediaParameters(
+                        userID: session.user.id,
+                        parentID: library,
+                        fields: fields,
+                        enableImages: true,
+                        imageTypeLimit: 1,
+                        enableImageTypes: Self.cardImageTypes,
+                        enableUserData: true,
+                        limit: limit
+                    )
+                    do {
+                        let items = try await perform(.request) {
+                            try await makeClient(url: session.server.url, accessToken: session.accessToken)
+                                .send(Paths.getLatestMedia(parameters: parameters)).value
+                        }
+                        return .success(await datedShowsInPlaceOfSeasonsAndEpisodes(items, session: session))
+                    } catch {
+                        return .failure(error)
+                    }
+                }
+            }
+            return await group.reduce(into: []) { $0.append($1) }
+        }
+        var answered: [Dated] = []
+        var failure: (any Error)?
+        for list in lists {
+            switch list {
+            case .success(let items): answered.append(items)
+            case .failure(let error): failure = error
+            }
+        }
+        if answered.isEmpty, let failure { throw failure }
+        var listed: Set<String> = []
+        // Newest first; a stable sort, so what the server gives no date keeps its library's order.
+        return answered.flatMap { $0 }
+            .sorted { ($0.added ?? .distantPast) > ($1.added ?? .distantPast) }
+            .map(\.item)
+            .filter { listed.insert($0.id).inserted }
+    }
+
     /// `items` with each season and episode in place of its show, once, a season's marked as having a
     /// new season. The shows are asked for together; a season or episode whose show the server doesn't
     /// give stays as it is.
     private func showsInPlaceOfSeasonsAndEpisodes(_ items: [BaseItemDto], session: UserSession) async -> [MediaItem] {
+        await datedShowsInPlaceOfSeasonsAndEpisodes(items, session: session).map(\.item)
+    }
+
+    /// As `showsInPlaceOfSeasonsAndEpisodes(_:session:)`, each with when what's listed was added: a
+    /// season's or show's newest episode (`DateLastMediaAdded`, where it was asked for), else the item's
+    /// own date.
+    private func datedShowsInPlaceOfSeasonsAndEpisodes(_ items: [BaseItemDto], session: UserSession) async -> [(item: MediaItem, added: Date?)] {
         var showIDs: [String] = []
         for item in items where Self.listsItsShow(item) {
             if let show = item.seriesID, !showIDs.contains(show) { showIDs.append(show) }
@@ -58,11 +121,13 @@ extension JellyfinServerClient {
         }
         var listed: Set<String> = []
         return items.compactMap { item in
+            let added = item.dateLastMediaAdded ?? item.dateCreated
             if Self.listsItsShow(item), let id = item.seriesID, let show = shows[id] {
-                return listed.insert(id).inserted ? MediaItem(show, hasNewSeason: item.type == .season) : nil
+                guard listed.insert(id).inserted else { return nil }
+                return MediaItem(show, hasNewSeason: item.type == .season).map { ($0, added) }
             }
             guard let id = item.id, listed.insert(id).inserted else { return nil }
-            return MediaItem(item)
+            return MediaItem(item).map { ($0, added) }
         }
     }
 

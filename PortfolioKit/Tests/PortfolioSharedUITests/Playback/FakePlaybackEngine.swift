@@ -28,6 +28,7 @@ final class FakePlaybackEngine: PlaybackEngine {
     var subtitles: AnyView { AnyView(EmptyView()) }
     var statistics = PlaybackStatistics.none
     var liveStatistics: PlaybackStatistics.Live?
+    var volume: Double = 1
 
     /// Waits until something has read `currentTime` since it was last set, as a player following it
     /// does once it hears it has changed, for up to `timeout`. On a busy machine that can take longer

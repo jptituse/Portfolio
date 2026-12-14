@@ -19,16 +19,29 @@ struct HomeViewModelTests {
         return try await client.signIn(to: server, username: "alex", password: "hunter2")
     }
 
-    /// Requests for the banner: the latest items across every library.
+    /// Requests for Recently Added's banner: each library's latest items, dated.
     func bannerRequests(to mock: MockJellyfinServer) -> Int {
-        mock.requests.count { $0.url?.path == "/Items/Latest" && !($0.url?.query()?.contains("parentId") ?? false) }
+        mock.requests.count { $0.url?.path == "/Items/Latest" && $0.url?.query()?.contains("DateLastMediaAdded") == true }
     }
 
-    func movie(_ name: String, watched: Int = 0) -> MockJellyfinServer.Item {
+    func movie(_ name: String, watched: Int = 0, added: Date? = nil) -> MockJellyfinServer.Item {
         var item = MockJellyfinServer.Item(name: name, libraryID: movies.id)
         item.runtimeMinutes = 120
         item.watchedMinutes = watched
+        item.dateAdded = added
         return item
+    }
+
+    /// A show added long ago whose newest episode was added on `episodeAdded`.
+    func show(_ name: String, episodeAdded: Date) -> MockJellyfinServer.Item {
+        var item = MockJellyfinServer.Item(name: name, type: "Series", libraryID: shows.id)
+        item.dateAdded = day(0)
+        item.dateLastMediaAdded = episodeAdded
+        return item
+    }
+
+    func day(_ day: Int) -> Date {
+        Date(timeIntervalSince1970: 1_800_000_000 + Double(day) * 86_400)
     }
 
     func episode(_ name: String, of show: String, season: Int, number: Int, watched: Int = 0, isNextUp: Bool = false) -> MockJellyfinServer.Item {
@@ -45,15 +58,49 @@ struct HomeViewModelTests {
 
     // MARK: The banner
 
-    @Test func goesThroughTheEightNewestItemsInTheBanner() async throws {
-        let mock = MockJellyfinServer(libraries: [movies], items: (1...10).map { movie("Movie \($0)") })
+    @Test func goesThroughTheSixNewestMoviesAndTheSixNewestShowsInTheBanner() async throws {
+        // Movie 1 is the newest movie, Show 1 the show with the newest episode, and they alternate.
+        let movies = (1...8).map { movie("Movie \($0)", added: day(20 - 2 * $0)) }
+        let shows = (1...8).map { show("Show \($0)", episodeAdded: day(19 - 2 * $0)) }
+        let mock = MockJellyfinServer(libraries: [self.movies, self.shows], items: movies + shows)
         let home = HomeViewModel(client: client, session: try await signIn(to: mock))
 
         await home.load()
 
-        #expect(home.bannerItems.map(\.name) == (1...8).map { "Movie \($0)" })
+        #expect(home.bannerItems.map(\.name) == (1...6).flatMap { ["Movie \($0)", "Show \($0)"] })
+        #expect(bannerRequests(to: mock) == 2)
         #expect(home.message == nil)
         #expect(!home.isLoading)
+    }
+
+    @Test func makesUpTheBannerWithMoreMoviesWhereThereAreFewerShows() async throws {
+        let movies = (1...14).map { movie("Movie \($0)", added: day(30 - $0)) }
+        let shows = [show("Andor", episodeAdded: day(1)), show("Severance", episodeAdded: day(0))]
+        let mock = MockJellyfinServer(libraries: [self.movies, self.shows], items: movies + shows)
+        let home = HomeViewModel(client: client, session: try await signIn(to: mock))
+
+        await home.load()
+
+        #expect(home.bannerItems.map(\.name) == (1...10).map { "Movie \($0)" } + ["Andor", "Severance"])
+    }
+
+    @Test func leavesWhatsNotAMovieOrShowAndLibrariesLeftOutOfLatestOutOfTheBanner() async throws {
+        let kids = MockJellyfinServer.Library(name: "Kids", collectionType: "movies")
+        let concerts = MockJellyfinServer.Library(name: "Concerts", collectionType: "musicvideos")
+        var bluey = movie("Bluey: The Movie", added: day(9))
+        bluey.libraryID = kids.id
+        let live = MockJellyfinServer.Item(name: "Live at Wembley", type: "MusicVideo", libraryID: concerts.id)
+        let mock = MockJellyfinServer(
+            libraries: [movies, kids, concerts],
+            items: [bluey, live, movie("Arrival", added: day(1))],
+            librariesLeftOutOfLatest: [kids.id]
+        )
+        let home = HomeViewModel(client: client, session: try await signIn(to: mock))
+
+        await home.load()
+
+        #expect(home.bannerItems.map(\.name) == ["Arrival"])
+        #expect(bannerRequests(to: mock) == 1)
     }
 
     @Test func goesThroughTheCollectionTheProfileChoseInTheBanner() async throws {
@@ -437,9 +484,12 @@ struct HomeViewModelTests {
         range.map { "Latest Library \($0)" }
     }
 
-    /// Requests for a library's latest items.
+    /// Requests for a library's latest items, for its Latest row.
     func latestRequests(to mock: MockJellyfinServer) -> Int {
-        mock.requests.count { $0.url?.path == "/Items/Latest" && $0.url?.query()?.contains("parentId") == true }
+        mock.requests.count {
+            $0.url?.path == "/Items/Latest" && $0.url?.query()?.contains("parentId") == true
+                && $0.url?.query()?.contains("DateLastMediaAdded") != true
+        }
     }
 
     /// Waits for `condition`, for far longer than the mock server takes to answer.

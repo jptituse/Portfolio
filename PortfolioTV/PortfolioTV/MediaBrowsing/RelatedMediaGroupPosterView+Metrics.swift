@@ -31,6 +31,11 @@ extension RelatedMediaGroupPosterView {
         static let postersDrawnAhead = 8
         /// How long focus stays on a poster before it widens.
         static let idleDelay: Duration = .seconds(5)
+        /// How long focus stays on a poster before its trailer starts getting ready, to play once it widens:
+        /// long enough that going along a row asks for none, as a trailer from YouTube costs the server a
+        /// lookup there, and leaving a trailer from YouTube 2 s to get ready before the poster widens. The
+        /// owner's call, after 1 s (mine).
+        static let trailerPrepareDelay: Duration = .seconds(3)
         /// A poster widening or going back to its normal width.
         static var extend: Animation { .smooth(duration: 0.44) }
     }
