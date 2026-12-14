@@ -288,6 +288,10 @@ final class RelatedMediaGroupViewModel: Identifiable {
         drawPosters(beyond: item)
         moveHighlight(to: item)
         startsLifted = true
+        // Usually warm already, from its poster's focus. Not opening as the player closes, though: focus
+        // left the row for the player, which cooled it, and its card filled the screen with the art a
+        // card in a row of what's in progress rests with, a quarter of the screen across.
+        warmLandscapeArtwork(around: item)
     }
 
     /// Widens the highlighted poster while it's hidden under its card, so closing lands on it: in a row

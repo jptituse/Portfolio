@@ -41,6 +41,9 @@ final class MediaBrowsingViewModel {
     /// Set while the open row opened straight onto a full-screen card (`openOnFullScreenCard`): Back from
     /// it shrinks it straight back onto its poster, as it came, rather than stepping back to its platter.
     @ObservationIgnored private var closesStraightToPoster = false
+    /// Set while the open row opens straight onto a full-screen card as the player closes over it
+    /// (`openOnFullScreenCard`): the card is at full screen at once, with no motion.
+    @ObservationIgnored private var opensAtOnce = false
     /// Whether the page is at its top, showing the whole header, as it starts and as focus comes back up
     /// into the header, until focus comes down into the first row.
     @ObservationIgnored private var isAtTop = true
@@ -189,48 +192,63 @@ final class MediaBrowsingViewModel {
         openGroup = group
     }
 
-    /// Opens `group`'s row straight onto `item`'s full-screen card, skipping the platter. The card's own
-    /// `viewState` is set to `.root` while it's still a poster, which changes nothing at the `.root`
-    /// layer; entering `.preview` then takes it straight to full screen. Back reverses it, shrinking the
-    /// card straight back onto its poster (the owner's ask: Continue Watching opens so as playback
-    /// closes, and its platters were a step nobody asked for).
+    /// Opens `group`'s row straight onto `item`'s full-screen card, skipping the platter, as the player
+    /// closes over it. The card's own `viewState` is set to `.root` while it's still a poster, which
+    /// changes nothing at the `.root` layer; entering `.preview` then takes it straight to full screen,
+    /// at once, so it's there as the player fades (the owner's ask: grown from its poster, it showed
+    /// growing under a player closed as it opened). Back shrinks it straight back onto its poster (the
+    /// owner's ask: its platters were a step nobody asked for).
     func openOnFullScreenCard(_ item: MediaItem.ID, in group: RelatedMediaGroupViewModel) {
         guard openGroup == nil else { return }
         group.willOpen(on: item)
         group.highlightedCard?.viewState = .root
         openGroup = group
         closesStraightToPoster = true
+        opensAtOnce = true
     }
 
-    /// Runs once the cards are on screen on top of their posters: grows them into the preview.
+    /// Runs once the cards are on screen on top of their posters: grows them into the preview, or puts
+    /// them there at once, opening as the player closes.
     func growIntoPreview(focus: Focus) {
         guard let group = openGroup else { return }
+        if opensAtOnce {
+            opensAtOnce = false
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) { viewState = .preview }
+            grown(group, focus: focus, animatesLabels: false)
+            return
+        }
         withAnimation(MediaCardView.Metrics.labelFadeOut) { group.setLabelsShowing(false) }
         withAnimation(RelatedMediaGroupCarouselView.Metrics.layerChange, completionCriteria: .logicallyComplete) {
             viewState = .preview
         } completion: { [self] in
-            guard let item = group.highlightedItem, viewState == .preview else { return }
-            // Back came while they grew: they go straight back, onto the poster, which still has focus
-            // and so is still lifted.
-            if closesOnceGrown {
-                closesOnceGrown = false
-                close(group, on: item, focus: focus)
-                return
-            }
-            // From here on the poster frame means the resting one: closing shrinks back to it, and the
-            // poster lifts again on its own when it gets focus back. Not before: the cards are placed
-            // from it on every frame, and they'd start from the smaller, resting poster.
-            group.startsLifted = false
-            // The cards have grown: now focus can move to the open one, and the details can appear.
-            // Only now does the poster under the open card widen, so closing lands on a wide poster,
-            // if it fits where it is. Widening it first would switch the card to its landscape art at
-            // once, with no fade.
-            group.extendHighlightedPosterInPlace()
-            group.focusIsOnCards = true
-            // A card that went straight to full screen gives focus to its actions.
-            moveFocus(focus, to: group.highlightedCard?.viewState == .root ? .detail(item) : .platter(item))
-            withAnimation(MediaCardView.Metrics.labelFadeIn) { group.setLabelsShowing(true) }
+            grown(group, focus: focus, animatesLabels: true)
         }
+    }
+
+    /// The cards have grown into the preview.
+    private func grown(_ group: RelatedMediaGroupViewModel, focus: Focus, animatesLabels: Bool) {
+        guard let item = group.highlightedItem, viewState == .preview else { return }
+        // Back came while they grew: they go straight back, onto the poster, which still has focus and so
+        // is still lifted.
+        if closesOnceGrown {
+            closesOnceGrown = false
+            close(group, on: item, focus: focus)
+            return
+        }
+        // From here on the poster frame means the resting one: closing shrinks back to it, and the poster
+        // lifts again on its own when it gets focus back. Not before: the cards are placed from it on
+        // every frame, and they'd start from the smaller, resting poster.
+        group.startsLifted = false
+        // The cards have grown: now focus can move to the open one, and the details can appear. Only now
+        // does the poster under the open card widen, so closing lands on a wide poster, if it fits where
+        // it is. Widening it first would switch the card to its landscape art at once, with no fade.
+        group.extendHighlightedPosterInPlace()
+        group.focusIsOnCards = true
+        // A card that went straight to full screen gives focus to its actions.
+        moveFocus(focus, to: group.highlightedCard?.viewState == .root ? .detail(item) : .platter(item))
+        withAnimation(animatesLabels ? MediaCardView.Metrics.labelFadeIn : nil) { group.setLabelsShowing(true) }
     }
 
     /// The page is scrolling back to its top, as focus comes up into the header.

@@ -134,6 +134,29 @@ struct MediaBrowsingViewModelTests {
         #expect(viewModel.viewState == .root)
     }
 
+    @Test func comingBackFromContinueWatchingFetchesTheCardsArtForTheScreen() throws {
+        let partlyWatched = MediaItem(id: "arrival", name: "Arrival", kind: .movie, userData: UserData(playbackPosition: .seconds(1_800)))
+        let continueWatching = RelatedMediaGroup(id: "resume", title: "Continue Watching", items: [partlyWatched], style: .inProgress)
+        var showDetails: (() -> Void)?
+        let viewModel = MediaBrowsingViewModel(groups: [continueWatching]) { showDetails = $2; _ = ($0, $1) }
+        viewModel.setScreen(scale: 2, size: CGSize(width: 1920, height: 1080))
+        let row = viewModel.groups[0]
+        let card = row.card(for: partlyWatched)
+
+        viewModel.focusMoved(to: .poster("arrival", group: "resume"))
+        viewModel.select(partlyWatched, in: row)
+        // The player takes focus, which leaves the row, and its cards fetch the art they rest with.
+        viewModel.focusMoved(to: nil)
+        #expect(!card.isWarm)
+        let comeBack = try #require(showDetails)
+        comeBack()
+
+        // Warm, its card fetches its art at the screen's size, not the size it rests at in the row.
+        #expect(card.isWarm)
+        #expect(card.landscapeArtworkSize == RemoteImageViewModel.requestSize(for: CGSize(width: 1920, height: 1080), scale: 2))
+        #expect(card.restingLandscapeArtworkSize != card.landscapeArtworkSize)
+    }
+
     @Test func aCardsActionsPlayFromWhereTheyAsk() throws {
         var played: [(MediaItem.ID, PlaybackStart)] = []
         var showsDetails = false
