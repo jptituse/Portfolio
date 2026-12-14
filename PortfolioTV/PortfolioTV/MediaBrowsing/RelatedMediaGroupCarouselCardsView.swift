@@ -63,14 +63,14 @@ struct RelatedMediaGroupCarouselCardsView: View, @preconcurrency Animatable {
         let card = viewModel.card(for: item)
         let frame = layout.frame(of: index)
         let artworkFrame = layout.artworkFrame(of: index).offsetBy(dx: -frame.minX, dy: -frame.minY)
-        // A poster's landscape art crossfades over it as the row opens, late, and back as it closes, early,
-        // by how far it has opened (`MediaCardView.Metrics.landscapeCrossfade`). A poster showing its
+        // A poster's landscape art crossfades over it as the row opens, and back as it closes, on its own
+        // curve over most of the motion (`MediaCardView.Metrics.landscapeCrossfade`). A poster showing its
         // landscape art already (a wide one) keeps it, and cards waiting off screen stay posters.
-        let landscapeOpacity = layout.waitsOffScreen(index) || card.isExtended ? nil : MediaCardView.Metrics.landscapeOpacity(opened: progress)
+        let crossfades = !layout.waitsOffScreen(index) && !card.isExtended
         return Button {
             onExpand(item.id)
         } label: {
-            MediaCardView(viewModel: card, artworkFrame: artworkFrame, landscapeOpacity: landscapeOpacity)
+            MediaCardView(viewModel: card, artworkFrame: artworkFrame, crossfadesWithRow: crossfades)
                 .frame(width: frame.width, height: frame.height)
                 // Cards waiting off screen stay posters.
                 .environment(\.viewState, layout.waitsOffScreen(index) ? .root : layer)
