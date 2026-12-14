@@ -266,11 +266,21 @@ extension MediaDetailInfoView {
     }
 
     /// Critics' score beside a tomato: red and whole from 60%, as fresh, else a green splat, as rotten.
-    struct CriticScoreView: View {
+    public struct CriticScoreView: View {
         let score: Int
+        /// How wide the tomato is, and the space beside it: the TV's, unless told.
+        let size: CGFloat
+        let spacing: CGFloat
 
-        var body: some View {
-            HStack(spacing: Metrics.spacing) {
+        /// - Parameter size: how wide the tomato is, for a line of text smaller than the TV's.
+        public init(score: Int, size: CGFloat? = nil) {
+            self.score = score
+            self.size = size ?? Metrics.size
+            spacing = Metrics.spacing * self.size / Metrics.size
+        }
+
+        public var body: some View {
+            HStack(spacing: spacing) {
                 Group {
                     if isFresh {
                         ZStack(alignment: .top) {
@@ -278,15 +288,15 @@ extension MediaDetailInfoView {
                                 .fill(Metrics.fresh)
                             LeafShape()
                                 .fill(Metrics.leaf)
-                                .frame(width: Metrics.size * 0.6, height: Metrics.size * 0.3)
-                                .offset(y: -Metrics.size * 0.08)
+                                .frame(width: size * 0.6, height: size * 0.3)
+                                .offset(y: -size * 0.08)
                         }
                     } else {
                         SplatShape()
                             .fill(Metrics.rotten)
                     }
                 }
-                .frame(width: Metrics.size, height: Metrics.size)
+                .frame(width: size, height: size)
                 Text("\(score)%")
             }
             .accessibilityElement(children: .ignore)

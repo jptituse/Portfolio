@@ -107,5 +107,6 @@ extension View {
         .environment(\.requestsServerName, profile.serverName)
         .environment(\.trailerPreviews, profile.trailers)
         .environment(\.hidesSpoilers, profile.preferences?.hidesSpoilers ?? false)
+        .environment(\.profilePreferences, profile.preferences)
     }
 }

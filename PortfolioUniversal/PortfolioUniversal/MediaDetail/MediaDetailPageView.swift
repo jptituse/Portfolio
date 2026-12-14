@@ -2,47 +2,27 @@ import PortfolioShared
 import PortfolioSharedUI
 import SwiftUI
 
-/// An item's page: its top, then items like it.
+/// An item's page, as the TV's: its top (`DetailHeaderView`), the TV's full-screen card sized for the
+/// window, with Play, Start from the Beginning, Mark as Watched and the profile's rating; then a show's
+/// seasons and episodes, Cast & Crew, Related, About and the facts (`DetailSectionsView`). Space plays.
 struct MediaDetailPageView: View {
     let viewModel: MediaDetailViewModel
 
-    @Environment(\.playItem) private var play
-    @Environment(\.displayScale) private var displayScale
-
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: Metrics.spacing) {
-                DetailHeaderView(card: viewModel.card) {
-                    Button {
-                        play(viewModel.item, from: viewModel.card.playStart)
-                    } label: {
-                        Label(viewModel.card.playLabel, systemImage: "play.fill")
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
-                    .keyboardShortcut(.space, modifiers: [])
-                }
-                // FIXME: Seasons and episodes, Cast & Crew, About and the facts, laid out for touch and
-                // pointer (#101).
-                if !viewModel.similar.isEmpty {
-                    ShelfView(title: String(localized: "Related"), cards: viewModel.similar)
-                }
+            DetailHeaderView(card: viewModel.card) {
+                DetailActionsView(card: viewModel.card)
+            } below: {
+                DetailSectionsView(page: viewModel)
             }
-            .padding(.bottom, Metrics.spacing)
         }
-        .ignoresSafeArea(edges: .top)
-        .navigationTitle(viewModel.card.detailInfo.title)
-        .toolbarTitleDisplayMode(.inline)
+        .detailPage(title: title, page: viewModel)
         .task { await viewModel.load() }
-        .onAppear {
-            let poster = CGSize(width: PosterStyle.height * 2 / 3 * displayScale, height: PosterStyle.height * displayScale)
-            viewModel.setArtworkSizes(poster: poster, screen: CGSize(width: 1920, height: 1080), logo: poster, still: poster, scale: displayScale)
-        }
     }
-}
 
-extension MediaDetailPageView {
-    struct Metrics {
-        static let spacing: CGFloat = 24
+    /// An episode's own page is titled by the episode.
+    private var title: String {
+        let info = viewModel.card.detailInfo
+        return viewModel.item.kind == .episode ? info.episodeTitle ?? info.title : info.title
     }
 }
