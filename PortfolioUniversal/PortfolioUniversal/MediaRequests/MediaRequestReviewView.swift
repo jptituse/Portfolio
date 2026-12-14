@@ -2,7 +2,9 @@ import PortfolioShared
 import PortfolioSharedUI
 import SwiftUI
 
-/// A request's card and page, with Approve and Decline where Play would be.
+/// A request's card and page, with Approve and Decline where Play would be: who asked and when, what
+/// for and where it goes among its details (`MediaDetailInfoViewModel.requestLines`), then the page of
+/// what it asks for, from Seerr, as a title's beyond the server (`DetailSectionsView`).
 struct MediaRequestReviewView: View {
     @Bindable var viewModel: MediaRequestReviewViewModel
 
@@ -30,17 +32,20 @@ struct MediaRequestReviewView: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-                .controlSize(.large)
+                .controlSize(.actions)
+            } below: {
+                if let page = viewModel.page {
+                    DetailSectionsView(page: page)
+                }
             }
         }
-        .ignoresSafeArea(edges: .top)
-        .navigationTitle(viewModel.card.detailInfo.title)
-        .toolbarTitleDisplayMode(.inline)
+        .detailPage(title: viewModel.card.detailInfo.title, page: viewModel.page)
         .confirmationDialog(viewModel.declineConfirmationTitle, isPresented: $viewModel.isConfirmingDecline) {
             Button(viewModel.declineTitle, role: .destructive, action: viewModel.decline)
         } message: {
             Text(viewModel.declineConfirmationMessage)
         }
         .onAppear(perform: viewModel.refresh)
+        .task { await viewModel.page?.load() }
     }
 }
