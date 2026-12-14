@@ -13,11 +13,17 @@ final class ShelfViewModel: Identifiable {
 
     @ObservationIgnored private let makeCard: (MediaItem) -> MediaCardViewModel
     @ObservationIgnored private var cardsByItem: [MediaItem.ID: MediaCardViewModel] = [:]
+    /// Whether its cards are wide whatever its style, as what was added last is under Home's featured
+    /// item.
+    @ObservationIgnored private let isWide: Bool
 
     var id: RelatedMediaGroup.ID { group.id }
 
-    init(group: RelatedMediaGroup, makeCard: @escaping (MediaItem) -> MediaCardViewModel) {
+    /// - Parameter isWide: whether its cards show their landscape art and logo rather than their posters,
+    ///   whatever its style. Continue Watching's always do.
+    init(group: RelatedMediaGroup, isWide: Bool = false, makeCard: @escaping (MediaItem) -> MediaCardViewModel) {
         self.group = group
+        self.isWide = isWide
         self.makeCard = makeCard
         update(to: group)
     }
@@ -36,5 +42,23 @@ final class ShelfViewModel: Identifiable {
             return card
         }
         cardsByItem = kept
+    }
+
+    /// Whether its cards show their landscape art and logo rather than their posters: Continue
+    /// Watching's, and those it was made wide.
+    var showsWideCards: Bool {
+        isWide || group.style == .inProgress
+    }
+
+    /// Whether selecting a card plays it rather than opening its page: Continue Watching's resume, as on
+    /// the TV.
+    var playsOnSelect: Bool {
+        group.style == .inProgress
+    }
+
+    /// Whether its cards play their trailers as they expand under the pointer: not Continue Watching's,
+    /// whose cards play none on the TV either.
+    var playsTrailers: Bool {
+        group.style != .inProgress
     }
 }

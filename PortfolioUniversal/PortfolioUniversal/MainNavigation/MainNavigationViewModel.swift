@@ -47,6 +47,10 @@ final class MainNavigationViewModel {
     ) {
         self.currentProfile = currentProfile
         self.makePlaybackEngine = makePlaybackEngine
+        #if DEBUG
+        // UI tests of the sample row of recommendations ask for a Seerr made believe, as on the TV.
+        if ProcessInfo.processInfo.environment["PORTFOLIO_SAMPLE_REQUESTS"] != nil { currentProfile.movieRequests.useSampleRequests() }
+        #endif
         libraries = currentProfile.makeLibrariesViewModel()
         requests = Self.makeRequests(for: currentProfile)
         home = currentProfile.makeHomeViewModel()
@@ -186,6 +190,7 @@ final class MainNavigationViewModel {
     /// Called once the player has gone from the screen.
     func playerDidClose() {
         isPlayerUp = false
+        currentProfile.trailers.isHeld = false
         home.somethingPlayed()
         if let asked = currentProfile.remoteControl.takeWaitingPlay() {
             play(asked.item, from: asked.start)

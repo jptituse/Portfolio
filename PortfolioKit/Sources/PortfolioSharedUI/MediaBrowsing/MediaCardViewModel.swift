@@ -366,7 +366,7 @@ public final class MediaCardViewModel {
     }
 
     /// "S1E5" for an episode, else nil.
-    var episodeLabel: String? {
+    public var episodeLabel: String? {
         item.episode?.shortLabel
     }
 
