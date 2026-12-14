@@ -47,7 +47,7 @@ xcodebuild build -workspace Portfolio.xcworkspace -scheme PortfolioTV -configura
 xcodebuild build -scheme PortfolioSharedUI -destination generic/platform=iOS -skipPackagePluginValidation CODE_SIGNING_ALLOWED=NO
 ```
 
-CI builds the app and runs the app unit tests and package tests on every PR. UI tests aren't in CI yet (#26), so run them locally when changing anything on screen. `-test-iterations` must be at least 2. SourceKit's "No such module" errors are noise; trust `xcodebuild`.
+CI builds the app and runs the app unit tests and package tests on every PR, the package tests one at a time (`-parallel-testing-enabled NO`, which Swift Testing follows too): all at once on its runner's few cores, about 1,400 of them, tests that wait on short timers ran out of time, though they pass all at once on a Mac. UI tests aren't in CI yet (#26), so run them locally when changing anything on screen. `-test-iterations` must be at least 2. SourceKit's "No such module" errors are noise; trust `xcodebuild`.
 
 A simulator build with `CODE_SIGNING_ALLOWED=NO` and a signed UI test run share DerivedData, and the UI tests can end up launching the unsigned app, which the simulator refuses ("Security policy issue", or a launch `RequestDenied`). Run `xcodebuild build-for-testing` without that flag to sign it again.
 

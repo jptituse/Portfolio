@@ -73,12 +73,15 @@ jobs:
             -quiet \
             CODE_SIGNING_ALLOWED=NO
 
+      # One test at a time, which Swift Testing follows too: all at once on the runner's few cores, tests
+      # that wait on short timers ran out of time. Locally, all at once is fine.
       - name: Test PortfolioKit
         working-directory: PortfolioKit
         run: |
           xcodebuild test \
             -scheme PortfolioKit-Package \
             -destination "$DESTINATION" \
+            -parallel-testing-enabled NO \
             -clonedSourcePackagesDirPath "$SOURCE_PACKAGES" \
             -onlyUsePackageVersionsFromResolvedFile \
             -skipPackagePluginValidation \
