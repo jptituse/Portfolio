@@ -217,14 +217,17 @@ struct PosterView: View {
     }
 
     /// Asks for the artwork at the size it's drawn: the poster's, and the landscape art and logo at the
-    /// size its expanded card draws them, which a wide poster shows at its own.
+    /// size its expanded card draws them, which a wide poster shows at its own. Each in the image
+    /// pipeline's steps (`RemoteImageViewModel.requestSize(for:scale:)`), as view models ask, so a poster
+    /// a library loads ahead is the very image its poster asks for, and one resized by a few points, as a
+    /// grid's are with the window, doesn't load again.
     private func sizeArtwork() {
-        let pixels = CGSize(width: width * displayScale, height: height * displayScale)
+        let poster = RemoteImageViewModel.requestSize(for: CGSize(width: width, height: height), scale: displayScale)
         let art = expandedSize
         let logo = ExpandedCardLayout.logoSize(forArt: art)
-        card.posterArtworkSize = pixels
-        card.landscapeArtworkSize = isWide ? pixels : CGSize(width: art.width * displayScale, height: art.height * displayScale)
-        card.logoArtworkSize = CGSize(width: logo.width * displayScale, height: logo.height * displayScale)
+        card.posterArtworkSize = poster
+        card.landscapeArtworkSize = isWide ? poster : RemoteImageViewModel.requestSize(for: art, scale: displayScale)
+        card.logoArtworkSize = RemoteImageViewModel.requestSize(for: logo, scale: displayScale)
     }
 }
 

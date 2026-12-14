@@ -129,7 +129,7 @@ struct MainNavigationView: View {
 
     private var searchStack: some View {
         stack(for: .search) {
-            SearchView(viewModel: navigation.search)
+            SearchView(viewModel: navigation.search, browse: navigation.searchBrowse, openGenre: navigation.open, fieldRequests: navigation.searchFieldRequests)
         }
     }
 

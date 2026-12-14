@@ -29,5 +29,6 @@ struct PortfolioCommands: Commands {
                 .keyboardShortcut("p", modifiers: [.command, .shift])
                 .disabled(navigation == nil)
         }
+        BrowsingCommands()
     }
 }

@@ -26,12 +26,17 @@ final class MainNavigationViewModel {
     var player: PlayerPresentation?
     /// Whether the player is up, from the moment Play is pressed until it has gone.
     private(set) var isPlayerUp = false
+    /// How many times Search's field has been asked to take focus: each time Search is gone to, as ⌘F
+    /// does (`show(_:)`).
+    private(set) var searchFieldRequests = 0
 
     let currentProfile: CurrentProfileViewModel
     let libraries: LibrariesViewModel
     let requests: MediaRequestsViewModel?
     let home: HomeViewModel
     let search: SearchViewModel
+    /// What Search shows before anything's typed.
+    let searchBrowse: SearchBrowseViewModel
     let discover: LibraryViewModel
     let settings: SettingsViewModel
 
@@ -55,6 +60,7 @@ final class MainNavigationViewModel {
         requests = Self.makeRequests(for: currentProfile)
         home = currentProfile.makeHomeViewModel()
         search = Self.makeSearch(for: currentProfile)
+        searchBrowse = currentProfile.makeSearchBrowseViewModel()
         discover = Self.makeDiscover(for: currentProfile)
         settings = currentProfile.makeSettingsViewModel(engine: playbackEngine)
         seerrIsAvailable = Self.seerrIsAvailable(to: currentProfile)
@@ -92,13 +98,15 @@ final class MainNavigationViewModel {
         }
     }
 
-    /// Goes to `section`, back to its top if it's showing already, as tapping a tab does.
+    /// Goes to `section`, back to its top if it's showing already, as tapping a tab does. Going to Search
+    /// puts focus in its field.
     func show(_ section: MainSection) {
         if selection == section {
             paths[section] = []
         } else {
             selection = section
         }
+        if section == .search { searchFieldRequests += 1 }
     }
 
     // MARK: Pages
@@ -120,6 +128,11 @@ final class MainNavigationViewModel {
     func open(_ person: Person, in section: MainSection) {
         currentProfile.trailers.stop()
         paths[section, default: []].append(.person(currentProfile.makePersonDetail(for: person)))
+    }
+
+    /// Opens the movies and shows in `genre`, from Search's browsing.
+    func open(_ genre: Genre) {
+        paths[.search, default: []].append(.genre(searchBrowse.makeGenreViewModel(for: genre)))
     }
 
     /// Opens a request's card and page to review, in Requests.
@@ -203,6 +216,7 @@ final class MainNavigationViewModel {
     func refresh() async {
         switch selection {
         case .home: await home.load()
+        case .search: search.refresh()
         case .library(let scope): await libraries.viewModel(for: scope).load()
         case .discover: await discover.load()
         default: break

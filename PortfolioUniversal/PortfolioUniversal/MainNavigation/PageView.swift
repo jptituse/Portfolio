@@ -11,6 +11,7 @@ struct PageView: View {
         case .request(let viewModel): RequestPageView(viewModel: viewModel)
         case .review(let viewModel): MediaRequestReviewView(viewModel: viewModel)
         case .person(let viewModel): PersonDetailPageView(viewModel: viewModel)
+        case .genre(let viewModel): LibraryView(viewModel: viewModel)
         }
     }
 }
