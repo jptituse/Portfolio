@@ -350,9 +350,22 @@ public sealed partial class TrailerStreams : IDisposable
             }
 
             streaming.Duration = plan.Duration;
+            // Read from YouTube's servers at a few points first, so bars burned into the picture can be cropped.
+            var crop = plan.Duration is { } length
+                ? await BlackBars.FindAsync(
+                    _processRunner,
+                    ffmpeg,
+                    plan.Video.Url,
+                    BlackBars.Points(TimeSpan.Zero, length, BlackBars.StreamPoints),
+                    plan.Video.Width,
+                    plan.Video.Height,
+                    BlackBars.StreamTimeout,
+                    token,
+                    inputOptions: TrailerStreamPlan.InputOptions(plan.Video)).ConfigureAwait(false)
+                : null;
             Delete(streaming.Folder);
             Directory.CreateDirectory(streaming.Folder);
-            var result = await _processRunner.RunAsync(ffmpeg, plan.FfmpegArguments(streaming.Folder), LongestTrailer, token).ConfigureAwait(false);
+            var result = await _processRunner.RunAsync(ffmpeg, plan.FfmpegArguments(streaming.Folder, crop), LongestTrailer, token).ConfigureAwait(false);
             var playlist = Read(Path.Combine(streaming.Folder, TrailerStreamPlan.PlaylistName));
             if (result.ExitCode != 0 || playlist is null || !TrailerStreamPlan.IsComplete(playlist))
             {

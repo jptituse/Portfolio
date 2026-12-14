@@ -5,6 +5,7 @@ using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Providers;
 using MediaBrowser.Model.Entities;
+using MediaBrowser.Model.Globalization;
 using MediaBrowser.Model.IO;
 
 namespace Jellyfin.Plugin.Portfolio.Trailers;
@@ -36,6 +37,11 @@ public interface ITrailerLibrary
     /// <summary>Has the server look at the item's folder again, so it finds the trailer or clip added there.</summary>
     /// <param name="itemId">The item.</param>
     void Refresh(Guid itemId);
+
+    /// <summary>The item's own folder, where its <c>trailers</c> folder is, else null for an item gone.</summary>
+    /// <param name="itemId">The movie or show.</param>
+    /// <returns>The folder.</returns>
+    string? FolderOf(Guid itemId);
 }
 
 /// <summary>The server's library, as the trailers need it.</summary>
@@ -44,16 +50,19 @@ public class TrailerLibrary : ITrailerLibrary
     private readonly ILibraryManager _libraryManager;
     private readonly IProviderManager _providerManager;
     private readonly IFileSystem _fileSystem;
+    private readonly ILocalizationManager _localization;
 
     /// <summary>Initializes a new instance of the <see cref="TrailerLibrary"/> class.</summary>
     /// <param name="libraryManager">The server's library.</param>
     /// <param name="providerManager">What refreshes items.</param>
     /// <param name="fileSystem">The server's file system.</param>
-    public TrailerLibrary(ILibraryManager libraryManager, IProviderManager providerManager, IFileSystem fileSystem)
+    /// <param name="localization">The server's languages, by which a title's original language is matched.</param>
+    public TrailerLibrary(ILibraryManager libraryManager, IProviderManager providerManager, IFileSystem fileSystem, ILocalizationManager localization)
     {
         _libraryManager = libraryManager;
         _providerManager = providerManager;
         _fileSystem = fileSystem;
+        _localization = localization;
     }
 
     /// <inheritdoc />
@@ -116,7 +125,7 @@ public class TrailerLibrary : ITrailerLibrary
         }
 
         var sounds = streams.Where(stream => stream.Type == MediaStreamType.Audio && !stream.IsExternal).ToList();
-        var sound = sounds.FirstOrDefault(stream => stream.IsDefault) ?? sounds.FirstOrDefault();
+        var sound = OriginalSound(sounds, video.GetInheritedOriginalLanguage(), _localization.FindLanguageInfo);
         var videoIndex = FfmpegIndex(streams, picture);
         var audioIndex = sound is null ? -1 : FfmpegIndex(streams, sound);
         if (videoIndex < 0)
@@ -129,13 +138,54 @@ public class TrailerLibrary : ITrailerLibrary
             TimeSpan.FromTicks(video.RunTimeTicks.Value),
             videoIndex,
             DynamicRange(picture.VideoRange, picture.BitDepth, picture.PixelFormat, picture.ColorTransfer),
-            audioIndex < 0 ? null : audioIndex);
+            audioIndex < 0 ? null : audioIndex,
+            picture.Width ?? 0,
+            picture.Height ?? 0);
     }
+
+    /// <inheritdoc />
+    public string? FolderOf(Guid itemId) => _libraryManager.GetItemById(itemId)?.ContainingFolderPath;
 
     /// <inheritdoc />
     public void Refresh(Guid itemId) =>
         // A directory service of its own, so the folder is listed afresh rather than from the server's cache.
         _providerManager.QueueRefresh(itemId, new MetadataRefreshOptions(new DirectoryService(_fileSystem)), RefreshPriority.Low);
+
+    /// <summary>
+    /// The sound a clip has: in the title's original language (the owner's call), as the file marks a track
+    /// original (Matroska's flag), else the track in <paramref name="originalLanguage"/>, the default one among
+    /// several; else the file's default, else its first.
+    /// </summary>
+    /// <param name="sounds">The file's own tracks of sound, in Jellyfin's order.</param>
+    /// <param name="originalLanguage">The title's original language, as its metadata has it: TMDb's two-letter
+    /// code, or OMDb's name for it.</param>
+    /// <param name="findLanguage">The server's language for a code or name, with its other codes and names.</param>
+    /// <returns>The track, else null for a file without sound.</returns>
+    internal static MediaStream? OriginalSound(IReadOnlyList<MediaStream> sounds, string? originalLanguage, Func<string, CultureDto?> findLanguage)
+    {
+        if (sounds.FirstOrDefault(stream => stream.IsOriginal) is { } marked)
+        {
+            return marked;
+        }
+
+        if (!string.IsNullOrWhiteSpace(originalLanguage))
+        {
+            // Tracks are named by ISO 639-2 codes ("eng", "fre"), and the title's language by another code or name.
+            var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { originalLanguage };
+            if (findLanguage(originalLanguage) is { } culture)
+            {
+                names.UnionWith([culture.Name, culture.DisplayName, culture.TwoLetterISOLanguageName, .. culture.ThreeLetterISOLanguageNames]);
+            }
+
+            var original = sounds.Where(stream => stream.Language is { } language && names.Contains(language)).ToList();
+            if ((original.FirstOrDefault(stream => stream.IsDefault) ?? original.FirstOrDefault()) is { } inLanguage)
+            {
+                return inLanguage;
+            }
+        }
+
+        return sounds.FirstOrDefault(stream => stream.IsDefault) ?? sounds.FirstOrDefault();
+    }
 
     /// <summary>
     /// A stream's number as ffmpeg numbers the file's own, as Jellyfin's <c>EncodingHelper.FindIndex</c> finds

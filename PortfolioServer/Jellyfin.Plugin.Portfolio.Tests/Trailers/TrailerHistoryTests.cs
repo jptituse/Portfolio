@@ -43,6 +43,38 @@ public sealed class TrailerHistoryTests : IDisposable
     }
 
     [Fact]
+    public void ReadsATrailerDownloadedBeforeConversionsAsOneToConvert()
+    {
+        var item = Guid.NewGuid();
+        Directory.CreateDirectory(Path.GetDirectoryName(HistoryPath)!);
+        // As the plugin wrote it before it converted trailers.
+        File.WriteAllText(HistoryPath, $$$"""
+            {"Trailers": {"{{{item}}}": {"Url": "https://youtu.be/abc", "Outcome": "Downloaded", "At": "2026-12-13T04:00:00+00:00"}}, "Clips": {}}
+            """);
+
+        var history = TrailerHistory.Load(HistoryPath);
+
+        Assert.Equal([item], history.DownloadsToConvert());
+        history.RecordConversion(item, TrailerConversionOutcome.Converted);
+        Assert.Empty(TrailerHistory.Load(HistoryPath).DownloadsToConvert());
+        Assert.Equal(TrailerConversionOutcome.Converted, TrailerHistory.Load(HistoryPath).ConversionOf(item));
+        Assert.True(TrailerHistory.Load(HistoryPath).IsSettled(item, "https://youtu.be/abc"));
+    }
+
+    [Fact]
+    public void ADownloadAgainIsLookedAtAfresh()
+    {
+        var item = Guid.NewGuid();
+        var history = TrailerHistory.Load(HistoryPath);
+        history.Record(item, "https://youtu.be/old", TrailerOutcome.Downloaded, Now);
+        history.RecordConversion(item, TrailerConversionOutcome.Kept);
+
+        history.Record(item, "https://youtu.be/new", TrailerOutcome.Downloaded, Now);
+
+        Assert.Equal([item], history.DownloadsToConvert());
+    }
+
+    [Fact]
     public void StartsOverFromAFileItCantRead()
     {
         Directory.CreateDirectory(Path.GetDirectoryName(HistoryPath)!);

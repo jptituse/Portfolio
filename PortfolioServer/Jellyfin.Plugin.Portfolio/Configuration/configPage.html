@@ -23,7 +23,10 @@
                             Each night and after each library scan, downloads the trailer of each movie and show that has none,
                             from YouTube with yt-dlp, into a trailers folder in its own folder, where Jellyfin finds it as a
                             local trailer. Jellyfin needs to be able to write to your media folders. Movies that share a folder
-                            with others are skipped, since Jellyfin finds local trailers only in a movie's own folder.
+                            with others are skipped, since Jellyfin finds local trailers only in a movie's own folder. Trailers
+                            YouTube offers only as VP9 or AV1, as its 4K ones are, are made H.264 at their size with Jellyfin's
+                            ffmpeg, so an Apple TV plays them in hardware, and black bars in the picture are cropped away; that
+                            takes a few minutes of the server's processor each.
                         </div>
                     </div>
                     <div class="checkboxContainer">
@@ -46,8 +49,8 @@
                         <div class="fieldDescription checkboxFieldDescription">
                             A movie or show with no trailer on YouTube, or one YouTube won't give, gets a two-minute clip of
                             itself, from a quarter of the way into the movie or the show's first episode, in a clips folder in
-                            its own folder. It's taken away once a trailer is downloaded. Made with Jellyfin's ffmpeg, as
-                            Jellyfin's transcodes are, which takes a few minutes each for 4K.
+                            its own folder, without the movie's black bars. It's taken away once a trailer is downloaded. Made
+                            with Jellyfin's ffmpeg, as Jellyfin's transcodes are, which takes a few minutes each for 4K.
                         </div>
                     </div>
                     <div class="checkboxContainer checkboxContainer-withDescription">
@@ -57,7 +60,8 @@
                         </label>
                         <div class="fieldDescription checkboxFieldDescription">
                             Portfolio can play the trailer of a movie or show that isn't on this server, from YouTube,
-                            through the server: it's kept in the server's cache for a week after it was last watched. At
+                            through the server: it's kept in the server's cache for a week after it was last watched, and
+                            one with black bars in its picture is encoded without them as it streams. At
                             most 100 trailers are looked up an hour, and none for an hour after YouTube turns the server
                             away, which pauses the downloads above too.
                         </div>

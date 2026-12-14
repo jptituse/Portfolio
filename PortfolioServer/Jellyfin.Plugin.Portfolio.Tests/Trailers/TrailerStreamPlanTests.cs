@@ -55,6 +55,25 @@ public class TrailerStreamPlanTests
     }
 
     [Fact]
+    public void ReadsThePicturesSize()
+    {
+        var plan = TrailerStreamPlan.Parse(YtDlpJson.Separate(width: 1920, height: 1080))!;
+
+        Assert.Equal((1920, 1080), (plan.Video.Width, plan.Video.Height));
+        Assert.Equal((0, 0), (plan.Audio!.Width, plan.Audio.Height));
+    }
+
+    [Fact]
+    public void EncodesH264WithBlackBarsCroppedToWhatsBetweenThem()
+    {
+        var arguments = TrailerStreamPlan.Parse(YtDlpJson.Separate())!.FfmpegArguments("/cache/abcdefghijk", new PictureCrop(1920, 804, 0, 138));
+
+        Assert.Equal("libx264", After(arguments, "-c:v"));
+        Assert.Equal($"crop=1920:804:0:138,{Clips.Scale},format=yuv420p", After(arguments, "-vf"));
+        Assert.Equal("copy", After(arguments, "-c:a"));
+    }
+
+    [Fact]
     public void EncodesAnythingElse()
     {
         var arguments = TrailerStreamPlan.Parse(YtDlpJson.Separate(vcodec: "vp09.00.40.08", acodec: "opus"))!.FfmpegArguments("/cache/abcdefghijk");
@@ -180,10 +199,10 @@ public class TrailerStreamPlanTests
 /// <summary>What yt-dlp's <c>--dump-json</c> prints, cut down to what the plugin reads.</summary>
 internal static class YtDlpJson
 {
-    public static string Separate(string vcodec = "avc1.640028", string acodec = "mp4a.40.2", double duration = 150.5) =>
+    public static string Separate(string vcodec = "avc1.640028", string acodec = "mp4a.40.2", double duration = 150.5, int width = 0, int height = 0) =>
         $$$"""
         {"id":"abcdefghijk","duration":{{{duration.ToString(System.Globalization.CultureInfo.InvariantCulture)}}},"requested_formats":[
-          {"format_id":"137","url":"https://rr1.googlevideo.com/videoplayback?itag=137","protocol":"https","vcodec":"{{{vcodec}}}","acodec":"none",
+          {"format_id":"137","url":"https://rr1.googlevideo.com/videoplayback?itag=137","protocol":"https","vcodec":"{{{vcodec}}}","acodec":"none",{{{(width > 0 ? $"\"width\":{width},\"height\":{height}," : string.Empty)}}}
            "http_headers":{"User-Agent":"Mozilla/5.0 (test)","Accept-Language":"en-us,en;q=0.5"}},
           {"format_id":"140","url":"https://rr1.googlevideo.com/videoplayback?itag=140","protocol":"https","vcodec":"none","acodec":"{{{acodec}}}",
            "http_headers":{"User-Agent":"Mozilla/5.0 (test)","Accept-Language":"en-us,en;q=0.5"}

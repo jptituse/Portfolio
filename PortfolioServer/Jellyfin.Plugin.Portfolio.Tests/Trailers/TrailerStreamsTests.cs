@@ -47,6 +47,50 @@ public sealed class TrailerStreamsTests : IDisposable
     }
 
     [Fact]
+    public async Task CropsTheBlackBarsOfAStreamedTrailer()
+    {
+        _tools.PictureSize = (1920, 1080);
+        _tools.CropLog = FakeTools.CropLog(1920, 1080, top: 138);
+
+        await StreamAsync(Streams(), Dune);
+
+        var stream = _tools.Streams.Single().ToList();
+        Assert.Equal("libx264", stream[stream.IndexOf("-c:v") + 1]);
+        Assert.StartsWith("crop=1920:804:0:138,", stream[stream.IndexOf("-vf") + 1], StringComparison.Ordinal);
+        // Read at five points, each from YouTube's servers as yt-dlp said, its headers and all.
+        var detection = _tools.Detections.Single().ToList();
+        Assert.Equal(5, detection.Count(argument => argument == "-i"));
+        Assert.Equal("15.05", detection[detection.IndexOf("-ss") + 1]);
+        Assert.Equal("https://rr1.googlevideo.com/videoplayback?itag=137", detection[detection.IndexOf("-i") + 1]);
+        Assert.Equal("Mozilla/5.0 (test)", detection[detection.IndexOf("-user_agent") + 1]);
+    }
+
+    [Fact]
+    public async Task KeepsH264WithoutBarsAsItIs()
+    {
+        _tools.PictureSize = (1920, 1080);
+        _tools.CropLog = FakeTools.CropLog(1920, 1080, top: 0);
+
+        await StreamAsync(Streams(), Dune);
+
+        var stream = _tools.Streams.Single().ToList();
+        Assert.Equal("copy", stream[stream.IndexOf("-c:v") + 1]);
+        Assert.Single(_tools.Detections);
+    }
+
+    [Fact]
+    public async Task StreamsWithItsBarsWhenTheyCantBeFoundInTime()
+    {
+        _tools.PictureSize = (1920, 1080);
+        _tools.DetectionFails = true;
+
+        await StreamAsync(Streams(), Dune);
+
+        var stream = _tools.Streams.Single().ToList();
+        Assert.Equal("copy", stream[stream.IndexOf("-c:v") + 1]);
+    }
+
+    [Fact]
     public async Task PlaysBeforeItsAllThere()
     {
         _tools.Hold(Dune);
@@ -281,7 +325,7 @@ public sealed class TrailerStreamsTests : IDisposable
         var arguments = YtDlp.LookupArguments(Dune, "/work", "/tools/deno").ToList();
 
         Assert.Equal("bv*[height<=1080][format_id!$=-sr]+ba/b[height<=1080]/bv*+ba/b", arguments[arguments.IndexOf("--format") + 1]);
-        Assert.Equal("res:1080,vcodec:h264,acodec:aac", arguments[arguments.IndexOf("--format-sort") + 1]);
+        Assert.Equal("lang,res:1080,vcodec:h264,acodec:aac", arguments[arguments.IndexOf("--format-sort") + 1]);
     }
 
     [Theory]
@@ -355,6 +399,21 @@ internal sealed class FakeStreamTools : IProcessRunner
 
     public List<string> Streamed { get; } = [];
 
+    /// <summary>Gets or sets the size yt-dlp says each picture is, else none, when no bars are looked for.</summary>
+    public (int Width, int Height)? PictureSize { get; set; }
+
+    /// <summary>Gets or sets what cropdetect logs for every trailer.</summary>
+    public string CropLog { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets a value indicating whether looking for bars fails.</summary>
+    public bool DetectionFails { get; set; }
+
+    /// <summary>Gets each run of ffmpeg's arguments that looked for black bars.</summary>
+    public List<IReadOnlyList<string>> Detections { get; } = [];
+
+    /// <summary>Gets each run of ffmpeg's arguments that streamed a trailer.</summary>
+    public List<IReadOnlyList<string>> Streams { get; } = [];
+
     public void Fail(string videoId, string error) => _errors[videoId] = error;
 
     public void FailToStream(string videoId) => _failing.Add(videoId);
@@ -397,13 +456,25 @@ internal sealed class FakeStreamTools : IProcessRunner
             }
 
             var duration = _lengths.TryGetValue(videoId, out var length) ? length.TotalSeconds : 150.5;
-            return new ProcessResult(0, YtDlpJson.Separate(duration: duration).Replace("abcdefghijk", videoId, StringComparison.Ordinal), string.Empty);
+            var json = YtDlpJson.Separate(duration: duration, width: PictureSize?.Width ?? 0, height: PictureSize?.Height ?? 0);
+            return new ProcessResult(0, json.Replace("abcdefghijk", videoId, StringComparison.Ordinal), string.Empty);
+        }
+
+        if (BlackBars.IsDetection(arguments))
+        {
+            lock (_lock)
+            {
+                Detections.Add(arguments);
+            }
+
+            return DetectionFails ? new ProcessResult(-1, string.Empty, "Stopped after 00:00:20.") : new ProcessResult(0, string.Empty, CropLog);
         }
 
         var folder = Path.GetDirectoryName(arguments[^1])!;
         var id = Path.GetFileName(folder);
         lock (_lock)
         {
+            Streams.Add(arguments);
             Streamed.Add(id);
             _streaming.Add(id);
         }

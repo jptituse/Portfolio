@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.Extensions.Logging;
 
 namespace Jellyfin.Plugin.Portfolio.Trailers;
@@ -12,6 +13,8 @@ namespace Jellyfin.Plugin.Portfolio.Trailers;
 /// <param name="ToneMapping">How the server tone-maps HDR, else null where its ffmpeg can't in software.</param>
 /// <param name="WorkFolder">Where yt-dlp and ffmpeg keep what they're still working on.</param>
 /// <param name="HistoryPath">The file of what became of each item's trailer and clip.</param>
+/// <param name="FfprobePath">The server's ffprobe, which says a downloaded trailer's codec, else null,
+/// when nothing is converted (<see cref="TrailerConversion"/>).</param>
 public sealed record TrailerRun(
     bool Movies,
     bool Shows,
@@ -21,21 +24,24 @@ public sealed record TrailerRun(
     string? FfmpegPath,
     ToneMapping? ToneMapping,
     string WorkFolder,
-    string HistoryPath);
+    string HistoryPath,
+    string? FfprobePath = null);
 
 /// <summary>What a run did.</summary>
 /// <param name="Downloaded">How many trailers it downloaded.</param>
 /// <param name="Clipped">How many clips it made.</param>
 /// <param name="Unavailable">How many trailers YouTube won't give.</param>
 /// <param name="Failed">How many trailers and clips failed: trailers to try again next run, clips once their file changes.</param>
-/// <param name="WasBlocked">Whether YouTube turned the server away, which ended the run.</param>
-public sealed record TrailerRunSummary(int Downloaded, int Clipped, int Unavailable, int Failed, bool WasBlocked);
+/// <param name="WasBlocked">Whether YouTube turned the server away, which ended the run's downloads.</param>
+/// <param name="Converted">How many downloaded trailers it made H.264.</param>
+public sealed record TrailerRunSummary(int Downloaded, int Clipped, int Unavailable, int Failed, bool WasBlocked, int Converted = 0);
 
 /// <summary>
 /// Downloads the trailers of movies and shows that have none of their own into a <c>trailers</c> folder in
 /// each one's folder, where the server finds them as local trailers, so apps play them as any file. One
 /// with no trailer on YouTube, or one YouTube won't give, gets a clip of itself instead (<see cref="Clips"/>),
-/// until a trailer comes.
+/// until a trailer comes. A trailer downloaded in another codec than H.264 is made H.264 (<see
+/// cref="TrailerConversion"/>), as it's downloaded, and those downloaded before once a run can.
 /// </summary>
 public class TrailerDownloader
 {
@@ -70,7 +76,8 @@ public class TrailerDownloader
 
     /// <summary>
     /// Downloads a trailer for each movie and show that has none of its own, else makes a clip of it, one at
-    /// a time, skipping what's been done before, and stopping if YouTube turns the server away.
+    /// a time, skipping what's been done before, and stopping if YouTube turns the server away; then makes
+    /// H.264 of the trailers downloaded before that aren't yet.
     /// </summary>
     /// <param name="run">What the run needs.</param>
     /// <param name="progress">How far through the items it is, out of 100.</param>
@@ -81,11 +88,15 @@ public class TrailerDownloader
         var candidates = _library.ItemsWithoutTrailers(run.Movies, run.Shows);
         var libraryFolders = _library.LibraryFolders().Select(Normalized).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var history = TrailerHistory.Load(run.HistoryPath);
-        int downloaded = 0, clipped = 0, unavailable = 0, failed = 0;
+        // Downloaded before, as it came, such as before the server converted them; neither asks YouTube.
+        IReadOnlyList<Guid> earlier = run.FfprobePath is not null && run.FfmpegPath is not null ? history.DownloadsToConvert() : [];
+        var total = Math.Max(1, candidates.Count + earlier.Count);
+        int downloaded = 0, clipped = 0, unavailable = 0, failed = 0, converted = 0;
+        var blocked = false;
         for (var index = 0; index < candidates.Count; index++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            progress.Report(100.0 * index / candidates.Count);
+            progress.Report(100.0 * index / total);
             var item = candidates[index];
 
             // Never in a library's own folder, where every item would take it as its own.
@@ -111,8 +122,8 @@ public class TrailerDownloader
                 if (_youTube.IsBlocked)
                 {
                     _logger.LogWarning("YouTube turned the server away lately, so trailers wait until the next run");
-                    progress.Report(100);
-                    return new TrailerRunSummary(downloaded, clipped, unavailable, failed, WasBlocked: true);
+                    blocked = true;
+                    break;
                 }
 
                 switch (await DownloadAsync(item, trailer, trailersFolder, run, cancellationToken).ConfigureAwait(false))
@@ -121,6 +132,17 @@ public class TrailerDownloader
                         downloaded++;
                         history.Record(item.Id, trailer.Url, TrailerOutcome.Downloaded, _timeProvider.GetUtcNow());
                         RemoveClip(item, history);
+                        // Before the server first looks at it, so it never lists it as it came.
+                        switch (await ConvertAsync(item.Id, item.Name, item.Folder, run, history, cancellationToken).ConfigureAwait(false))
+                        {
+                            case true:
+                                converted++;
+                                break;
+                            case false:
+                                failed++;
+                                break;
+                        }
+
                         _library.Refresh(item.Id);
                         continue;
                     case DownloadFailure.Unavailable:
@@ -130,12 +152,17 @@ public class TrailerDownloader
                     case DownloadFailure.Blocked:
                         _youTube.Blocked();
                         _logger.LogWarning("YouTube is turning the server away, so trailers wait until the next run");
-                        progress.Report(100);
-                        return new TrailerRunSummary(downloaded, clipped, unavailable, failed, WasBlocked: true);
+                        blocked = true;
+                        break;
                     case DownloadFailure.Failed:
                         // Not a clip yet: the trailer may download next run.
                         failed++;
                         continue;
+                }
+
+                if (blocked)
+                {
+                    break;
                 }
             }
             else if (trailer is not null && history.OutcomeOf(item.Id) is not TrailerOutcome.Unavailable)
@@ -160,8 +187,124 @@ public class TrailerDownloader
             }
         }
 
+        for (var index = 0; index < earlier.Count; index++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            progress.Report(100.0 * (candidates.Count + index) / total);
+            var itemId = earlier[index];
+            // Unless the run has settled it since.
+            if (history.OutcomeOf(itemId) is not TrailerOutcome.Downloaded
+                || history.ConversionOf(itemId) is not null
+                || _library.FolderOf(itemId) is not { } folder)
+            {
+                continue;
+            }
+
+            switch (await ConvertAsync(itemId, Path.GetFileName(folder), folder, run, history, cancellationToken).ConfigureAwait(false))
+            {
+                case true:
+                    converted++;
+                    _library.Refresh(itemId);
+                    break;
+                case false:
+                    failed++;
+                    break;
+            }
+        }
+
         progress.Report(100);
-        return new TrailerRunSummary(downloaded, clipped, unavailable, failed, WasBlocked: false);
+        return new TrailerRunSummary(downloaded, clipped, unavailable, failed, blocked, converted);
+    }
+
+    /// <summary>
+    /// Makes the trailer downloaded into the item's <c>trailers</c> folder H.264 where it isn't, in its place
+    /// (<see cref="TrailerConversion"/>), noting what became of it, so it's looked at once.
+    /// </summary>
+    /// <returns>Whether it was made H.264, else null where nothing was to be done, or can't be yet.</returns>
+    private async Task<bool?> ConvertAsync(Guid itemId, string name, string folder, TrailerRun run, TrailerHistory history, CancellationToken cancellationToken)
+    {
+        if (run.FfprobePath is not { } ffprobe || run.FfmpegPath is not { } ffmpeg || DownloadedTrailer(folder) is not { } trailer)
+        {
+            // Gone, such as deleted by someone: looked for again next run, which costs a folder's listing.
+            return null;
+        }
+
+        var probed = await _processRunner.RunAsync(ffprobe, TrailerConversion.ProbeArguments(trailer), TrailerConversion.ProbeTimeout, cancellationToken).ConfigureAwait(false);
+        if (probed.ExitCode != 0 || TrailerConversion.Probe(probed.Output) is not { } streams)
+        {
+            _logger.LogWarning("Couldn't read {Item}'s trailer {File}, so it's left as it came: {Error}", name, trailer, probed.Error.Trim());
+            history.RecordConversion(itemId, TrailerConversionOutcome.Failed);
+            return false;
+        }
+
+        var crop = streams.IsKeptAnyway
+            ? null
+            : await BlackBars.FindAsync(
+                _processRunner,
+                ffmpeg,
+                trailer,
+                BlackBars.Points(TimeSpan.Zero, streams.Duration ?? TimeSpan.Zero, BlackBars.FilePoints),
+                streams.Width,
+                streams.Height,
+                BlackBars.Timeout,
+                cancellationToken).ConfigureAwait(false);
+        if (streams.IsKept(crop))
+        {
+            history.RecordConversion(itemId, TrailerConversionOutcome.Kept);
+            return null;
+        }
+
+        Directory.CreateDirectory(run.WorkFolder);
+        var temporary = Path.Combine(run.WorkFolder, $"trailer-{itemId:N}.mp4");
+        var destination = Path.Combine(folder, "trailers", YtDlp.TrailerName + ".mp4");
+        try
+        {
+            var result = await _processRunner.RunAsync(ffmpeg, TrailerConversion.Arguments(trailer, temporary, streams, crop), TrailerConversion.Timeout, cancellationToken).ConfigureAwait(false);
+            if (result.ExitCode != 0 || !File.Exists(temporary) || new FileInfo(temporary).Length == 0)
+            {
+                _logger.LogWarning("Couldn't make H.264 of {Item}'s {Codec} trailer {File}, so it's left as it came: {Error}", name, streams.Video, trailer, result.Error.Trim());
+                history.RecordConversion(itemId, TrailerConversionOutcome.Failed);
+                return false;
+            }
+
+            File.Move(temporary, destination, overwrite: true);
+            if (!string.Equals(trailer, destination, StringComparison.Ordinal))
+            {
+                File.Delete(trailer);
+            }
+
+            history.RecordConversion(itemId, TrailerConversionOutcome.Converted);
+            _logger.LogInformation(
+                "Made H.264 of {Item}'s {Codec} trailer at {File}, {Size}",
+                name,
+                streams.Video,
+                destination,
+                crop is null ? "as it came" : $"cropped to {crop.Width}x{crop.Height} between its black bars");
+            return true;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            // Such as a file the server is reading: tried again next run.
+            _logger.LogWarning(exception, "Couldn't put {Item}'s H.264 trailer at {File}", name, destination);
+            return false;
+        }
+        finally
+        {
+            File.Delete(temporary);
+        }
+    }
+
+    /// <summary>The trailer downloaded into an item's <c>trailers</c> folder, by its name, else null.</summary>
+    private static string? DownloadedTrailer(string folder)
+    {
+        var trailers = Path.Combine(folder, "trailers");
+        return Directory.Exists(trailers)
+            ? Directory.EnumerateFiles(trailers)
+                .Where(file => _videoExtensions.Contains(Path.GetExtension(file))
+                    && string.Equals(Path.GetFileNameWithoutExtension(file), YtDlp.TrailerName, StringComparison.Ordinal))
+                .Order(StringComparer.Ordinal)
+                .FirstOrDefault()
+            : null;
     }
 
     /// <returns>Null once the trailer's in its folder, else why it isn't.</returns>
@@ -208,7 +351,10 @@ public class TrailerDownloader
     private async Task<bool?> ClipAsync(TrailerCandidate item, string ffmpeg, TrailerRun run, TrailerHistory history, CancellationToken cancellationToken)
     {
         var previous = history.ClipOf(item.Id);
-        if (previous is { WasMade: true })
+        var destination = Path.Combine(item.Folder, Clips.FolderName, Clips.FileName);
+        // Made before the plugin cropped black bars, and still there: made again without them, if it has any.
+        var remakes = previous is { WasMade: true, LooksForBars: false } && previous.Path == destination && File.Exists(destination);
+        if (previous is { WasMade: true } && !remakes)
         {
             // Made before, and perhaps deleted since.
             return null;
@@ -220,7 +366,7 @@ public class TrailerDownloader
             return null;
         }
 
-        if (previous is not null && previous.Source == source.Path)
+        if (!remakes && previous is not null && previous.Source == source.Path)
         {
             // ffmpeg couldn't, and the file's the same.
             return null;
@@ -232,10 +378,27 @@ public class TrailerDownloader
             return null;
         }
 
-        var destination = Path.Combine(item.Folder, Clips.FolderName, Clips.FileName);
-        if (File.Exists(destination))
+        if (!remakes && File.Exists(destination))
         {
             _logger.LogInformation("{Item} has a clip of someone else's at {Path}, so it's left as it is", item.Name, destination);
+            return null;
+        }
+
+        var (start, length) = Clips.Span(source.Runtime)!.Value;
+        var crop = await BlackBars.FindAsync(
+            _processRunner,
+            ffmpeg,
+            source.Path,
+            BlackBars.Points(start, length, BlackBars.FilePoints),
+            source.Width,
+            source.Height,
+            BlackBars.Timeout,
+            cancellationToken,
+            source.VideoStream.ToString(CultureInfo.InvariantCulture)).ConfigureAwait(false);
+        if (remakes && crop is null)
+        {
+            // It has none.
+            history.RecordClip(item.Id, previous! with { LooksForBars = true });
             return null;
         }
 
@@ -243,18 +406,23 @@ public class TrailerDownloader
         var temporary = Path.Combine(run.WorkFolder, $"clip-{item.Id:N}.mp4");
         try
         {
-            var result = await _processRunner.RunAsync(ffmpeg, Clips.Arguments(source, temporary, run.ToneMapping), Clips.Timeout, cancellationToken).ConfigureAwait(false);
+            var result = await _processRunner.RunAsync(ffmpeg, Clips.Arguments(source, temporary, run.ToneMapping, crop), Clips.Timeout, cancellationToken).ConfigureAwait(false);
             if (result.ExitCode != 0 || !File.Exists(temporary) || new FileInfo(temporary).Length == 0)
             {
                 _logger.LogWarning("Couldn't make a clip of {Item} from {Source}: {Error}", item.Name, source.Path, result.Error.Trim());
-                history.RecordClip(item.Id, new ClipRecord(source.Path, null, _timeProvider.GetUtcNow()));
+                // One made before stays as it is, bars and all.
+                history.RecordClip(item.Id, remakes ? previous! with { LooksForBars = true } : new ClipRecord(source.Path, null, _timeProvider.GetUtcNow(), LooksForBars: true));
                 return false;
             }
 
             Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-            File.Move(temporary, destination);
-            history.RecordClip(item.Id, new ClipRecord(source.Path, destination, _timeProvider.GetUtcNow()));
-            _logger.LogInformation("Made a clip of {Item} at {Path}", item.Name, destination);
+            File.Move(temporary, destination, overwrite: remakes);
+            history.RecordClip(item.Id, new ClipRecord(source.Path, destination, _timeProvider.GetUtcNow(), LooksForBars: true));
+            _logger.LogInformation(
+                "Made a clip of {Item} at {Path}, {Size}",
+                item.Name,
+                destination,
+                crop is null ? "as its source is" : $"cropped to {crop.Width}x{crop.Height} between its black bars");
             return true;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)

@@ -206,6 +206,92 @@ public sealed class TrailerClipTests : IDisposable
     }
 
     [Fact]
+    public async Task CropsTheBlackBarsOfTheMovie()
+    {
+        var dune = Movie("Dune (2021)", width: 3840, height: 2160);
+        _tools.HasBars(Source(dune), 3840, 2160, top: 276);
+
+        await RunAsync();
+
+        var clip = _tools.Clips.Single().ToList();
+        Assert.StartsWith("crop=3840:1608:0:276,scale=", clip[clip.IndexOf("-vf") + 1], StringComparison.Ordinal);
+        // Read through the clip's two minutes from a quarter of the way in, in the picture the clip is made of.
+        var detection = _tools.Detections.Single().ToList();
+        Assert.Equal("1806.667", detection[detection.IndexOf("-ss") + 1]);
+        Assert.Equal("0:0", detection[detection.IndexOf("-map") + 1]);
+    }
+
+    [Fact]
+    public async Task CropsTheBarsBeforeToneMapping()
+    {
+        var dune = Movie("Dune (2021)", dynamicRange: ClipDynamicRange.Pq, width: 3840, height: 2160);
+        _tools.HasBars(Source(dune), 3840, 2160, top: 276);
+
+        await RunAsync(toneMapping: ToneMapping.Default);
+
+        var clip = _tools.Clips.Single().ToList();
+        Assert.StartsWith("crop=3840:1608:0:276,setparams=", clip[clip.IndexOf("-vf") + 1], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task MakesAClipMadeBeforeBarsWereCroppedAgainWithoutThem()
+    {
+        var dune = Movie("Dune (2021)", width: 1920, height: 1080);
+        MadeBefore(dune);
+        _tools.HasBars(Source(dune), 1920, 1080, top: 138);
+
+        var summary = await RunAsync();
+        await RunAsync();
+
+        Assert.Equal($"a clip of {Source(dune)}", File.ReadAllText(ClipPath(dune)));
+        Assert.StartsWith("crop=1920:804:0:138,", _tools.Clips.Single()[_tools.Clips.Single().ToList().IndexOf("-vf") + 1], StringComparison.Ordinal);
+        Assert.Equal(1, summary.Clipped);
+        Assert.Equal([dune.Id], _library.Refreshed);
+    }
+
+    [Fact]
+    public async Task LeavesAClipMadeBeforeAsItIsWithoutBars()
+    {
+        var dune = Movie("Dune (2021)", width: 1920, height: 1080);
+        MadeBefore(dune);
+
+        await RunAsync();
+        await RunAsync();
+
+        Assert.Equal("made before", File.ReadAllText(ClipPath(dune)));
+        Assert.Empty(_tools.Clips);
+        Assert.Single(_tools.Detections);
+    }
+
+    [Fact]
+    public async Task KeepsAClipMadeBeforeThatFfmpegCantMakeAgain()
+    {
+        var dune = Movie("Dune (2021)", width: 1920, height: 1080);
+        MadeBefore(dune);
+        _tools.HasBars(Source(dune), 1920, 1080, top: 138);
+        _tools.CantConvertClips = true;
+
+        await RunAsync();
+        await RunAsync();
+
+        Assert.Equal("made before", File.ReadAllText(ClipPath(dune)));
+        Assert.Single(_tools.Clips);
+    }
+
+    [Fact]
+    public async Task LeavesAClipMadeBeforeAndDeletedSinceDeleted()
+    {
+        var dune = Movie("Dune (2021)", width: 1920, height: 1080);
+        MadeBefore(dune);
+        File.Delete(ClipPath(dune));
+
+        await RunAsync();
+
+        Assert.Empty(_tools.Detections);
+        Assert.False(File.Exists(ClipPath(dune)));
+    }
+
+    [Fact]
     public async Task LeavesNothingHalfMadeBehind()
     {
         var dune = Movie("Dune (2021)");
@@ -217,7 +303,17 @@ public sealed class TrailerClipTests : IDisposable
         Assert.False(Directory.Exists(Path.Combine(dune.Folder, Clips.FolderName)));
     }
 
-    private TrailerCandidate Movie(string name, string? trailer = null, ClipDynamicRange dynamicRange = ClipDynamicRange.Sdr)
+    // A clip as the plugin made it before it cropped black bars, in its history as it wrote it then.
+    private void MadeBefore(TrailerCandidate item)
+    {
+        File.WriteAllText(Path.Combine(Directory.CreateDirectory(Path.Combine(item.Folder, Clips.FolderName)).FullName, Clips.FileName), "made before");
+        var history = Path.Combine(_folder.Path, "data", "trailers.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(history)!);
+        var record = System.Text.Json.JsonSerializer.Serialize(new { Source = Source(item), Path = ClipPath(item), At = "2026-12-12T04:00:00+00:00" });
+        File.WriteAllText(history, $$$"""{"Trailers": {}, "Clips": {"{{{item.Id}}}": {{{record}}}}}""");
+    }
+
+    private TrailerCandidate Movie(string name, string? trailer = null, ClipDynamicRange dynamicRange = ClipDynamicRange.Sdr, int width = 0, int height = 0)
     {
         var movie = new TrailerCandidate(
             Guid.NewGuid(),
@@ -225,7 +321,7 @@ public sealed class TrailerClipTests : IDisposable
             _folder.Folder("media", "Movies", name),
             trailer is null ? [] : [new RemoteTrailer(trailer, "Trailer")]);
         _library.Movies.Add(movie);
-        _library.ClipSources[movie.Id] = new ClipSource($"/media/Movies/{name}/{name}.mkv", Runtime, 0, dynamicRange, 1);
+        _library.ClipSources[movie.Id] = new ClipSource($"/media/Movies/{name}/{name}.mkv", Runtime, 0, dynamicRange, 1, width, height);
         return movie;
     }
 
