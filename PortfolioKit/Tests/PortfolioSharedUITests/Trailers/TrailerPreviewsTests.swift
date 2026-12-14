@@ -31,6 +31,7 @@ struct TrailerPreviewsTests {
                     return source
                 },
                 isMuted: { [unowned self] in isMuted },
+                setMuted: { [unowned self] in isMuted = $0 },
                 makeEngine: { [unowned self] in
                     enginesMade += 1
                     return engine
@@ -67,6 +68,36 @@ struct TrailerPreviewsTests {
     @Test func playsWithoutSoundWhilePreviewsAreMuted() async {
         let setup = Setup(source: source)
         setup.isMuted = true
+        let card = MediaCardViewModel(item: arrival)
+
+        setup.trailers.play(in: card)
+        await waitUntil { card.showsTrailer }
+
+        #expect(setup.engine.volume == 0)
+    }
+
+    @Test func mutingChangesTheTrailerPlayingAtOnceAndIsSaved() async {
+        let setup = Setup(source: source)
+        let card = MediaCardViewModel(item: arrival)
+        setup.trailers.play(in: card)
+        await waitUntil { card.showsTrailer }
+
+        setup.trailers.setMuted(true)
+
+        #expect(setup.engine.volume == 0)
+        #expect(setup.isMuted)
+        #expect(setup.trailers.isMuted)
+
+        setup.trailers.setMuted(false)
+
+        #expect(setup.engine.volume == TrailerPreviews.Metrics.volume)
+        #expect(!setup.isMuted)
+        #expect(!setup.trailers.isMuted)
+    }
+
+    @Test func aTrailerPlayingNextFollowsTheMuteButton() async {
+        let setup = Setup(source: source)
+        setup.trailers.setMuted(true)
         let card = MediaCardViewModel(item: arrival)
 
         setup.trailers.play(in: card)

@@ -67,7 +67,8 @@ public final class CurrentProfileViewModel {
         let trailerSources = TrailerSources(client: client, sessionManager: sessionManager, movieRequests: movieRequests)
         trailers = TrailerPreviews(
             findSource: { try await trailerSources.source(for: $0) },
-            isMuted: { devicePreferences.mutesPreviews }
+            isMuted: { devicePreferences.mutesPreviews },
+            setMuted: { devicePreferences.mutesPreviews = $0 }
         )
         remoteControl = RemoteControlViewModel(
             sessionManager: sessionManager,

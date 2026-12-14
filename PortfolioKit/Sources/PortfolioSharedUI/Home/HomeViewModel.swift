@@ -28,6 +28,9 @@ public final class HomeViewModel {
     /// collection or playlist chosen.
     // FIXME: Choose these with the recommendations (#30), rather than just the newest.
     public private(set) var bannerItems: [MediaItem] = []
+    /// What the banner's items are, for a title over them: "Recently Added", or the name of the
+    /// collection or playlist chosen, as they loaded.
+    public private(set) var bannerTitle = HomeViewModel.bannerTitle(for: .recentlyAdded)
     /// The rows under the banner: Continue Watching, then Tailored for You, the Top 10s and the server's
     /// recommendations, then the latest of each library, as many as have loaded. Empty until they've
     /// loaded, or if there's nothing to show.
@@ -88,6 +91,8 @@ public final class HomeViewModel {
     @ObservationIgnored private var loadUnderWayLoadsAgain = false
     /// What Home has loaded, its banner and rows: what it shows, unless it's held (`holdsRows`).
     @ObservationIgnored private var loaded: (bannerItems: [MediaItem], groups: [RelatedMediaGroup]) = ([], [])
+    /// The title of what the banner's items loaded are (`bannerTitle`).
+    @ObservationIgnored private var loadedBannerTitle = HomeViewModel.bannerTitle(for: .recentlyAdded)
     /// Where the rows after Continue Watching come from, in order, as Home last loaded its head.
     @ObservationIgnored private var sources: [RowSource] = []
     /// How many of `sources` have loaded, their rows in `loaded`.
@@ -266,6 +271,7 @@ public final class HomeViewModel {
             loadedSourceCount = loadedAgain
             self.continueWatching = head.continueWatching
             loaded = (head.bannerItems, groups)
+            loadedBannerTitle = Self.bannerTitle(for: head.hero)
             canRetry = false
             isLoadingAgain = false
             showLoaded()
@@ -307,6 +313,7 @@ public final class HomeViewModel {
         guard !holdsRows || (bannerItems.isEmpty && groups.isEmpty) else { return }
         // Unchanged rows stay as they are, so the browsing view keeps its place.
         if loaded.bannerItems != bannerItems { bannerItems = loaded.bannerItems }
+        if loadedBannerTitle != bannerTitle { bannerTitle = loadedBannerTitle }
         let onScreen = focusedRowID.flatMap { id in groups.firstIndex { $0.id == id } }.map { $0 + Self.rowsOnScreenBelowFocus }
         let groups = Self.rows(loaded.groups, keepingPlacesOf: self.groups, through: onScreen)
         if groups != self.groups { self.groups = groups }
@@ -330,6 +337,8 @@ public final class HomeViewModel {
     /// Latest row, which the sources of the rows below follow.
     private struct Head: Sendable {
         let bannerItems: [MediaItem]
+        /// What the banner's items were chosen from.
+        let hero: ProfilePreferences.Hero
         let continueWatching: RelatedMediaGroup?
         let latestLibraries: [Library]
     }
@@ -339,7 +348,8 @@ public final class HomeViewModel {
         async let nextUp = client.nextUp(for: session)
         async let latestLibraries = latestLibraries(session: session)
         let bannerItems: [MediaItem]
-        switch preferences?.hero ?? .recentlyAdded {
+        let hero = preferences?.hero ?? .recentlyAdded
+        switch hero {
         case .recentlyAdded:
             // From the libraries with a Latest row, so not those the user leaves out of their latest items.
             let libraries = try await latestLibraries.filter { Self.holdsMoviesOrShows($0.kind) }
@@ -349,7 +359,15 @@ public final class HomeViewModel {
             bannerItems = try await client.items(in: id, for: session, limit: Self.bannerCount)
         }
         let continueWatching = Self.continueWatching(resume: try await resume, nextUp: try await nextUp)
-        return Head(bannerItems: bannerItems, continueWatching: continueWatching, latestLibraries: try await latestLibraries)
+        return Head(bannerItems: bannerItems, hero: hero, continueWatching: continueWatching, latestLibraries: try await latestLibraries)
+    }
+
+    /// The title of the banner's items chosen by `hero`.
+    static func bannerTitle(for hero: ProfilePreferences.Hero) -> String {
+        switch hero {
+        case .recentlyAdded: String(localized: "Recently Added")
+        case .collection(_, let name), .playlist(_, let name): name
+        }
     }
 
     /// The libraries with a Latest row, in the user's order.

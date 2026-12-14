@@ -43,7 +43,8 @@ public final class TrailerPreviews {
     }
 
     @ObservationIgnored private let findSource: FindSource
-    @ObservationIgnored private let isMuted: @MainActor () -> Bool
+    @ObservationIgnored private let readsMuted: @MainActor () -> Bool
+    @ObservationIgnored private let savesMuted: (@MainActor (Bool) -> Void)?
     @ObservationIgnored private var sources: [MediaItem.ID: Lookup] = [:]
     @ObservationIgnored private var engine: (any PlaybackEngine)?
     /// The card a trailer plays in, or is about to.
@@ -62,12 +63,38 @@ public final class TrailerPreviews {
     ///   - findSource: where an item's trailer plays from.
     ///   - isMuted: whether trailers play without sound (Settings' Mute Previews), read as each starts.
     ///     Otherwise they play at half their level.
+    ///   - setMuted: saves whether they do, as a trailer's mute button changes it (`setMuted(_:)`).
     ///   - makeEngine: makes the engine trailers play in.
-    public init(findSource: @escaping FindSource, isMuted: @escaping @MainActor () -> Bool = { false }, makeEngine: MakeEngine? = nil) {
+    public init(
+        findSource: @escaping FindSource,
+        isMuted: @escaping @MainActor () -> Bool = { false },
+        setMuted: (@MainActor (Bool) -> Void)? = nil,
+        makeEngine: MakeEngine? = nil
+    ) {
         self.findSource = findSource
-        self.isMuted = isMuted
+        readsMuted = isMuted
+        savesMuted = setMuted
         self.makeEngine = makeEngine
     }
+
+    /// Whether trailers play without sound: Settings' Mute Previews. A view reading it follows
+    /// `setMuted(_:)`, and the preference too where that's observable.
+    public var isMuted: Bool {
+        _ = muteChanges
+        return readsMuted()
+    }
+
+    /// Mutes or unmutes trailers, the one playing at once, and saves it as Settings' Mute Previews, so
+    /// those that play next follow it too: what a trailer's mute button does.
+    public func setMuted(_ isMuted: Bool) {
+        savesMuted?(isMuted)
+        muteChanges += 1
+        engine?.volume = isMuted ? 0 : Metrics.volume
+    }
+
+    /// Counts `setMuted(_:)`, so whatever reads `isMuted` is drawn again whether or not the preference
+    /// it reads is observable.
+    private var muteChanges = 0
 
     /// Finds where `item`'s trailer plays from ahead of playing it, such as once focus has rested on its
     /// poster: a trailer the server streams starts getting ready then.
@@ -157,7 +184,7 @@ public final class TrailerPreviews {
         // It opens the trailer in place of the one it was stopping.
         stopping?.cancel()
         stopping = nil
-        engine.volume = isMuted() ? 0 : Metrics.volume
+        engine.volume = readsMuted() ? 0 : Metrics.volume
         card.trailerSurface = engine.surface
         do {
             try await engine.load(source, startingAt: Metrics.start)

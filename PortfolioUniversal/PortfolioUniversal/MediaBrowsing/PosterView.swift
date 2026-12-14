@@ -4,37 +4,78 @@ import SwiftUI
 
 /// A card's poster: its artwork in its own shape, with where the user got to, its place in a ranking,
 /// and for a title beyond the server, where asking for it has got to. Clicking or tapping it opens its
-/// page.
+/// page, or in Continue Watching plays it. Where the page lets it (`expandsCards(_:)`), the pointer
+/// resting on it widens it in place to its landscape art, with its details and actions inside it
+/// (`ExpandedCardView`), pushing the posters after it along, as the TV widens a poster focus rests on; a
+/// wide card, showing its landscape art already, doesn't. A long press, a secondary click or
+/// Control-click shows its context menu, whose preview is that card.
 struct PosterView: View {
     let card: MediaCardViewModel
     let height: CGFloat
     /// Whether it shows its landscape art and logo rather than its poster, as Continue Watching does.
     var isWide = false
+    /// Whether selecting it plays it, resuming, rather than opening its page, as Continue Watching's
+    /// cards do on the TV.
+    var playsOnSelect = false
+    /// Whether its card plays its trailer as it expands, and in its context menu's preview.
+    var playsTrailer = true
 
     @Environment(\.openPage) private var openPage
+    @Environment(\.playItem) private var playItem
+    @Environment(\.cardExpansion) private var expansion
     @Environment(\.displayScale) private var displayScale
 
     var body: some View {
-        Button {
-            openPage(card)
-        } label: {
-            artwork
-                .frame(width: width, height: height)
-                .clipShape(.rect(cornerRadius: Metrics.cornerRadius, style: .continuous))
-                .overlay(alignment: .bottomLeading) { progress }
-                .overlay(alignment: .topLeading) { rank }
+        let widening = isWide ? nil : expansion?.expansion(of: card)
+        Group {
+            if let widening {
+                ExpandedCardView(card: card, artSize: expandedSize, isGrown: widening.isGrown, isWide: isWide)
+                    .onAppear { expansion?.cardAppeared() }
+            } else {
+                Button(action: select) {
+                    artwork
+                        .frame(width: width, height: height)
+                        .clipShape(.rect(cornerRadius: Metrics.cornerRadius, style: .continuous))
+                        .overlay(alignment: .topLeading) { rank }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(card.posterLabel)
+                .accessibilityValue(card.requestLabel ?? "")
                 .overlay(alignment: .topTrailing) { requestIndicator }
-                .pointerLift(in: .rect(cornerRadius: Metrics.cornerRadius, style: .continuous))
+            }
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(card.posterLabel)
-        .accessibilityValue(card.requestLabel ?? "")
+        .frame(width: widening?.isGrown == true ? expandedSize.width : width, height: height)
+        .pointerLift(in: .rect(cornerRadius: Metrics.cornerRadius, style: .continuous))
+        .contextMenu {
+            MediaCardMenu(card: card)
+        } preview: {
+            ContextMenuPreview(card: card, size: expandedSize, isWide: isWide, playsTrailer: playsTrailer)
+        }
+        .modifier(ExpansionTracking(expansion: isWide ? nil : expansion, card: card, playsTrailer: playsTrailer))
         .onAppear(perform: sizeArtwork)
         .onChange(of: height) { sizeArtwork() }
     }
 
     private var width: CGFloat {
+        Self.width(of: card, height: height, isWide: isWide)
+    }
+
+    /// The width of `card`'s poster at `height`, resting: its own shape, or a wide card's.
+    static func width(of card: MediaCardViewModel, height: CGFloat, isWide: Bool) -> CGFloat {
         isWide ? height * Metrics.wideAspectRatio : height * card.posterAspectRatio
+    }
+
+    /// Its size widened under the pointer, and as its context menu's preview.
+    private var expandedSize: CGSize {
+        ExpandedCardLayout.size(forPoster: CGSize(width: width, height: height))
+    }
+
+    private func select() {
+        if playsOnSelect, card.canPlay {
+            playItem(card.item, from: card.playStart)
+        } else {
+            openPage(card)
+        }
     }
 
     @ViewBuilder private var artwork: some View {
@@ -46,15 +87,44 @@ struct PosterView: View {
             ImagePlaceholderView()
                 .overlay {
                     Text(card.item.name)
-                        .font(.caption)
+                        .font(.app(.caption))
                         .multilineTextAlignment(.center)
                         .foregroundStyle(.secondary)
                         .padding(Metrics.titlePadding)
                 }
         }
-        .overlay(alignment: .bottomLeading) {
-            if isWide { wideTitle }
+        .overlay {
+            if isWide, card.showsProgress {
+                // Keeps the progress readable over bright art, as on the TV.
+                LinearGradient(colors: [.clear, .black.opacity(MediaCardView.Metrics.progressScrimOpacity)], startPoint: .center, endPoint: .bottom)
+            }
         }
+        .overlay(alignment: .bottomLeading) {
+            if isWide { wideDetails }
+        }
+    }
+
+    /// A wide card's logo, or its title, at its bottom-leading corner, and in Continue Watching how far
+    /// along it is under a smaller logo, as the TV's card has them: a play icon, a short bar, the episode
+    /// and the time left, drawn at the card's size against the TV's.
+    private var wideDetails: some View {
+        let scale = width / Metrics.tvWideCardWidth
+        let logoSize = card.showsProgress
+            ? CGSize(width: MediaCardView.Metrics.compactLogoSize.width * scale, height: MediaCardView.Metrics.compactLogoSize.height * scale)
+            : CGSize(width: width * Metrics.logoWidthShare, height: height * Metrics.logoHeightShare)
+        return VStack(alignment: .leading, spacing: MediaCardView.Metrics.progressSpacing * scale) {
+            wideTitle
+                .frame(maxWidth: logoSize.width, maxHeight: logoSize.height, alignment: .bottomLeading)
+            if card.showsProgress {
+                MediaProgressIndicatorView(
+                    progress: card.progress,
+                    episodeLabel: card.episodeLabel,
+                    timeLeftLabel: card.timeLeftLabel,
+                    scale: scale
+                )
+            }
+        }
+        .padding(card.showsProgress ? MediaCardView.Metrics.logoPadding * scale : Metrics.overlayPadding)
     }
 
     @ViewBuilder private var wideTitle: some View {
@@ -67,44 +137,14 @@ struct PosterView: View {
                 } placeholder: {
                     Color.clear
                 }
-                .frame(maxWidth: width * Metrics.logoWidthShare, maxHeight: height * Metrics.logoHeightShare, alignment: .bottomLeading)
             } else {
                 Text(card.item.name)
-                    .font(.headline)
+                    .font(.app(.headline))
+                    .foregroundStyle(.white)
                     .lineLimit(2)
             }
         }
-        .padding(Metrics.overlayPadding)
-        .padding(.bottom, card.showsProgress ? Metrics.progressRoom : 0)
         .shadow(color: .black.opacity(Metrics.shadowOpacity), radius: Metrics.shadowRadius)
-    }
-
-    @ViewBuilder private var progress: some View {
-        if card.showsProgress, let progress = card.progress {
-            HStack(spacing: Metrics.progressSpacing) {
-                Capsule()
-                    .fill(.white.opacity(Metrics.trackOpacity))
-                    .overlay(alignment: .leading) {
-                        GeometryReader { proxy in
-                            Capsule()
-                                .fill(.white)
-                                .frame(width: proxy.size.width * progress)
-                        }
-                    }
-                    .frame(height: Metrics.barHeight)
-                if let timeLeft = card.timeLeftLabel {
-                    Text(timeLeft)
-                        .font(.caption2)
-                        .bold()
-                }
-            }
-            .foregroundStyle(.white)
-            .padding(Metrics.overlayPadding)
-            .background(alignment: .bottom) {
-                LinearGradient(colors: [.clear, .black.opacity(Metrics.scrimOpacity)], startPoint: .top, endPoint: .bottom)
-            }
-            .clipShape(.rect(cornerRadius: Metrics.cornerRadius, style: .continuous))
-        }
     }
 
     @ViewBuilder private var rank: some View {
@@ -122,31 +162,83 @@ struct PosterView: View {
         if card.marksRequestStatus, let indicator = card.requestIndicator {
             // FIXME: Clicking or tapping the plus opens Request's choices from the poster (#100).
             MediaRequestIndicatorView(indicator)
+                .foregroundStyle(.white)
                 .frame(width: Metrics.indicatorSize, height: Metrics.indicatorSize)
                 .padding(Metrics.overlayPadding)
                 .accessibilityHidden(true)
+                .allowsHitTesting(false)
         }
     }
 
+    /// Asks for the artwork at the size it's drawn: the poster's, and the landscape art and logo at the
+    /// size its expanded card draws them, which a wide poster shows at its own.
     private func sizeArtwork() {
         let pixels = CGSize(width: width * displayScale, height: height * displayScale)
+        let art = expandedSize
+        let logo = ExpandedCardLayout.logoSize(forArt: art)
         card.posterArtworkSize = pixels
-        card.landscapeArtworkSize = isWide ? pixels : CGSize(width: height * Metrics.wideAspectRatio * displayScale, height: height * displayScale)
-        card.logoArtworkSize = CGSize(width: width * Metrics.logoWidthShare * displayScale, height: height * Metrics.logoHeightShare * displayScale)
+        card.landscapeArtworkSize = isWide ? pixels : CGSize(width: art.width * displayScale, height: art.height * displayScale)
+        card.logoArtworkSize = CGSize(width: logo.width * displayScale, height: logo.height * displayScale)
     }
 }
 
 extension PosterView {
+    /// Tells the page's expansion when the pointer rests on the poster, and leaves it, widened or not,
+    /// where posters widen.
+    struct ExpansionTracking: ViewModifier {
+        let expansion: CardExpansionViewModel?
+        let card: MediaCardViewModel
+        let playsTrailer: Bool
+
+        func body(content: Content) -> some View {
+            if let expansion {
+                content
+                    .onHover { isOver in
+                        if isOver {
+                            expansion.pointerEntered(card, playsTrailer: playsTrailer)
+                        } else {
+                            expansion.pointerLeft(card)
+                        }
+                    }
+            } else {
+                content
+            }
+        }
+    }
+
+    /// The card a context menu shows above its actions, as the pointer widens it, its trailer playing
+    /// once it has shown a moment.
+    struct ContextMenuPreview: View {
+        let card: MediaCardViewModel
+        let size: CGSize
+        let isWide: Bool
+        let playsTrailer: Bool
+
+        @Environment(\.trailerPreviews) private var trailers
+        @Environment(\.prepareDetails) private var prepareDetails
+
+        var body: some View {
+            ExpandedCardView(card: card, artSize: size, isWide: isWide, showsActions: false)
+                .frame(width: size.width, height: size.height)
+                .onAppear {
+                    card.isWarm = true
+                    prepareDetails(card)
+                    if playsTrailer { trailers?.play(in: card, after: CardExpansionViewModel.Metrics.trailerDelay) }
+                }
+                .onDisappear {
+                    trailers?.stop(in: card)
+                    card.isWarm = false
+                }
+        }
+    }
+
     struct Metrics {
         static let cornerRadius: CGFloat = 12
         static let wideAspectRatio: CGFloat = 16 / 9
         static let titlePadding: CGFloat = 8
         static let overlayPadding: CGFloat = 10
-        static let progressRoom: CGFloat = 14
-        static let progressSpacing: CGFloat = 8
-        static let barHeight: CGFloat = 4
-        static let trackOpacity = 0.35
-        static let scrimOpacity = 0.6
+        /// How wide the TV's Continue Watching card is, which a wide card here is drawn in proportion to.
+        static let tvWideCardWidth: CGFloat = 480
         static let shadowOpacity = 0.5
         static let shadowRadius: CGFloat = 6
         static let logoWidthShare: CGFloat = 0.5

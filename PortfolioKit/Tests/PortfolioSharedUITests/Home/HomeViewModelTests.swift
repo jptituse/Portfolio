@@ -121,6 +121,24 @@ struct HomeViewModelTests {
         #expect(bannerRequests(to: mock) == 0)
     }
 
+    @Test func titlesTheBannerByWhatItsItemsAre() async throws {
+        let date = MockJellyfinServer.Item(name: "Date Night", type: "Playlist")
+        var arrival = movie("Arrival")
+        arrival.libraryID = date.id
+        let mock = MockJellyfinServer(libraries: [movies], items: [movie("Dune"), arrival, date])
+        let session = try await signIn(to: mock)
+        let preferences = ProfilePreferences(profile: ProfileID(serverID: session.server.id, userID: session.user.id), defaults: .forTesting())
+        let home = HomeViewModel(client: client, session: session, preferences: preferences)
+        await home.load()
+        #expect(home.bannerTitle == "Recently Added")
+
+        preferences.hero = .playlist(id: date.id, name: "Date Night")
+        #expect(home.bannerTitle == "Recently Added")
+        await home.load()
+
+        #expect(home.bannerTitle == "Date Night")
+    }
+
     @Test func followsAChangeOfHeroWhenItLoadsAgain() async throws {
         let date = MockJellyfinServer.Item(name: "Date Night", type: "Playlist")
         var arrival = movie("Arrival")

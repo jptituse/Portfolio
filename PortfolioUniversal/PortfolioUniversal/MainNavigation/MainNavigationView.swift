@@ -44,7 +44,7 @@ struct MainNavigationView: View {
         TabView(selection: $navigation.selection) {
             searchTab
             Tab(value: MainSection.home) {
-                stack(for: .home) { HomeView(viewModel: navigation.home) }
+                stack(for: .home) { HomeView(viewModel: navigation.home, isCovered: navigation.isPlayerUp || navigation.isShowingSettings) }
             } label: {
                 label(of: .home)
             }
