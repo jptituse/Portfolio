@@ -85,4 +85,4 @@ jobs:
           jprm --verbosity=info repo add \
             --plugin-url "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/portfolio_$VERSION.zip" \
             repository/manifest.json "$ZIP"
-          gh release upload "$REPOSITORY_TAG" repository/manifest.json --clobber
+          gh release upload "$REPOSITORY_TAG" repository/manifest.json PortfolioServer/Images/portfolio.png --clobber
