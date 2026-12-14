@@ -116,6 +116,29 @@ struct JellyfinServerClientMediaTests {
         #expect(try query(of: mock.requests.last).contains(URLQueryItem(name: "ids", value: stick.id)))
     }
 
+    @Test func listsAnEpisodeAddedOnItsOwnAsItsShow() async throws {
+        let shows = MockJellyfinServer.Library(name: "TV Shows", collectionType: "tvshows")
+        // Elsewhere, so only its episodes are among the latest.
+        let stick = MockJellyfinServer.Item(name: "Stick", type: "Series", primaryImageAspectRatio: 2.0 / 3, libraryID: "elsewhere")
+        var episode = MockJellyfinServer.Item(name: "Pilot", type: "Episode", primaryImageAspectRatio: 16.0 / 9, libraryID: shows.id)
+        episode.seriesID = stick.id
+        let mock = MockJellyfinServer(libraries: [shows], items: [
+            episode,
+            .init(name: "Severance", type: "Series", libraryID: shows.id),
+            stick,
+        ])
+        let session = try await signIn(to: mock)
+
+        let items = try await client.recentlyAdded(for: session, in: shows.id)
+
+        // The show, with its poster's shape rather than the episode's still's.
+        #expect(items.map(\.name) == ["Stick", "Severance"])
+        #expect(items.map(\.kind) == [.series, .series])
+        #expect(items.first?.primaryImageAspectRatio == 2.0 / 3)
+        #expect(items.map(\.hasNewSeason) == [false, false])
+        #expect(try query(of: mock.requests.last).contains(URLQueryItem(name: "ids", value: stick.id)))
+    }
+
     @Test func listsWhatsPartlyWatchedWithHowFar() async throws {
         var arrival = MockJellyfinServer.Item(name: "Arrival")
         arrival.runtimeMinutes = 120
