@@ -219,6 +219,7 @@ final class MainNavigationViewModel {
         case .search: search.refresh()
         case .library(let scope): await libraries.viewModel(for: scope).load()
         case .discover: await discover.load()
+        case .requests: await requests?.load()
         default: break
         }
     }
