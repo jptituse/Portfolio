@@ -7,50 +7,50 @@ import PortfolioShared
 /// happens in it, then when it's from, how long it is and its file's format.
 @MainActor
 @Observable
-final class MediaDetailInfoViewModel {
-    private(set) var title = ""
+public final class MediaDetailInfoViewModel {
+    public private(set) var title = ""
     /// An episode's own name, which its own page titles it by, under its show's.
-    private(set) var episodeTitle: String?
+    public private(set) var episodeTitle: String?
     /// Where the item's logo is, shown in place of the title, or nil to show the title.
-    var logoURL: URL?
+    public internal(set) var logoURL: URL?
     /// Over the logo: "New Season" for a show listed for a season just added to it, "Recently Added"
     /// for an item added in the last two weeks, else nil.
-    private(set) var event: String?
+    public private(set) var event: String?
     /// Critics' score out of 100, beside a tomato, before what the item is.
-    private(set) var criticScore: Int?
+    public private(set) var criticScore: Int?
     /// The community's rating out of 10, beside a star: "7.9".
-    private(set) var communityRating: String?
+    public private(set) var communityRating: String?
     /// What the item is: "Movie · Drama · Science Fiction", "TV Show · Comedy".
-    private(set) var classification = ""
+    public private(set) var classification = ""
     /// Its content rating, boxed after its classification: "PG-13".
-    private(set) var contentRating: String?
+    public private(set) var contentRating: String?
     /// What leads an episode's overview: "S1, E5 · The Bridge". A show's shows its next episode's.
-    private(set) var episodeLead: String?
+    public private(set) var episodeLead: String?
     /// An episode's place in its show alone, which leads its overview on its own page, titled by its
     /// name already: "S1, E5".
-    private(set) var episodeNumber: String?
-    private(set) var overview: String?
+    public private(set) var episodeNumber: String?
+    public private(set) var overview: String?
     /// When it's from: its year, which the info line starts with.
-    private(set) var year: String?
+    public private(set) var year: String?
     /// How long it is, unless the card has time left to give instead.
-    private(set) var runtime: String?
+    public private(set) var runtime: String?
     /// Whether it's an episode the profile hasn't watched, whose overview gives away what happens in it.
-    private(set) var isUnwatchedEpisode = false
+    public private(set) var isUnwatchedEpisode = false
     /// The file's format, small, at the end of the info line, as the TV app badges it: "4K", "Dolby
     /// Vision", "Dolby Atmos", "SDH". None until the item's details are in.
-    private(set) var badges: [String] = []
+    public private(set) var badges: [String] = []
     /// Who's in it and who made it, beside a full-screen card's details: "Starring" its first three
     /// actors, and its director. None until the item's details are in.
-    private(set) var credits: [CreditLine] = []
+    public private(set) var credits: [CreditLine] = []
     /// For a request's card, a part of its own after the info line: who asked and when, what for, and
     /// where it goes once approved, such as "Requested by" "Alex · 3 days ago" and "Quality Profile"
     /// "HD-1080p". None for anything else.
-    var requestLines: [CreditLine] = []
+    public internal(set) var requestLines: [CreditLine] = []
 
     /// A credit beside a full-screen card's details: "Starring", then names.
-    struct CreditLine: Hashable {
-        let label: String
-        let names: String
+    public struct CreditLine: Hashable {
+        public let label: String
+        public let names: String
     }
 
     init(item: MediaItem, now: Date = .now) {
@@ -101,13 +101,13 @@ final class MediaDetailInfoViewModel {
     }
 
     /// The info line before the badges: "2016 · 1h 56m", or with time left to watch, "2016 · 1h 12m left".
-    func info(timeLeft: String?) -> String? {
+    public func info(timeLeft: String?) -> String? {
         let parts = [year, timeLeft ?? runtime].compactMap { $0 }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     /// The overview to show, none for an episode not watched yet while `hidingSpoilers`.
-    func overview(hidingSpoilers: Bool) -> String? {
+    public func overview(hidingSpoilers: Bool) -> String? {
         hidingSpoilers && isUnwatchedEpisode ? nil : overview
     }
 

@@ -41,7 +41,8 @@ public final class MediaCardViewModel {
         }
     }
 
-    let detailInfo: MediaDetailInfoViewModel
+    /// What the card's details say, drawn by each platform its own way.
+    public let detailInfo: MediaDetailInfoViewModel
     /// The sizes the artwork is fetched at, in pixels. The poster comes at the size it's drawn in a
     /// row. Landscape art comes at the screen's size, the most a platter's artwork covers, so a wide
     /// poster, its platter and full screen show the very same image, which grows with the card. The
