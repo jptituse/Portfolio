@@ -17,6 +17,7 @@ docs/ROADMAP.md
 # The owner's TMDb key, which the app reads from its bundle. Xcode Cloud writes it from its secret
 # TMDB_API_KEY (ci_scripts/ci_post_clone.sh); a build without it shows no logos.
 PortfolioTV/PortfolioTV/Secrets.plist
+PortfolioUniversal/PortfolioUniversal/Secrets.plist
 
 # The Jellyfin plugin's builds, and jprm's packages
 PortfolioServer/**/bin/
