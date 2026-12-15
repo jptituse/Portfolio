@@ -152,6 +152,7 @@ public final class TrailerPreviews {
         withTransaction(transaction) {
             current.showsTrailer = false
             current.trailerSurface = nil
+            current.trailerSubtitles = nil
         }
         stopEngine()
     }
@@ -189,6 +190,7 @@ public final class TrailerPreviews {
         stopping = nil
         engine.volume = readsMuted() ? 0 : Metrics.volume
         card.trailerSurface = engine.surface
+        card.trailerSubtitles = engine.subtitles
         do {
             try await engine.load(source, startingAt: Metrics.start)
         } catch {
@@ -258,6 +260,7 @@ public final class TrailerPreviews {
             try? await Task.sleep(for: Metrics.fadeOutDuration)
             guard let self, self.card !== card else { return }
             card.trailerSurface = nil
+            card.trailerSubtitles = nil
             if self.card == nil { stopEngine() }
         }
         if started { onEnd?() }

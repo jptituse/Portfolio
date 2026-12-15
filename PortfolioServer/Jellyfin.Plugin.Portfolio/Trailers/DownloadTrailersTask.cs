@@ -17,6 +17,7 @@ public class DownloadTrailersTask : IScheduledTask
     private readonly IMediaEncoder _mediaEncoder;
     private readonly IApplicationPaths _applicationPaths;
     private readonly IConfigurationManager _configurationManager;
+    private readonly ICaptionLanguages _captionLanguages;
     private readonly ILogger<DownloadTrailersTask> _logger;
 
     /// <summary>Initializes a new instance of the <see cref="DownloadTrailersTask"/> class.</summary>
@@ -25,6 +26,7 @@ public class DownloadTrailersTask : IScheduledTask
     /// <param name="mediaEncoder">The server's ffmpeg.</param>
     /// <param name="applicationPaths">The server's paths.</param>
     /// <param name="configurationManager">The server's settings, for how it tone-maps HDR.</param>
+    /// <param name="captionLanguages">The languages the server's users see subtitles in, which trailers' captions are fetched in.</param>
     /// <param name="logger">Where it says what it did.</param>
     public DownloadTrailersTask(
         ITrailerTools tools,
@@ -32,6 +34,7 @@ public class DownloadTrailersTask : IScheduledTask
         IMediaEncoder mediaEncoder,
         IApplicationPaths applicationPaths,
         IConfigurationManager configurationManager,
+        ICaptionLanguages captionLanguages,
         ILogger<DownloadTrailersTask> logger)
     {
         _tools = tools;
@@ -39,6 +42,7 @@ public class DownloadTrailersTask : IScheduledTask
         _mediaEncoder = mediaEncoder;
         _applicationPaths = applicationPaths;
         _configurationManager = configurationManager;
+        _captionLanguages = captionLanguages;
         _logger = logger;
     }
 
@@ -50,7 +54,7 @@ public class DownloadTrailersTask : IScheduledTask
 
     /// <inheritdoc />
     public string Description =>
-        "Downloads each movie's and show's trailer from YouTube into a trailers folder beside it, or makes a clip of it where there's none, while Portfolio's settings have it on.";
+        "Downloads each movie's and show's trailer from YouTube into a trailers folder beside it, with its captions in the languages the server's users see subtitles in, or makes a clip of it where there's none, while Portfolio's settings have it on.";
 
     /// <inheritdoc />
     public string Category => "Portfolio";
@@ -89,11 +93,13 @@ public class DownloadTrailersTask : IScheduledTask
             ToneMapping(),
             Path.Combine(_applicationPaths.TempDirectory, "portfolio-trailers"),
             Path.Combine(plugin.DataFolderPath, "trailers.json"),
-            string.IsNullOrEmpty(_mediaEncoder.ProbePath) ? null : _mediaEncoder.ProbePath);
+            string.IsNullOrEmpty(_mediaEncoder.ProbePath) ? null : _mediaEncoder.ProbePath,
+            Captions.Wanted(_captionLanguages));
         var summary = await _downloader.RunAsync(run, progress, cancellationToken).ConfigureAwait(false);
         _logger.LogInformation(
-            "Downloaded {Downloaded} trailers, made {Converted} H.264 and made {Clipped} clips; {Unavailable} trailers aren't on YouTube any more, and {Failed} trailers or clips failed",
+            "Downloaded {Downloaded} trailers, fetched captions for {Captioned}, made {Converted} H.264 and made {Clipped} clips; {Unavailable} trailers aren't on YouTube any more, and {Failed} trailers or clips failed",
             summary.Downloaded,
+            summary.Captioned,
             summary.Converted,
             summary.Clipped,
             summary.Unavailable,

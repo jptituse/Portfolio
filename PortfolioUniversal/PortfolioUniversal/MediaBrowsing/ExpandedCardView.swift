@@ -1,5 +1,6 @@
 import PortfolioShared
 import PortfolioSharedUI
+import PortfolioSharedPlaybackEngine
 import SwiftUI
 
 /// A poster widened in place under the pointer (`CardExpansionViewModel`), or as the preview of its
@@ -86,6 +87,11 @@ struct ExpandedCardView: View {
                 .init(color: .black.opacity(Metrics.scrimOpacity), location: 1),
             ], startPoint: .top, endPoint: .bottom)
                 .opacity(isGrown ? 1 : 0)
+            if let subtitles = card.trailerSubtitles {
+                subtitles
+                    .environment(\.subtitlesPlacement, .cardTrailer)
+                    .opacity(card.showsTrailer && isGrown ? 1 : 0)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .clipped()

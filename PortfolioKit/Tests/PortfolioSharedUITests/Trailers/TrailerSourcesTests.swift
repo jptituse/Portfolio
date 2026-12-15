@@ -17,8 +17,9 @@ struct TrailerSourcesTests {
 
     let dune = MediaItem(id: "seerr-movie-2", name: "Dune", kind: .movie, tmdbID: 2, isOnServer: false)
 
-    /// Trailers for the profile signed in on `jellyfin`, and to `seerr` if given.
-    func sources(jellyfin: MockJellyfinServer, seerr server: MockSeerrServer? = nil) async throws -> TrailerSources {
+    /// Trailers for the profile signed in on `jellyfin`, and to `seerr` if given, with its subtitles in
+    /// `subtitleLanguage` if Settings has one.
+    func sources(jellyfin: MockJellyfinServer, seerr server: MockSeerrServer? = nil, subtitleLanguage: String? = nil) async throws -> TrailerSources {
         let info = try await client.validateServer(at: jellyfin.url)
         let session = try await client.signIn(to: info, username: "alex", password: "hunter2")
         try sessionManager.signIn(session)
@@ -33,7 +34,15 @@ struct TrailerSourcesTests {
             devicePreferences: DevicePreferences(defaults: .forTesting()),
             defaults: .forTesting()
         )
-        return TrailerSources(client: client, sessionManager: sessionManager, movieRequests: profile.movieRequests)
+        profile.preferences?.subtitleLanguage = subtitleLanguage
+        return TrailerSources(client: client, sessionManager: sessionManager, movieRequests: profile.movieRequests, preferences: profile.preferences)
+    }
+
+    /// Arrival, with a trailer captioned in English, Spanish and Japanese.
+    func captionedArrival() -> MockJellyfinServer.Item {
+        var arrival = MockJellyfinServer.Item(name: "Arrival")
+        arrival.extras = [.init(name: "Trailer", extraType: "Trailer", subtitleLanguages: ["eng", "spa", "jpn"])]
+        return arrival
     }
 
     /// A Seerr whose Dune has a trailer on YouTube.
@@ -55,6 +64,33 @@ struct TrailerSourcesTests {
         #expect(source?.url.path == "/Videos/\(trailer.id)/stream")
     }
 
+    @Test func showsATrailersSubtitlesInSettingsLanguage() async throws {
+        let arrival = captionedArrival()
+        let jellyfin = MockJellyfinServer(items: [arrival])
+        var account = MockJellyfinServer.Account(name: "alex", password: "hunter2")
+        account.subtitleLanguage = "jpn"
+        let accountsJellyfin = MockJellyfinServer(accounts: [account], items: [arrival])
+
+        let setting = try await sources(jellyfin: jellyfin, subtitleLanguage: "spa")
+        let source = try await setting.source(for: MediaItem(id: arrival.id, name: "Arrival", kind: .movie))
+        #expect(source?.showingSubtitleTrack?.language == "spa")
+
+        // Without one, the account's on its server.
+        let accounts = try await sources(jellyfin: accountsJellyfin)
+        let accountsSource = try await accounts.source(for: MediaItem(id: arrival.id, name: "Arrival", kind: .movie))
+        #expect(accountsSource?.showingSubtitleTrack?.language == "jpn")
+    }
+
+    @Test func showsATrailersSubtitlesInEnglishWithoutALanguage() async throws {
+        let arrival = captionedArrival()
+        let jellyfin = MockJellyfinServer(items: [arrival])
+        let sources = try await sources(jellyfin: jellyfin)
+
+        let source = try await sources.source(for: MediaItem(id: arrival.id, name: "Arrival", kind: .movie))
+
+        #expect(source?.showingSubtitleTrack?.language == "eng")
+    }
+
     @Test func playsNothingButMoviesAndShows() async throws {
         var episode = MockJellyfinServer.Item(name: "Pilot", type: "Episode")
         episode.extras = [.init(name: "Trailer", extraType: "Trailer")]
@@ -74,8 +110,10 @@ struct TrailerSourcesTests {
         let source = try await sources.source(for: dune)
 
         #expect(source?.url.path == "/Portfolio/Trailers/n9xhJrPXop4/stream.m3u8")
-        // The server got it ready as it was found.
+        // The server got it ready as it was found, its captions in the profile's language too.
         #expect(jellyfin.preparedTrailers == ["n9xhJrPXop4"])
+        #expect(jellyfin.requests.contains { $0.url?.query()?.contains("subtitleLanguage=eng") == true })
+        #expect(source?.showingSubtitleTrack?.language == "eng")
     }
 
     @Test func playsNoSeerrTitlesTrailerWithoutThePluginsStreams() async throws {

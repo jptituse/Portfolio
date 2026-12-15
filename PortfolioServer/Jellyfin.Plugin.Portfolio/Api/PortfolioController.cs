@@ -201,6 +201,8 @@ public class PortfolioController : ControllerBase
     /// it's played: as focus rests on a title, say.
     /// </summary>
     /// <param name="videoId">The trailer's YouTube video ID, as Seerr's details give it.</param>
+    /// <param name="subtitleLanguage">The language to fetch its captions in too, as the server names it, such as
+    /// <c>spa</c>, else none.</param>
     /// <response code="200">Where it has got to.</response>
     /// <response code="400">That isn't a YouTube video ID.</response>
     /// <response code="404">The admin has turned trailer streams off.</response>
@@ -210,14 +212,60 @@ public class PortfolioController : ControllerBase
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public ActionResult<TrailerStreamStatus> PrepareTrailer([FromRoute] string videoId)
+    public ActionResult<TrailerStreamStatus> PrepareTrailer([FromRoute] string videoId, [FromQuery] string? subtitleLanguage = null)
     {
         if (!StreamsTrailers)
         {
             return NotFound();
         }
 
-        return TrailerStreams.IsVideoId(videoId) ? _trailers.Start(videoId) : BadRequest();
+        if (!TrailerStreams.IsVideoId(videoId))
+        {
+            return BadRequest();
+        }
+
+        var status = _trailers.Start(videoId);
+        if (subtitleLanguage is not null && status.State is TrailerStreamState.Preparing or TrailerStreamState.Ready)
+        {
+            // Fetched once it's been looked up, so they're there by the time it plays.
+            _ = _trailers.CaptionsAsync(videoId, subtitleLanguage, CancellationToken.None);
+        }
+
+        return status;
+    }
+
+    /// <summary>
+    /// A trailer's captions in a language, as SRT, fetched from YouTube once it's been looked up as it's streamed:
+    /// ones someone uploaded, else YouTube's own, made by speech recognition or translated by machine.
+    /// </summary>
+    /// <param name="videoId">The trailer's YouTube video ID.</param>
+    /// <param name="language">The language, as the server names it, such as <c>spa</c>.</param>
+    /// <param name="cancellationToken">The player giving up.</param>
+    /// <response code="200">The captions.</response>
+    /// <response code="404">YouTube has none in that language, they couldn't be fetched, the trailer isn't streaming or
+    /// kept, or the admin has turned trailer streams off.</response>
+    /// <returns>The captions.</returns>
+    [HttpGet("Trailers/{videoId}/Subtitles/{language}.srt")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult> GetTrailerSubtitles([FromRoute] string videoId, [FromRoute] string language, CancellationToken cancellationToken)
+    {
+        if (!StreamsTrailers)
+        {
+            return NotFound();
+        }
+
+        string? path;
+        try
+        {
+            path = await _trailers.CaptionsAsync(videoId, language, cancellationToken).WaitAsync(PlaylistWait, cancellationToken).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            path = null;
+        }
+
+        return path is null ? NotFound() : PhysicalFile(path, "application/x-subrip; charset=utf-8");
     }
 
     /// <summary>

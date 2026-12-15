@@ -71,6 +71,8 @@ public final class AetherPlaybackEngine: PlaybackEngine {
     @ObservationIgnored private var lifecycleObservers: [any NSObjectProtocol] = []
     /// Whether it plays previews, such as trailers while browsing (`init(previewing:)`).
     @ObservationIgnored private let isPreview: Bool
+    /// The engine's numbers for a preview's subtitle files, added once it's open, by the source's.
+    @ObservationIgnored private var previewSubtitleIDs: [MediaTrack.ID: Int] = [:]
     /// A preview's one view of AetherEngine's, bound for the engine's whole life (`PreviewSurface`).
     @ObservationIgnored private var previewView: AetherPlayerView?
     /// Picture in Picture for a player's picture, on iPhone, iPad and Mac; never for previews.
@@ -183,6 +185,7 @@ public final class AetherPlaybackEngine: PlaybackEngine {
     /// it's open, so it opens on that track's language, then switches if that picked another.
     public func load(_ source: PlaybackSource, startingAt position: Duration) async throws {
         endRebuildHold()
+        previewSubtitleIDs = [:]
         subtitlesViewModel.sourceOpening()
         self.source = source
         playsWhenOpen = false
@@ -201,7 +204,7 @@ public final class AetherPlaybackEngine: PlaybackEngine {
         var options = Self.options(for: source, preferences, reducesLoudSounds: reducesLoudSounds, outputChannels: outputChannels)
         if isPreview { options.displayCriteriaOwner = .host }
         openBridgeMode = options.audioBridgeMode
-        options.externalSubtitles = TrackNumbering.subtitleFiles(in: source).map { file in
+        let subtitleFiles = TrackNumbering.subtitleFiles(in: source).map { file in
             ExternalSubtitleTrack(
                 url: file.url,
                 name: file.track.title,
@@ -210,6 +213,10 @@ public final class AetherPlaybackEngine: PlaybackEngine {
                 isDefault: file.track.isDefault
             )
         }
+        // A preview's are added once it's open, so AetherEngine hands them over as cues to draw over its card
+        // (`subtitlesPlacement`), never AVPlayer drawing them into a stream the server makes, in a picture
+        // scaled to cover the card (AetherEngine's `addExternalSubtitleTrack`, overlay only).
+        options.externalSubtitles = isPreview ? [] : subtitleFiles
         // A stream the server makes carries only the audio it was asked for.
         let audio = source.method == .directPlay ? source.playingAudioTrack : nil
         if let language = audio?.language {
@@ -223,6 +230,11 @@ public final class AetherPlaybackEngine: PlaybackEngine {
         if let audio, let id = engineTrackID(for: audio), id != engine.activeAudioTrackIndex {
             holdTime(at: position)
             engine.selectAudioTrack(index: id)
+        }
+        if isPreview {
+            previewSubtitleIDs = zip(TrackNumbering.subtitleFiles(in: source), subtitleFiles).reduce(into: [:]) { ids, file in
+                ids[file.0.track.id] = engine.addExternalSubtitleTrack(file.1).id
+            }
         }
         selectSubtitleTrack(source.showingSubtitleTrack)
         openings -= 1
@@ -362,7 +374,7 @@ public final class AetherPlaybackEngine: PlaybackEngine {
     }
 
     public func selectSubtitleTrack(_ track: MediaTrack?) {
-        guard let track, let id = engineTrackID(for: track) else {
+        guard let track, let id = previewSubtitleIDs[track.id] ?? engineTrackID(for: track) else {
             if engine.activeSubtitleTrackIndex != nil { engine.clearSubtitle() }
             return
         }

@@ -1,5 +1,6 @@
 import PortfolioShared
 import PortfolioSharedUI
+import PortfolioSharedPlaybackEngine
 import SwiftUI
 
 /// The item featured at Home's top (#99), what was added last or the first of the collection or
@@ -130,6 +131,13 @@ struct HomeFeatureView: View {
         .frame(maxHeight: .infinity)
         .clipped()
         .overlay { scrim }
+        .overlay {
+            if let subtitles = card.trailerSubtitles {
+                subtitles
+                    .environment(\.subtitlesPlacement, .featureTrailer)
+                    .opacity(card.showsTrailer ? 1 : 0)
+            }
+        }
         .onGeometryChange(for: CGFloat.self, of: \.size.width) { artWidth = $0 }
         // The art itself under the safe areas at its sides, under the sidebar too: as wide as the window,
         // from its leading edge, by the insets Home has at rest. Reaching under them by the safe area

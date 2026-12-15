@@ -66,7 +66,17 @@ public sealed partial class TrailerStreams : IDisposable
     /// <summary>The file that says a trailer is all there, holding its length, and whose time says when it was last asked for.</summary>
     internal const string CompleteName = "complete";
 
+    /// <summary>The file a trailer's lookup is kept in, as yt-dlp printed it, for its captions to be fetched from.</summary>
+    internal const string InfoName = "info.json";
+
+    /// <summary>How long fetching a trailer's captions may take, mine.</summary>
+    internal static readonly TimeSpan CaptionsTimeout = TimeSpan.FromMinutes(1);
+
+    /// <summary>How long before YouTube's links to a trailer's captions stop working it's looked up again instead, mine.</summary>
+    internal static readonly TimeSpan CaptionLinksMargin = TimeSpan.FromMinutes(5);
+
     private readonly ITrailerTools _tools;
+    private readonly ICaptionLanguages _captionLanguages;
     private readonly IProcessRunner _processRunner;
     private readonly YouTubeGate _youTube;
     private readonly TimeProvider _timeProvider;
@@ -78,10 +88,13 @@ public sealed partial class TrailerStreams : IDisposable
     private readonly Dictionary<string, Streaming> _streaming = [];
     private readonly Dictionary<string, (TrailerStreamState State, DateTimeOffset Until)> _refused = [];
     private readonly SemaphoreSlim _lookups = new(1, 1);
+    private readonly Dictionary<string, Task<string?>> _captions = [];
+    private readonly SemaphoreSlim _captionFetches = new(MostAtOnce, MostAtOnce);
     private readonly CancellationTokenSource _stopping = new();
 
     /// <summary>Initializes a new instance of the <see cref="TrailerStreams"/> class.</summary>
     /// <param name="tools">yt-dlp, Deno and the server's ffmpeg.</param>
+    /// <param name="captionLanguages">The server's languages, for YouTube's codes of a trailer's captions'.</param>
     /// <param name="processRunner">What runs them.</param>
     /// <param name="youTube">Whether YouTube is turning the server away, and how many trailers have been looked up lately.</param>
     /// <param name="applicationPaths">The server's cache and temporary folders.</param>
@@ -89,6 +102,7 @@ public sealed partial class TrailerStreams : IDisposable
     /// <param name="logger">Where it says what it did.</param>
     public TrailerStreams(
         ITrailerTools tools,
+        ICaptionLanguages captionLanguages,
         IProcessRunner processRunner,
         YouTubeGate youTube,
         IApplicationPaths applicationPaths,
@@ -96,6 +110,7 @@ public sealed partial class TrailerStreams : IDisposable
         ILogger<TrailerStreams> logger)
         : this(
             tools,
+            captionLanguages,
             processRunner,
             youTube,
             Path.Combine(applicationPaths.CachePath, "portfolio-trailers"),
@@ -109,6 +124,7 @@ public sealed partial class TrailerStreams : IDisposable
 
     internal TrailerStreams(
         ITrailerTools tools,
+        ICaptionLanguages captionLanguages,
         IProcessRunner processRunner,
         YouTubeGate youTube,
         string cacheFolder,
@@ -118,6 +134,7 @@ public sealed partial class TrailerStreams : IDisposable
         ILogger<TrailerStreams> logger)
     {
         _tools = tools;
+        _captionLanguages = captionLanguages;
         _processRunner = processRunner;
         _youTube = youTube;
         _cacheFolder = cacheFolder;
@@ -235,6 +252,57 @@ public sealed partial class TrailerStreams : IDisposable
 
         var path = Path.Combine(_cacheFolder, videoId, name);
         return File.Exists(path) ? path : null;
+    }
+
+    /// <summary>
+    /// Trailer <paramref name="videoId"/>'s captions in <paramref name="language"/>, as SRT, fetched from YouTube once
+    /// its lookup is done (the trailer streaming, or kept), and kept with it: one someone uploaded in the language,
+    /// else YouTube's own, made by speech recognition or translated by machine (<see cref="Captions.Choose"/>).
+    /// </summary>
+    /// <param name="videoId">The trailer.</param>
+    /// <param name="language">The language, as the server names it, such as <c>spa</c>.</param>
+    /// <param name="cancellationToken">Stops waiting, not the fetching, which others may be waiting on.</param>
+    /// <returns>The file, else null where YouTube has none in the language, or they couldn't be fetched.</returns>
+    public async Task<string?> CaptionsAsync(string videoId, string language, CancellationToken cancellationToken)
+    {
+        if (!IsVideoId(videoId) || Captions.Language(_captionLanguages, language) is not { } caption)
+        {
+            return null;
+        }
+
+        var folder = Path.Combine(_cacheFolder, videoId);
+        var file = Captions.FileOf(folder, YtDlp.TrailerName, caption.Code);
+        if (File.Exists(file))
+        {
+            return file;
+        }
+
+        Task<string?> fetching;
+        lock (_lock)
+        {
+            var key = $"{videoId}/{caption.Code}";
+            if (!_captions.TryGetValue(key, out var running))
+            {
+                _streaming.TryGetValue(videoId, out var streaming);
+                running = Task.Run(() => FetchCaptionsAsync(videoId, caption, folder, file, streaming));
+                _captions[key] = running;
+                running.ContinueWith(
+                    _ =>
+                    {
+                        lock (_lock)
+                        {
+                            _captions.Remove(key);
+                        }
+                    },
+                    CancellationToken.None,
+                    TaskContinuationOptions.None,
+                    TaskScheduler.Default);
+            }
+
+            fetching = running;
+        }
+
+        return await fetching.WaitAsync(cancellationToken).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
@@ -365,6 +433,8 @@ public sealed partial class TrailerStreams : IDisposable
                 : null;
             Delete(streaming.Folder);
             Directory.CreateDirectory(streaming.Folder);
+            await File.WriteAllTextAsync(Path.Combine(streaming.Folder, InfoName), lookup.Output, token).ConfigureAwait(false);
+            streaming.LookedUp.TrySetResult();
             var result = await _processRunner.RunAsync(ffmpeg, plan.FfmpegArguments(streaming.Folder, crop), LongestTrailer, token).ConfigureAwait(false);
             var playlist = Read(Path.Combine(streaming.Folder, TrailerStreamPlan.PlaylistName));
             if (result.ExitCode != 0 || playlist is null || !TrailerStreamPlan.IsComplete(playlist))
@@ -390,6 +460,7 @@ public sealed partial class TrailerStreams : IDisposable
         }
         finally
         {
+            streaming.LookedUp.TrySetResult();
             lock (_lock)
             {
                 if (refusal != TrailerStreamState.Ready)
@@ -494,9 +565,151 @@ public sealed partial class TrailerStreams : IDisposable
     [GeneratedRegex("^[A-Za-z0-9_-]{11}$")]
     private static partial Regex VideoId();
 
+    private async Task<string?> FetchCaptionsAsync(string videoId, CaptionLanguage caption, string folder, string file, Streaming? streaming)
+    {
+        var token = _stopping.Token;
+        var none = Path.Combine(folder, $"{YtDlp.TrailerName}.{caption.Code}.none");
+        var work = Path.Combine(_workFolder, "captions", $"{videoId}-{caption.Code}");
+        try
+        {
+            if (streaming is not null)
+            {
+                await streaming.LookedUp.Task.WaitAsync(LookupTimeout, token).ConfigureAwait(false);
+            }
+
+            if (File.Exists(none) || Read(Path.Combine(folder, InfoName)) is not { } info)
+            {
+                return null;
+            }
+
+            if (await _tools.GetAsync(TrailerTools.OnRequestMaxAge, token).ConfigureAwait(false) is not { } tools)
+            {
+                return null;
+            }
+
+            if (!Captions.Choose(info, [caption]).TryGetValue(caption.Code, out var key))
+            {
+                await File.WriteAllTextAsync(none, string.Empty, token).ConfigureAwait(false);
+                return null;
+            }
+
+            // YouTube's links last some hours, and a trailer is kept for days.
+            if (Captions.Expiry(info, [key]) is { } expiry && expiry - _timeProvider.GetUtcNow() < CaptionLinksMargin)
+            {
+                if (await LookUpAgainAsync(videoId, folder, tools, token).ConfigureAwait(false) is not { } fresh)
+                {
+                    return null;
+                }
+
+                info = fresh;
+                if (!Captions.Choose(info, [caption]).TryGetValue(caption.Code, out key))
+                {
+                    await File.WriteAllTextAsync(none, string.Empty, token).ConfigureAwait(false);
+                    return null;
+                }
+            }
+
+            await _captionFetches.WaitAsync(token).ConfigureAwait(false);
+            try
+            {
+                Delete(work);
+                Directory.CreateDirectory(work);
+                var infoFile = Path.Combine(work, InfoName);
+                await File.WriteAllTextAsync(infoFile, info, token).ConfigureAwait(false);
+                var result = await _processRunner.RunAsync(tools.YtDlp, YtDlp.CaptionArguments(infoFile, [key], work, _workFolder, tools.Deno, 0), CaptionsTimeout, token).ConfigureAwait(false);
+                if (Read(YtDlp.CaptionFile(work, key)) is not { } json)
+                {
+                    _logger.LogInformation("Couldn't fetch trailer {VideoId}'s captions in {Language}: {Error}", videoId, caption.Code, YtDlp.Errors(result.Error));
+                    if (result.ExitCode != 0 && YtDlp.Classify(result.Error) == DownloadFailure.Blocked)
+                    {
+                        _youTube.Blocked();
+                    }
+
+                    return null;
+                }
+
+                if (!Directory.Exists(folder))
+                {
+                    // Deleted meanwhile, as the cache was cleaned up.
+                    return null;
+                }
+
+                if (Captions.ToSrt(json) is not { } srt)
+                {
+                    await File.WriteAllTextAsync(none, string.Empty, token).ConfigureAwait(false);
+                    return null;
+                }
+
+                await File.WriteAllTextAsync(file + ".partial", srt, token).ConfigureAwait(false);
+                File.Move(file + ".partial", file, overwrite: true);
+                return file;
+            }
+            finally
+            {
+                _captionFetches.Release();
+                Delete(work);
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            return null;
+        }
+        catch (TimeoutException)
+        {
+            return null;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            _logger.LogWarning(exception, "Couldn't fetch trailer {VideoId}'s captions in {Language}", videoId, caption.Code);
+            return null;
+        }
+    }
+
+    /// <summary>Looks trailer <paramref name="videoId"/> up again, as a lookup on request, for links to its captions that still work.</summary>
+    /// <returns>What yt-dlp found, else null where it couldn't, or YouTube is turning the server away or has been asked enough lately.</returns>
+    private async Task<string?> LookUpAgainAsync(string videoId, string folder, TrailerToolPaths tools, CancellationToken token)
+    {
+        if (_youTube.LookUpOnRequest() != YouTubeAnswer.Open)
+        {
+            return null;
+        }
+
+        ProcessResult lookup;
+        await _lookups.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            lookup = await _processRunner.RunAsync(tools.YtDlp, YtDlp.LookupArguments(videoId, _workFolder, tools.Deno), LookupTimeout, token).ConfigureAwait(false);
+        }
+        finally
+        {
+            _lookups.Release();
+        }
+
+        if (lookup.ExitCode != 0)
+        {
+            if (YtDlp.Classify(lookup.Error) == DownloadFailure.Blocked)
+            {
+                _youTube.Blocked();
+            }
+
+            return null;
+        }
+
+        if (!Directory.Exists(folder))
+        {
+            return null;
+        }
+
+        await File.WriteAllTextAsync(Path.Combine(folder, InfoName), lookup.Output, token).ConfigureAwait(false);
+        return lookup.Output;
+    }
+
     private sealed class Streaming(string folder)
     {
         public string Folder { get; } = folder;
+
+        /// <summary>Gets what's done once the trailer has been looked up, and what was found kept, or it ended without.</summary>
+        public TaskCompletionSource LookedUp { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public TimeSpan? Duration { get; set; }
 

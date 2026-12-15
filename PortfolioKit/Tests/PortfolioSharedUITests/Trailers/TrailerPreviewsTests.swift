@@ -56,6 +56,8 @@ struct TrailerPreviewsTests {
 
         #expect(card.showsTrailer)
         #expect(card.trailerSurface != nil)
+        // Its subtitles, to draw over the card.
+        #expect(card.trailerSubtitles != nil)
         #expect(setup.engine.loads.map(\.source) == [source])
         // 10 s in.
         #expect(setup.engine.loads.map(\.position) == [.seconds(10)])
@@ -160,6 +162,7 @@ struct TrailerPreviewsTests {
         // The first goes at once, with nothing left of it.
         #expect(!first.showsTrailer)
         #expect(first.trailerSurface == nil)
+        #expect(first.trailerSubtitles == nil)
         await waitUntil { second.showsTrailer }
         #expect(second.showsTrailer)
         #expect(setup.engine.loads.count == 2)
@@ -233,6 +236,7 @@ struct TrailerPreviewsTests {
         #expect(!setup.trailers.isPlaying(in: card))
         await waitUntil { card.trailerSurface == nil }
         #expect(card.trailerSurface == nil)
+        #expect(card.trailerSubtitles == nil)
         await waitUntil { setup.engine.isStopped }
         #expect(setup.engine.isStopped)
     }

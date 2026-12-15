@@ -6,14 +6,45 @@ import SwiftUI
 /// a cue asks), in the user's caption style or as the file has it (`drawsOriginalSubtitles`), pictures
 /// where the disc puts them, and an ASS track as the file has it, drawn by libass across the picture
 /// (`ASSSubtitlesView`). They all rise above whatever covers the bottom (`subtitlesBottomInset`), such as
-/// a player's controls.
+/// a player's controls. Over a picture covering its space, such as a trailer in a card, text goes where
+/// `subtitlesPlacement` says, at the size it says.
 struct SubtitlesView: View {
     let viewModel: SubtitlesViewModel
 
     @Environment(\.subtitlesBottomInset) private var bottomInset
     @Environment(\.drawsOriginalSubtitles) private var drawsOriginal
+    @Environment(\.subtitlesPlacement) private var placement
 
     var body: some View {
+        if let placement {
+            placed(placement)
+        } else {
+            overPicture
+        }
+    }
+
+    /// Text over the whole of the space, at `placement`'s size, from its top: all of it, wherever a cue asks
+    /// to be, since the space's bottom is a card's details. Pictures and ASS aren't drawn there: the plugin's
+    /// captions are text.
+    private func placed(_ placement: SubtitlesPlacement) -> some View {
+        GeometryReader { proxy in
+            let texts = viewModel.lines(keepingColors: false).compactMap { line -> AttributedString? in
+                guard case .text(let text) = line.content else { return nil }
+                return text
+            }
+            if !texts.isEmpty {
+                CaptionTextView(lines: texts, style: viewModel.style, size: placement.textSize)
+                    .frame(maxWidth: proxy.size.width * placement.widthShare)
+                    .padding(.top, placement.topInset)
+                    .frame(width: proxy.size.width, height: proxy.size.height, alignment: .top)
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .onAppear { viewModel.draw(original: false) }
+    }
+
+    private var overPicture: some View {
         GeometryReader { proxy in
             let video = viewModel.videoRect(in: proxy.size)
             let lines = viewModel.lines(keepingColors: drawsOriginal)

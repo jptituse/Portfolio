@@ -30,6 +30,50 @@ public class YtDlpTests
     }
 
     [Fact]
+    public void WritesWhatItFoundWithEveryCaptionListedAndNoneFetched()
+    {
+        var arguments = YtDlp.Arguments("https://youtu.be/abc", "/trailers", "/work", "/tools/deno", null, "item");
+
+        Assert.Contains("--write-info-json", arguments);
+        Assert.Contains($"infojson:{Path.Combine("/work", "info")}", arguments);
+        Assert.Contains("infojson:item", arguments);
+        // Translations of captions someone uploaded are listed only while automatic captions are asked for.
+        Assert.Contains("--write-auto-subs", arguments);
+        Assert.Contains("--sub-langs=-all", arguments);
+        Assert.Equal(Path.Combine("/work", "info", "item.info.json"), YtDlp.InfoFile("/work", "item"));
+        Assert.DoesNotContain("--write-info-json", YtDlp.Arguments("https://youtu.be/abc", "/trailers", "/work", "/tools/deno", null));
+    }
+
+    [Fact]
+    public void FetchesCaptionsFromWhatItFoundInYouTubesOwnFormat()
+    {
+        var arguments = YtDlp.CaptionArguments("/work/video.info.json", ["es", "en-orig", "-all", "x/y"], "/work/captions", "/work", "/tools/deno", 2);
+
+        Assert.Equal("/work/video.info.json", After(arguments, "--load-info-json"));
+        Assert.Contains("--skip-download", arguments);
+        Assert.Contains("--write-subs", arguments);
+        Assert.Contains("--write-auto-subs", arguments);
+        // Only names, never patterns that leave some out or reach elsewhere.
+        Assert.Equal("es,en-orig", After(arguments, "--sub-langs"));
+        Assert.Equal("json3", After(arguments, "--sub-format"));
+        Assert.Equal("2", After(arguments, "--sleep-subtitles"));
+        Assert.Contains("--ignore-errors", arguments);
+        Assert.Equal("home:/work/captions", After(arguments, "--paths"));
+        Assert.Equal(Path.Combine("/work/captions", "Captions.es.json3"), YtDlp.CaptionFile("/work/captions", "es"));
+    }
+
+    [Fact]
+    public void LooksUpCaptionsWithoutDownloading()
+    {
+        var arguments = YtDlp.CaptionLookupArguments("https://youtu.be/abc", "/work", "/tools/deno");
+
+        Assert.Contains("--dump-json", arguments);
+        Assert.Contains("--sub-langs=-all", arguments);
+        Assert.Equal("0.75", After(arguments, "--sleep-requests"));
+        Assert.Equal(["--", "https://youtu.be/abc"], arguments.TakeLast(2));
+    }
+
+    [Fact]
     public void RunsUnattendedWithItsOwnTools()
     {
         var arguments = YtDlp.Arguments("https://youtu.be/abc", "/trailers", "/work", "/tools/deno", "/usr/lib/jellyfin-ffmpeg");

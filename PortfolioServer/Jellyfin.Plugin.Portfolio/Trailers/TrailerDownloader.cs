@@ -15,6 +15,8 @@ namespace Jellyfin.Plugin.Portfolio.Trailers;
 /// <param name="HistoryPath">The file of what became of each item's trailer and clip.</param>
 /// <param name="FfprobePath">The server's ffprobe, which says a downloaded trailer's codec, else null,
 /// when nothing is converted (<see cref="TrailerConversion"/>).</param>
+/// <param name="CaptionLanguages">The languages to fetch each downloaded trailer's captions in (<see
+/// cref="Captions.Wanted"/>), else none.</param>
 public sealed record TrailerRun(
     bool Movies,
     bool Shows,
@@ -25,7 +27,8 @@ public sealed record TrailerRun(
     ToneMapping? ToneMapping,
     string WorkFolder,
     string HistoryPath,
-    string? FfprobePath = null);
+    string? FfprobePath = null,
+    IReadOnlyList<CaptionLanguage>? CaptionLanguages = null);
 
 /// <summary>What a run did.</summary>
 /// <param name="Downloaded">How many trailers it downloaded.</param>
@@ -34,7 +37,8 @@ public sealed record TrailerRun(
 /// <param name="Failed">How many trailers and clips failed: trailers to try again next run, clips once their file changes.</param>
 /// <param name="WasBlocked">Whether YouTube turned the server away, which ended the run's downloads.</param>
 /// <param name="Converted">How many downloaded trailers it made H.264.</param>
-public sealed record TrailerRunSummary(int Downloaded, int Clipped, int Unavailable, int Failed, bool WasBlocked, int Converted = 0);
+/// <param name="Captioned">How many downloaded trailers it fetched captions for.</param>
+public sealed record TrailerRunSummary(int Downloaded, int Clipped, int Unavailable, int Failed, bool WasBlocked, int Converted = 0, int Captioned = 0);
 
 /// <summary>
 /// Downloads the trailers of movies and shows that have none of their own into a <c>trailers</c> folder in
@@ -47,6 +51,19 @@ public class TrailerDownloader
 {
     /// <summary>How long one trailer may take before yt-dlp is stopped.</summary>
     internal static readonly TimeSpan DownloadTimeout = TimeSpan.FromMinutes(15);
+
+    /// <summary>How long looking up a trailer's captions, or fetching them, may take, mine.</summary>
+    internal static readonly TimeSpan CaptionsTimeout = TimeSpan.FromMinutes(3);
+
+    /// <summary>
+    /// The most trailers downloaded before whose captions a run looks up on YouTube, each asking it as a
+    /// download does, so a library's worth of trailers downloaded before captions came in, or a user's new
+    /// language, is caught up over a few nights, mine.
+    /// </summary>
+    internal const int MostCaptionLookups = 50;
+
+    /// <summary>How long yt-dlp pauses before fetching each caption, in seconds, mine.</summary>
+    internal const int CaptionPause = 2;
 
     private static readonly HashSet<string> _videoExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -91,7 +108,10 @@ public class TrailerDownloader
         // Downloaded before, as it came, such as before the server converted them; neither asks YouTube.
         IReadOnlyList<Guid> earlier = run.FfprobePath is not null && run.FfmpegPath is not null ? history.DownloadsToConvert() : [];
         var total = Math.Max(1, candidates.Count + earlier.Count);
-        int downloaded = 0, clipped = 0, unavailable = 0, failed = 0, converted = 0;
+        int downloaded = 0, clipped = 0, unavailable = 0, failed = 0, converted = 0, captioned = 0;
+        var captionLanguages = run.CaptionLanguages ?? [];
+        // Downloaded this run, whose captions were asked for as they were, so the pass over those before skips them.
+        var downloadedNow = new HashSet<Guid>();
         var blocked = false;
         for (var index = 0; index < candidates.Count; index++)
         {
@@ -132,6 +152,17 @@ public class TrailerDownloader
                         downloaded++;
                         history.Record(item.Id, trailer.Url, TrailerOutcome.Downloaded, _timeProvider.GetUtcNow());
                         RemoveClip(item, history);
+                        downloadedNow.Add(item.Id);
+                        switch (await CaptionsAfterDownloadAsync(item, run, history, cancellationToken).ConfigureAwait(false))
+                        {
+                            case CaptionsOutcome.Fetched:
+                                captioned++;
+                                break;
+                            case CaptionsOutcome.Blocked:
+                                blocked = true;
+                                break;
+                        }
+
                         // Before the server first looks at it, so it never lists it as it came.
                         switch (await ConvertAsync(item.Id, item.Name, item.Folder, run, history, cancellationToken).ConfigureAwait(false))
                         {
@@ -144,6 +175,11 @@ public class TrailerDownloader
                         }
 
                         _library.Refresh(item.Id);
+                        if (blocked)
+                        {
+                            break;
+                        }
+
                         continue;
                     case DownloadFailure.Unavailable:
                         unavailable++;
@@ -212,8 +248,216 @@ public class TrailerDownloader
             }
         }
 
+        if (!blocked && captionLanguages.Count > 0)
+        {
+            (captioned, blocked) = await CaptionEarlierDownloadsAsync(captioned, run, captionLanguages, downloadedNow, history, cancellationToken).ConfigureAwait(false);
+        }
+
         progress.Report(100);
-        return new TrailerRunSummary(downloaded, clipped, unavailable, failed, blocked, converted);
+        return new TrailerRunSummary(downloaded, clipped, unavailable, failed, blocked, converted, captioned);
+    }
+
+    /// <summary>
+    /// Fetches the captions of trailers downloaded before, in the languages they weren't asked for in, looking
+    /// each up on YouTube again, at most <see cref="MostCaptionLookups"/> a run.
+    /// </summary>
+    /// <returns>How many trailers have had captions fetched, and whether YouTube turned the server away.</returns>
+    private async Task<(int Captioned, bool Blocked)> CaptionEarlierDownloadsAsync(
+        int captioned,
+        TrailerRun run,
+        IReadOnlyList<CaptionLanguage> languages,
+        HashSet<Guid> downloadedNow,
+        TrailerHistory history,
+        CancellationToken cancellationToken)
+    {
+        var lookups = 0;
+        foreach (var (itemId, url) in history.DownloadsWantingCaptions(languages.Select(language => language.Code).ToList()))
+        {
+            if (downloadedNow.Contains(itemId))
+            {
+                continue;
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            if (lookups >= MostCaptionLookups)
+            {
+                break;
+            }
+
+            if (_library.FolderOf(itemId) is not { } folder || DownloadedTrailer(folder) is not { } trailer)
+            {
+                continue;
+            }
+
+            if (_youTube.IsBlocked)
+            {
+                return (captioned, true);
+            }
+
+            lookups++;
+            var asked = history.CaptionsOf(itemId) ?? [];
+            var missing = languages.Where(language => !asked.Contains(language.Code, StringComparer.Ordinal)).ToList();
+            var lookup = await _processRunner.RunAsync(run.YtDlpPath, YtDlp.CaptionLookupArguments(url, run.WorkFolder, run.DenoPath), CaptionsTimeout, cancellationToken).ConfigureAwait(false);
+            if (lookup.ExitCode != 0)
+            {
+                switch (YtDlp.Classify(lookup.Error))
+                {
+                    case DownloadFailure.Blocked:
+                        _youTube.Blocked();
+                        _logger.LogWarning("YouTube is turning the server away, so captions wait until the next run");
+                        return (captioned, true);
+                    case DownloadFailure.Unavailable:
+                        // Gone from YouTube since, so there's nothing more to ask for.
+                        history.RecordCaptions(itemId, missing.Select(language => language.Code));
+                        break;
+                    default:
+                        _logger.LogInformation("Couldn't look up the captions of {Url}: {Error}", url, YtDlp.Errors(lookup.Error));
+                        break;
+                }
+
+                continue;
+            }
+
+            switch (await FetchCaptionsAsync(itemId, trailer, lookup.Output, missing, run, history, cancellationToken).ConfigureAwait(false))
+            {
+                case CaptionsOutcome.Fetched:
+                    captioned++;
+                    _library.Refresh(itemId);
+                    break;
+                case CaptionsOutcome.Blocked:
+                    return (captioned, true);
+            }
+        }
+
+        return (captioned, false);
+    }
+
+    /// <summary>Fetches the captions of a trailer just downloaded, from what yt-dlp found of it as it did.</summary>
+    private async Task<CaptionsOutcome> CaptionsAfterDownloadAsync(TrailerCandidate item, TrailerRun run, TrailerHistory history, CancellationToken cancellationToken)
+    {
+        var infoFile = YtDlp.InfoFile(run.WorkFolder, InfoName(item.Id));
+        try
+        {
+            if (run.CaptionLanguages is not { Count: > 0 } languages || DownloadedTrailer(item.Folder) is not { } trailer)
+            {
+                return CaptionsOutcome.None;
+            }
+
+            if (ReadText(infoFile) is not { } info)
+            {
+                // Without it, the trailer's captions wait for the pass over those downloaded before.
+                return CaptionsOutcome.None;
+            }
+
+            return await FetchCaptionsAsync(item.Id, trailer, info, languages, run, history, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            TryDeleteFile(infoFile);
+        }
+    }
+
+    /// <summary>
+    /// Fetches a downloaded trailer's captions in <paramref name="languages"/>, as SRT beside it, which the server
+    /// reads as its subtitles (<c>Trailer.spa.srt</c>), and notes them in its history with the languages YouTube
+    /// has none in, so they aren't asked for again; one that failed is asked for again next run.
+    /// </summary>
+    private async Task<CaptionsOutcome> FetchCaptionsAsync(
+        Guid itemId,
+        string trailer,
+        string info,
+        IReadOnlyList<CaptionLanguage> languages,
+        TrailerRun run,
+        TrailerHistory history,
+        CancellationToken cancellationToken)
+    {
+        var chosen = Captions.Choose(info, languages);
+        var settled = languages.Where(language => !chosen.ContainsKey(language.Code)).Select(language => language.Code).ToList();
+        var fetched = 0;
+        var outcome = CaptionsOutcome.None;
+        if (chosen.Count > 0)
+        {
+            var work = Path.Combine(run.WorkFolder, "captions");
+            TryDelete(work);
+            try
+            {
+                Directory.CreateDirectory(work);
+                var infoFile = Path.Combine(work, "video.info.json");
+                await File.WriteAllTextAsync(infoFile, info, cancellationToken).ConfigureAwait(false);
+                var arguments = YtDlp.CaptionArguments(infoFile, chosen.Values.Distinct(StringComparer.Ordinal), work, run.WorkFolder, run.DenoPath, CaptionPause);
+                var result = await _processRunner.RunAsync(run.YtDlpPath, arguments, CaptionsTimeout, cancellationToken).ConfigureAwait(false);
+                var folder = Path.GetDirectoryName(trailer)!;
+                var name = Path.GetFileNameWithoutExtension(trailer);
+                foreach (var (code, key) in chosen)
+                {
+                    if (ReadText(YtDlp.CaptionFile(work, key)) is not { } json)
+                    {
+                        continue;
+                    }
+
+                    settled.Add(code);
+                    if (Captions.ToSrt(json) is { } srt)
+                    {
+                        await WriteAtomicallyAsync(Captions.FileOf(folder, name, code), srt, cancellationToken).ConfigureAwait(false);
+                        fetched++;
+                    }
+                }
+
+                if (settled.Count < languages.Count && result.ExitCode != 0)
+                {
+                    _logger.LogInformation("Couldn't fetch all of {Trailer}'s captions: {Error}", trailer, YtDlp.Errors(result.Error));
+                    if (YtDlp.Classify(result.Error) == DownloadFailure.Blocked)
+                    {
+                        _youTube.Blocked();
+                        outcome = CaptionsOutcome.Blocked;
+                    }
+                }
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                _logger.LogWarning(exception, "Couldn't keep {Trailer}'s captions", trailer);
+            }
+            finally
+            {
+                TryDelete(work);
+            }
+        }
+
+        history.RecordCaptions(itemId, settled);
+        return outcome == CaptionsOutcome.Blocked ? outcome : fetched > 0 ? CaptionsOutcome.Fetched : CaptionsOutcome.None;
+    }
+
+    private static string InfoName(Guid itemId) => itemId.ToString("N", System.Globalization.CultureInfo.InvariantCulture);
+
+    private static string? ReadText(string path)
+    {
+        try
+        {
+            return File.Exists(path) ? File.ReadAllText(path) : null;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    private static async Task WriteAtomicallyAsync(string path, string contents, CancellationToken cancellationToken)
+    {
+        var temporary = path + ".partial";
+        await File.WriteAllTextAsync(temporary, contents, cancellationToken).ConfigureAwait(false);
+        File.Move(temporary, path, overwrite: true);
+    }
+
+    private void TryDeleteFile(string path)
+    {
+        try
+        {
+            File.Delete(path);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogDebug(exception, "Couldn't delete {File}", path);
+        }
     }
 
     /// <summary>
@@ -312,7 +556,8 @@ public class TrailerDownloader
     {
         var folderExisted = Directory.Exists(trailersFolder);
         var ffmpegFolder = run.FfmpegPath is null ? null : Path.GetDirectoryName(run.FfmpegPath);
-        var arguments = YtDlp.Arguments(trailer.Url, trailersFolder, run.WorkFolder, run.DenoPath, ffmpegFolder);
+        var infoName = run.CaptionLanguages is { Count: > 0 } ? InfoName(item.Id) : null;
+        var arguments = YtDlp.Arguments(trailer.Url, trailersFolder, run.WorkFolder, run.DenoPath, ffmpegFolder, infoName);
         ProcessResult result;
         try
         {
@@ -333,6 +578,11 @@ public class TrailerDownloader
         if (!folderExisted)
         {
             DeleteIfEmpty(trailersFolder);
+        }
+
+        if (infoName is not null)
+        {
+            TryDeleteFile(YtDlp.InfoFile(run.WorkFolder, infoName));
         }
 
         if (result.ExitCode == 0)
@@ -484,4 +734,17 @@ public class TrailerDownloader
             _logger.LogDebug(exception, "Couldn't clear {Folder}", folder);
         }
     }
+}
+
+/// <summary>What became of fetching a trailer's captions.</summary>
+internal enum CaptionsOutcome
+{
+    /// <summary>None were fetched: YouTube has none in its languages, or they failed.</summary>
+    None,
+
+    /// <summary>Some were fetched.</summary>
+    Fetched,
+
+    /// <summary>YouTube turned the server away.</summary>
+    Blocked,
 }

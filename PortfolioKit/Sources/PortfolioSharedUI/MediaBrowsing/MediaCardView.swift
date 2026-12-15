@@ -1,4 +1,5 @@
 import PortfolioShared
+import PortfolioSharedPlaybackEngine
 import SwiftUI
 
 /// An item's card, in any form. Its artwork fills the card, keeping its proportions, unless it's given a
@@ -117,9 +118,25 @@ public struct MediaCardView: View {
                 }
             }
             .overlay {
+                // Over the card itself, not its landscape art, which can run past it; out of the motion, as
+                // its labels are.
+                if hostsTrailer, let subtitles = viewModel.trailerSubtitles {
+                    subtitles
+                        .environment(\.subtitlesPlacement, form == .fullScreen ? Metrics.fullScreenTrailerSubtitles : Metrics.rowTrailerSubtitles)
+                        .opacity(showsTrailerSubtitles(in: form, showsDetails: showsDetails) ? 1 : 0)
+                }
+            }
+            .overlay {
                 Color.black.opacity(viewModel.isDimmed(in: layer) ? Metrics.dimmedOpacity : 0)
             }
             .clipShape(UnevenRoundedRectangle(cornerRadii: Metrics.cornerRadii(for: form)))
+    }
+
+    /// Whether its trailer's subtitles show: while its trailer does, and its labels, so they're never drawn
+    /// mid-motion, at a size for one form in a frame of another.
+    private func showsTrailerSubtitles(in form: MediaCardForm, showsDetails: Bool) -> Bool {
+        guard viewModel.showsTrailer, viewModel.showsLandscapeArtwork(in: layer) else { return false }
+        return form == .poster ? viewModel.showsLogo(in: layer) : showsDetails
     }
 
     /// Whether the details are built: on a platter or full screen, and on a poster only while it's warm,

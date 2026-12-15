@@ -35,6 +35,10 @@ public final class MediaCardViewModel {
     /// hosting it draws over its landscape art: there, unseen, from when it starts opening, so it's laid
     /// out by the time it plays.
     public internal(set) var trailerSurface: AnyView?
+    /// The subtitles of the item's trailer while one plays in the card, which the view hosting its picture
+    /// draws over the card itself (`subtitlesPlacement`), not over its landscape art, which can run past the
+    /// card.
+    public internal(set) var trailerSubtitles: AnyView?
     /// Whether the trailer's picture shows: once it plays, until it ends or stops.
     public internal(set) var showsTrailer = false
     /// Whether the labels of the card's current form are showing.
