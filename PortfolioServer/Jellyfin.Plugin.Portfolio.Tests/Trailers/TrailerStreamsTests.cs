@@ -15,6 +15,7 @@ public sealed class TrailerStreamsTests : IDisposable
     private readonly FakeStreamTools _tools = new();
     private readonly YouTubeGate _youTube;
     private readonly List<TrailerStreams> _streams = [];
+    private readonly FakeCaptionLanguages _languages = new();
 
     public TrailerStreamsTests() => _youTube = new YouTubeGate(_time);
 
@@ -44,6 +45,80 @@ public sealed class TrailerStreamsTests : IDisposable
         Assert.Equal([Dune], _tools.Lookups);
         Assert.Contains("#EXT-X-START:TIME-OFFSET=0", streams.Playlist(Dune, "?ApiKey=abc"), StringComparison.Ordinal);
         Assert.Contains("segment00000.m4s?ApiKey=abc", streams.Playlist(Dune, "?ApiKey=abc"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task FetchesATrailersCaptionsOnceItsLookedUp()
+    {
+        var streams = Streams();
+        await StreamAsync(streams, Dune);
+
+        var file = await streams.CaptionsAsync(Dune, "spa", CancellationToken.None);
+
+        Assert.Equal(Path.Combine(CacheFolder, Dune, "Trailer.spa.srt"), file);
+        Assert.Equal("1\n00:00:01,000 --> 00:00:03,000\nes\n\n", File.ReadAllText(file!));
+        Assert.Equal([["es"]], _tools.CaptionFetches);
+        // From what was found as it was looked up, asking YouTube nothing more.
+        Assert.Equal([Dune], _tools.Lookups);
+    }
+
+    [Fact]
+    public async Task KeepsATrailersCaptions()
+    {
+        var streams = Streams();
+        await StreamAsync(streams, Dune);
+
+        await streams.CaptionsAsync(Dune, "spa", CancellationToken.None);
+        await streams.CaptionsAsync(Dune, "spa", CancellationToken.None);
+
+        Assert.Single(_tools.CaptionFetches);
+    }
+
+    [Fact]
+    public async Task FetchesCaptionsWhileTheTrailerStreams()
+    {
+        _tools.Hold(Dune);
+        var streams = Streams();
+        streams.Start(Dune);
+
+        var captions = streams.CaptionsAsync(Dune, "eng", CancellationToken.None);
+        await Eventually(() => _tools.IsStreaming(Dune));
+        var file = await captions;
+
+        Assert.Equal([["en"]], _tools.CaptionFetches);
+        Assert.Equal(Path.Combine(CacheFolder, Dune, "Trailer.eng.srt"), file);
+    }
+
+    [Fact]
+    public async Task HasNoCaptionsWhereYouTubeHasNoneInTheLanguage()
+    {
+        _tools.AutomaticCaptions = [];
+        var streams = Streams();
+        await StreamAsync(streams, Dune);
+
+        Assert.Null(await streams.CaptionsAsync(Dune, "spa", CancellationToken.None));
+        Assert.Null(await streams.CaptionsAsync(Dune, "spa", CancellationToken.None));
+        Assert.Empty(_tools.CaptionFetches);
+    }
+
+    [Fact]
+    public async Task HasNoCaptionsForATrailerNotStreamed()
+    {
+        Assert.Null(await Streams().CaptionsAsync(Dune, "spa", CancellationToken.None));
+        Assert.Null(await Streams().CaptionsAsync("not an id", "spa", CancellationToken.None));
+        Assert.Empty(_tools.Lookups);
+    }
+
+    [Fact]
+    public async Task LooksATrailerUpAgainOnceItsCaptionLinksStopWorking()
+    {
+        _tools.CaptionsExpire = _time.GetUtcNow().AddMinutes(1).ToUnixTimeSeconds();
+        var streams = Streams();
+        await StreamAsync(streams, Dune);
+        _tools.CaptionsExpire = _time.GetUtcNow().AddHours(6).ToUnixTimeSeconds();
+
+        Assert.NotNull(await streams.CaptionsAsync(Dune, "spa", CancellationToken.None));
+        Assert.Equal([Dune, Dune], _tools.Lookups);
     }
 
     [Fact]
@@ -343,6 +418,7 @@ public sealed class TrailerStreamsTests : IDisposable
     {
         var streams = new TrailerStreams(
             new FakeTrailerTools(tools),
+            _languages,
             _tools,
             _youTube,
             CacheFolder,
@@ -385,8 +461,8 @@ internal sealed class FakeTrailerTools(bool exists) : ITrailerTools
 /// </summary>
 internal sealed class FakeStreamTools : IProcessRunner
 {
-    /// <summary>A little more than a fake trailer takes of the cache: its three files, playlist and marker.</summary>
-    public const long TrailerSize = 600;
+    /// <summary>A little more than a fake trailer takes of the cache: its three files, playlist, lookup and marker.</summary>
+    public const long TrailerSize = 2600;
 
     private readonly Lock _lock = new();
     private readonly Dictionary<string, string> _errors = [];
@@ -396,6 +472,15 @@ internal sealed class FakeStreamTools : IProcessRunner
     private readonly HashSet<string> _streaming = [];
 
     public List<string> Lookups { get; } = [];
+
+    /// <summary>Gets or sets YouTube's own captions of every trailer, by yt-dlp's names.</summary>
+    public string[] AutomaticCaptions { get; set; } = ["es", "en-orig", "en"];
+
+    /// <summary>Gets or sets when the links to every trailer's captions stop working, in seconds since 1970.</summary>
+    public long CaptionsExpire { get; set; } = 1_900_000_000;
+
+    /// <summary>Gets yt-dlp's names of the captions it fetched, each run's.</summary>
+    public List<IReadOnlyList<string>> CaptionFetches { get; } = [];
 
     public List<string> Streamed { get; } = [];
 
@@ -442,6 +527,14 @@ internal sealed class FakeStreamTools : IProcessRunner
 
     public async Task<ProcessResult> RunAsync(string fileName, IReadOnlyList<string> arguments, TimeSpan timeout, CancellationToken cancellationToken)
     {
+        if (fileName == FakeTools.YtDlpPath && arguments.Contains("--load-info-json"))
+        {
+            lock (_lock)
+            {
+                return FakeCaptions.Fetch(arguments, CaptionFetches, null);
+            }
+        }
+
         if (fileName == FakeTools.YtDlpPath)
         {
             var videoId = arguments[^1][^11..];
@@ -456,8 +549,11 @@ internal sealed class FakeStreamTools : IProcessRunner
             }
 
             var duration = _lengths.TryGetValue(videoId, out var length) ? length.TotalSeconds : 150.5;
-            var json = YtDlpJson.Separate(duration: duration, width: PictureSize?.Width ?? 0, height: PictureSize?.Height ?? 0);
-            return new ProcessResult(0, json.Replace("abcdefghijk", videoId, StringComparison.Ordinal), string.Empty);
+            var json = System.Text.Json.Nodes.JsonNode.Parse(YtDlpJson.Separate(duration: duration, width: PictureSize?.Width ?? 0, height: PictureSize?.Height ?? 0))!.AsObject();
+            var captions = System.Text.Json.Nodes.JsonNode.Parse(FakeCaptions.Info(automatic: AutomaticCaptions, expire: CaptionsExpire))!.AsObject();
+            json["subtitles"] = captions["subtitles"]!.DeepClone();
+            json["automatic_captions"] = captions["automatic_captions"]!.DeepClone();
+            return new ProcessResult(0, json.ToJsonString().Replace("abcdefghijk", videoId, StringComparison.Ordinal), string.Empty);
         }
 
         if (BlackBars.IsDetection(arguments))

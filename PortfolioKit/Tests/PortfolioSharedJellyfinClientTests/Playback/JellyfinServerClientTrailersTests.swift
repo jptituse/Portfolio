@@ -39,6 +39,27 @@ struct JellyfinServerClientTrailersTests {
         #expect(!mock.requests.contains { $0.url?.path.hasSuffix("/SpecialFeatures") == true })
     }
 
+    @Test func showsATrailersSubtitlesInTheLanguageAsked() async throws {
+        var arrival = MockJellyfinServer.Item(name: "Arrival")
+        let trailer = MockJellyfinServer.Extra(name: "Trailer", extraType: "Trailer", subtitleLanguages: ["eng", "spa"])
+        arrival.extras = [trailer]
+        let mock = MockJellyfinServer(items: [arrival])
+        let session = try await signIn(to: mock)
+
+        let source = try #require(try await client.previewSource(for: movie(arrival), session: session, subtitleLanguage: "SPA"))
+
+        #expect(source.subtitleTracks.map(\.language) == ["eng", "spa"])
+        let showing = try #require(source.showingSubtitleTrack)
+        #expect(showing.language == "spa")
+        // A file of its own, which the server sends as SRT.
+        guard case .file(let url) = showing.delivery else { Issue.record("Not a file"); return }
+        #expect(url.path == "/Videos/\(trailer.id)/\(trailer.id)/Subtitles/2/Stream.srt")
+        // In none it has, none show.
+        let none = try await client.previewSource(for: movie(arrival), session: session, subtitleLanguage: "jpn")
+        #expect(none?.subtitleTracks.count == 2)
+        #expect(none?.showingSubtitleTrack == nil)
+    }
+
     @Test func playsAnItemsClipWhereItHasNoTrailer() async throws {
         var arrival = MockJellyfinServer.Item(name: "Arrival")
         let clip = MockJellyfinServer.Extra(name: "Clip", extraType: "Clip")
@@ -111,5 +132,25 @@ struct JellyfinServerClientTrailersTests {
         #expect(source.url.path == "/Portfolio/Trailers/n9xhJrPXop4/stream.m3u8")
         #expect(source.url.query() == "ApiKey=\(session.accessToken)")
         #expect(source.httpHeaders.isEmpty)
+        #expect(source.subtitleTracks.isEmpty)
+    }
+
+    @Test func streamsATrailersCaptionsInTheLanguageAsked() async throws {
+        let mock = MockJellyfinServer()
+        mock.portfolioPlugin = .init()
+        let session = try await signIn(to: mock)
+
+        let source = try #require(client.trailerStreamSource("n9xhJrPXop4", session: session, subtitleLanguage: "spa"))
+
+        let showing = try #require(source.showingSubtitleTrack)
+        guard case .file(let url) = showing.delivery else { Issue.record("Not a file"); return }
+        #expect(url.path == "/Portfolio/Trailers/n9xhJrPXop4/Subtitles/spa.srt")
+        #expect(url.query() == "ApiKey=\(session.accessToken)")
+        // Something that isn't a language's code isn't sent.
+        #expect(client.trailerStreamSource("n9xhJrPXop4", session: session, subtitleLanguage: "../x")?.subtitleTracks.isEmpty == true)
+        // And getting it ready has the server fetch them too.
+        _ = try await client.prepareTrailer("n9xhJrPXop4", session: session, subtitleLanguage: "spa")
+        let prepare = try #require(mock.requests.last { $0.url?.path.hasSuffix("/Prepare") == true })
+        #expect(prepare.url?.query()?.contains("subtitleLanguage=spa") == true)
     }
 }

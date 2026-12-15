@@ -98,6 +98,40 @@ public sealed class TrailerHistory
             .Select(entry => entry.Key)
             .ToList();
 
+    /// <summary>
+    /// The trailers downloaded here whose captions haven't been asked for in all of <paramref name="languages"/>,
+    /// such as those downloaded before the plugin fetched captions, or since someone chose another language.
+    /// </summary>
+    /// <param name="languages">The languages, as the server names them.</param>
+    /// <returns>Each one's item and trailer.</returns>
+    public IReadOnlyList<(Guid ItemId, string Url)> DownloadsWantingCaptions(IReadOnlyCollection<string> languages) =>
+        languages.Count == 0
+            ? []
+            : _records.Trailers
+                .Where(entry => entry.Value.Outcome == TrailerOutcome.Downloaded
+                    && !languages.All(language => entry.Value.Captions?.Contains(language, StringComparer.Ordinal) == true))
+                .Select(entry => (entry.Key, entry.Value.Url))
+                .ToList();
+
+    /// <summary>The languages a downloaded trailer's captions were asked for in, else null where they weren't.</summary>
+    /// <param name="itemId">The item.</param>
+    /// <returns>The languages.</returns>
+    public IReadOnlyList<string>? CaptionsOf(Guid itemId) =>
+        _records.Trailers.TryGetValue(itemId, out var entry) ? entry.Captions : null;
+
+    /// <summary>Notes that a downloaded trailer's captions were asked for in <paramref name="languages"/>, with those asked for before.</summary>
+    /// <param name="itemId">The item.</param>
+    /// <param name="languages">The languages, as the server names them.</param>
+    public void RecordCaptions(Guid itemId, IEnumerable<string> languages)
+    {
+        if (_records.Trailers.TryGetValue(itemId, out var entry))
+        {
+            var all = (entry.Captions ?? []).Concat(languages).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+            _records.Trailers[itemId] = entry with { Captions = all };
+            Save();
+        }
+    }
+
     /// <summary>What became of a downloaded trailer's picture, else null where it hasn't been looked at.</summary>
     /// <param name="itemId">The item.</param>
     /// <returns>Its outcome.</returns>
@@ -159,7 +193,9 @@ public sealed class TrailerHistory
         File.Move(temporary, _path, overwrite: true);
     }
 
-    private sealed record TrailerRecord(string Url, TrailerOutcome Outcome, DateTimeOffset At, TrailerConversionOutcome? Conversion = null);
+    /// <param name="Captions">The languages its captions were asked for in, as the server names them, those
+    /// YouTube has none in included; null for one downloaded before the plugin fetched captions.</param>
+    private sealed record TrailerRecord(string Url, TrailerOutcome Outcome, DateTimeOffset At, TrailerConversionOutcome? Conversion = null, IReadOnlyList<string>? Captions = null);
 
     private sealed class Records
     {

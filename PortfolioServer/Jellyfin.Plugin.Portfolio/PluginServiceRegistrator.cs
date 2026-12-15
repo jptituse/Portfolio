@@ -24,6 +24,7 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
         serviceCollection.AddSingleton<IProcessRunner, ProcessRunner>();
         serviceCollection.AddSingleton<YouTubeGate>();
         serviceCollection.AddSingleton<ITrailerLibrary, TrailerLibrary>();
+        serviceCollection.AddSingleton<ICaptionLanguages, CaptionLanguages>();
         serviceCollection.AddSingleton<TrailerDownloader>();
         serviceCollection.AddSingleton<TrailerStreams>();
 

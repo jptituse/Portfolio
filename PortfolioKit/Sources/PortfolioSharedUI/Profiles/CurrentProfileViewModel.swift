@@ -72,7 +72,7 @@ public final class CurrentProfileViewModel {
         self.preferences = preferences
         movieRequests = MovieRequests(accounts: seerr, client: client, sessionManager: sessionManager, preferences: preferences)
         subtitles = SubtitleFinding(client: client, sessionManager: sessionManager, movieRequests: movieRequests, preferences: preferences)
-        let trailerSources = TrailerSources(client: client, sessionManager: sessionManager, movieRequests: movieRequests)
+        let trailerSources = TrailerSources(client: client, sessionManager: sessionManager, movieRequests: movieRequests, preferences: preferences)
         trailers = TrailerPreviews(
             findSource: { try await trailerSources.source(for: $0) },
             isMuted: { devicePreferences.mutesPreviews },

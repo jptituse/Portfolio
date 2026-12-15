@@ -1,5 +1,6 @@
 import PortfolioShared
 import PortfolioSharedUI
+import PortfolioSharedPlaybackEngine
 import SwiftUI
 
 /// A page's top, the TV's full-screen card sized for the window, as Apple's TV app lays out a product
@@ -310,6 +311,12 @@ struct DetailHeaderView<Actions: View, Below: View>: View {
             surface
                 .opacity(card.showsTrailer ? 1 : 0)
                 .allowsHitTesting(false)
+                .transition(.identity)
+        }
+        if let subtitles = card.trailerSubtitles {
+            subtitles
+                .environment(\.subtitlesPlacement, .cardTrailer)
+                .opacity(card.showsTrailer ? 1 : 0)
                 .transition(.identity)
         }
     }

@@ -25,6 +25,17 @@ internal static class YtDlp
     /// <summary>The name a downloaded trailer has in its item's <c>trailers</c> folder, before its extension.</summary>
     public const string TrailerName = "Trailer";
 
+    /// <summary>The name yt-dlp gives the captions it fetches, before their language and format.</summary>
+    public const string CaptionsName = "Captions";
+
+    /// <summary>
+    /// Has yt-dlp list every caption YouTube has for a video in what it finds of it, without fetching any: with
+    /// <c>--write-auto-subs</c>, it lists YouTube's translations of captions someone uploaded too
+    /// (<c>es-en</c>), which it otherwise leaves out, and <c>-all</c> asks for none of them (yt-dlp's
+    /// <c>process_subtitles</c> and YouTube extractor at 2026.12.12).
+    /// </summary>
+    private static readonly string[] ListingEveryCaption = ["--write-auto-subs", "--sub-langs=-all"];
+
     /// <summary>
     /// The pictures a download may be, with the best sound: up to 4K, leaving out pictures YouTube made larger
     /// with AI (their format IDs end <c>-sr</c>, and yt-dlp ranks them no lower, so one would win) and any over
@@ -87,8 +98,11 @@ internal static class YtDlp
     /// <param name="denoPath">The Deno it runs YouTube's scripts with.</param>
     /// <param name="ffmpegFolder">The folder of the ffmpeg and ffprobe it joins the picture and sound with: the
     /// server's own. Else yt-dlp looks for them itself.</param>
+    /// <param name="infoName">Where in <paramref name="workFolder"/>'s <c>info</c> folder to write what it
+    /// found of the video as JSON (<see cref="InfoFile"/>), with every caption YouTube has for it, for its
+    /// captions to be fetched from, else null. A name of letters and digits.</param>
     /// <returns>The arguments.</returns>
-    public static IReadOnlyList<string> Arguments(string url, string trailersFolder, string workFolder, string denoPath, string? ffmpegFolder)
+    public static IReadOnlyList<string> Arguments(string url, string trailersFolder, string workFolder, string denoPath, string? ffmpegFolder, string? infoName = null)
     {
         List<string> arguments =
         [
@@ -107,6 +121,17 @@ internal static class YtDlp
             "--output", $"{TrailerName}.%(ext)s",
             "--print", "after_move:filepath",
         ];
+        if (infoName is not null)
+        {
+            arguments.AddRange(
+            [
+                "--write-info-json",
+                "--paths", $"infojson:{InfoFolder(workFolder)}",
+                "--output", $"infojson:{infoName}",
+                .. ListingEveryCaption,
+            ]);
+        }
+
         if (ffmpegFolder is not null)
         {
             arguments.AddRange(["--ffmpeg-location", ffmpegFolder]);
@@ -133,9 +158,76 @@ internal static class YtDlp
         "--format", StreamFormat,
         "--format-sort", StreamSort,
         "--dump-json",
+        .. ListingEveryCaption,
         "--",
         $"https://www.youtube.com/watch?v={videoId}",
     ];
+
+    /// <summary>
+    /// yt-dlp's arguments to look up a trailer downloaded before its captions were fetched, printing as JSON
+    /// what it finds of it, with every caption YouTube has for it, without downloading it, and with the
+    /// downloads' pause between requests.
+    /// </summary>
+    /// <param name="url">The trailer.</param>
+    /// <param name="workFolder">Where it keeps its cache.</param>
+    /// <param name="denoPath">The Deno it runs YouTube's scripts with.</param>
+    /// <returns>The arguments.</returns>
+    public static IReadOnlyList<string> CaptionLookupArguments(string url, string workFolder, string denoPath) =>
+    [
+        .. Common(denoPath, CacheFolder(workFolder)),
+        "--ignore-no-formats-error",
+        "--sleep-requests", "0.75",
+        "--dump-json",
+        .. ListingEveryCaption,
+        "--",
+        url,
+    ];
+
+    /// <summary>
+    /// yt-dlp's arguments to fetch a video's captions in YouTube's own format (<see cref="Captions.Format"/>)
+    /// from what it found of it before (<c>--load-info-json</c>), which asks YouTube nothing but the captions,
+    /// into <paramref name="folder"/> as <c>Captions.{name}.json3</c> (<see cref="CaptionFile"/>). Captions
+    /// that fail are left out rather than failing the rest.
+    /// </summary>
+    /// <param name="infoFile">What yt-dlp found of the video, as JSON.</param>
+    /// <param name="names">yt-dlp's names of the captions, each letters, digits and dashes (<see cref="Captions.Choose"/>).</param>
+    /// <param name="folder">Where to write them.</param>
+    /// <param name="workFolder">Where it keeps its cache.</param>
+    /// <param name="denoPath">The Deno it runs YouTube's scripts with.</param>
+    /// <param name="pause">How long it pauses before each, in seconds: the downloads pause, as they do between
+    /// requests, and someone waiting for a stream's doesn't.</param>
+    /// <returns>The arguments.</returns>
+    public static IReadOnlyList<string> CaptionArguments(string infoFile, IEnumerable<string> names, string folder, string workFolder, string denoPath, int pause) =>
+    [
+        .. Common(denoPath, CacheFolder(workFolder)),
+        "--load-info-json", infoFile,
+        "--skip-download",
+        "--write-subs",
+        "--write-auto-subs",
+        "--sub-langs", string.Join(',', names.Where(Captions.IsCaptionKey)),
+        "--sub-format", Captions.Format,
+        "--sleep-subtitles", pause.ToString(System.Globalization.CultureInfo.InvariantCulture),
+        "--ignore-errors",
+        "--paths", $"home:{folder}",
+        "--output", $"{CaptionsName}.%(ext)s",
+    ];
+
+    /// <summary>The file yt-dlp writes captions to (<see cref="CaptionArguments"/>).</summary>
+    /// <param name="folder">Where it writes them.</param>
+    /// <param name="name">yt-dlp's name of the captions.</param>
+    /// <returns>The file.</returns>
+    public static string CaptionFile(string folder, string name) => Path.Combine(folder, $"{CaptionsName}.{name}.{Captions.Format}");
+
+    /// <summary>The file yt-dlp writes what it found of a video to as it downloads it (<see cref="Arguments"/>).</summary>
+    /// <param name="workFolder">Its work folder.</param>
+    /// <param name="infoName">The name it was given.</param>
+    /// <returns>The file.</returns>
+    public static string InfoFile(string workFolder, string infoName) => Path.Combine(InfoFolder(workFolder), $"{infoName}.info.json");
+
+    /// <summary>Where yt-dlp writes what it found of a video as it downloads it.</summary>
+    /// <param name="workFolder">Its work folder.</param>
+    /// <returns>The folder.</returns>
+    public static string InfoFolder(string workFolder) => Path.Combine(workFolder, "info");
 
     /// <summary>
     /// What became of a download yt-dlp couldn't make, from what it said: it exits with 1 for any error,

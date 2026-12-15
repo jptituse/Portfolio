@@ -1,3 +1,4 @@
+import PortfolioSharedPlaybackEngine
 import SwiftUI
 
 extension MediaCardView {
@@ -80,6 +81,15 @@ extension MediaCardView {
         /// Logos are fetched at this size and drawn smaller on wide posters.
         public static var detailsLogoSize: CGSize { detailsLogoFit.maxSize }
         public static let logoPadding: CGFloat = 20
+        /// Where a trailer's subtitles go over a card at full screen, and over Home's banner: at the top,
+        /// since its details, credits and buttons take its bottom, below the safe area (60 points on tvOS),
+        /// smaller than a player's (5% of the picture's height, 54 points at 1080p), as the card shows more
+        /// than the picture. Mine.
+        public static let fullScreenTrailerSubtitles = SubtitlesPlacement(textSize: 38, topInset: 80, widthShare: 0.6)
+        /// Where a trailer's subtitles go over a wide poster or a platter in a row: at the top, as its logo or
+        /// details take its bottom, and smaller than at full screen (the owner's call), at about a caption's
+        /// size. Mine.
+        public static let rowTrailerSubtitles = SubtitlesPlacement(textSize: 26, topInset: 20, widthShare: 0.8)
         static let logoShadowOpacity = 0.5
         static let logoShadowRadius: CGFloat = 6
 

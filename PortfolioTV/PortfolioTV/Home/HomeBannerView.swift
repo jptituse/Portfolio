@@ -1,5 +1,6 @@
 import PortfolioShared
 import PortfolioSharedUI
+import PortfolioSharedPlaybackEngine
 import SwiftUI
 
 /// Home's banner, filling the screen: the item's backdrop, its details (logo or title, metadata and
@@ -120,6 +121,14 @@ struct HomeBannerView: View {
                     .opacity(card.showsTrailer ? 1 : 0)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
+            }
+        }
+        // And its subtitles, at the top, as over a full-screen card.
+        .overlay {
+            if item.id == viewModel.current?.id, let subtitles = card.trailerSubtitles {
+                subtitles
+                    .environment(\.subtitlesPlacement, MediaCardView.Metrics.fullScreenTrailerSubtitles)
+                    .opacity(card.showsTrailer ? 1 : 0)
             }
         }
         .clipped()

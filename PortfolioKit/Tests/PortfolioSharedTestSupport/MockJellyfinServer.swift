@@ -136,10 +136,15 @@ public final class MockJellyfinServer: Sendable {
         /// `Trailer`, `Clip`, `Featurette`, `BehindTheScenes` and the like.
         public var extraType: String
         public var id = UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
+        /// The languages of its subtitle files beside it, such as the captions Portfolio's plugin fetches
+        /// with a trailer (`Trailer.spa.srt`), each a text subtitle stream of its version, in order, from
+        /// index 1 (its picture is 0).
+        public var subtitleLanguages: [String] = []
 
-        public init(name: String, extraType: String) {
+        public init(name: String, extraType: String, subtitleLanguages: [String] = []) {
             self.name = name
             self.extraType = extraType
+            self.subtitleLanguages = subtitleLanguages
         }
     }
 
@@ -795,7 +800,16 @@ public final class MockJellyfinServer: Sendable {
             return Response(status: 200, json: extras.map { extra in
                 [
                     "Id": extra.id, "Name": extra.name, "Type": "Trailer", "ExtraType": extra.extraType,
-                    "MediaSources": [["Id": extra.id, "Container": "mp4"]],
+                    "MediaSources": [[
+                        "Id": extra.id, "Container": "mp4",
+                        "MediaStreams": [["Type": "Video", "Index": 0, "Codec": "h264"] as [String: Any]]
+                            + extra.subtitleLanguages.enumerated().map { place, language in
+                                [
+                                    "Type": "Subtitle", "Index": place + 1, "Codec": "srt", "Language": language,
+                                    "DisplayTitle": language, "IsExternal": true, "IsTextSubtitleStream": true,
+                                ] as [String: Any]
+                            },
+                    ] as [String: Any]],
                 ] as [String: Any]
             })
         case ("GET", "/Portfolio/Info"):

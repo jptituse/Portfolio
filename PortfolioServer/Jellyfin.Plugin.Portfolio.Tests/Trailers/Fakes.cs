@@ -28,7 +28,11 @@ public sealed class FakeLibrary : ITrailerLibrary
 
     public void Refresh(Guid itemId) => Refreshed.Add(itemId);
 
-    public string? FolderOf(Guid itemId) => Movies.Concat(Shows).FirstOrDefault(item => item.Id == itemId)?.Folder;
+    /// <summary>Gets the folders of items the server knows, which it may no longer list without trailers.</summary>
+    public Dictionary<Guid, string> ItemFolders { get; } = [];
+
+    public string? FolderOf(Guid itemId) =>
+        ItemFolders.GetValueOrDefault(itemId) ?? Movies.Concat(Shows).FirstOrDefault(item => item.Id == itemId)?.Folder;
 }
 
 /// <summary>
@@ -149,10 +153,33 @@ public sealed class FakeTools : IProcessRunner
         return new ProcessResult(0, string.Empty, string.Empty);
     }
 
+    /// <summary>Gets or sets what yt-dlp finds of every video, as JSON: its captions.</summary>
+    public string VideoInfo { get; set; } = FakeCaptions.Info(automatic: ["es", "en-orig", "en"]);
+
+    /// <summary>Gets yt-dlp's names of the captions it fetched, each run's.</summary>
+    public List<IReadOnlyList<string>> CaptionFetches { get; } = [];
+
+    /// <summary>Gets the links it looked up for their captions.</summary>
+    public List<string> CaptionLookups { get; } = [];
+
+    /// <summary>Gets or sets what yt-dlp says fetching captions, which then fetches none, else null, when it fetches them.</summary>
+    public string? CaptionError { get; set; }
+
     private ProcessResult YtDlp(IReadOnlyList<string> arguments)
     {
         Runs.Add(arguments);
+        if (arguments.Contains("--load-info-json"))
+        {
+            return FakeCaptions.Fetch(arguments, CaptionFetches, CaptionError);
+        }
+
         var url = arguments[^1];
+        if (arguments.Contains("--dump-json"))
+        {
+            CaptionLookups.Add(url);
+            return _errors.TryGetValue(url, out var lookupError) ? new ProcessResult(1, string.Empty, lookupError) : new ProcessResult(0, VideoInfo, string.Empty);
+        }
+
         Downloads.Add(url);
         var temporary = Value(arguments, "temp:");
         Directory.CreateDirectory(temporary);
@@ -166,6 +193,14 @@ public sealed class FakeTools : IProcessRunner
         Directory.CreateDirectory(folder);
         var file = Path.Combine(folder, "Trailer.mp4");
         File.WriteAllText(file, url);
+        if (arguments.Contains("--write-info-json"))
+        {
+            var infoFolder = Value(arguments, "infojson:");
+            Directory.CreateDirectory(infoFolder);
+            var name = arguments.Last(argument => argument.StartsWith("infojson:", StringComparison.Ordinal))["infojson:".Length..];
+            File.WriteAllText(Path.Combine(infoFolder, name + ".info.json"), VideoInfo);
+        }
+
         return new ProcessResult(0, file + "\n", string.Empty);
     }
 
@@ -189,4 +224,72 @@ public sealed class RecordedProgress : IProgress<double>
     public List<double> Values { get; } = [];
 
     public void Report(double value) => Values.Add(value);
+}
+
+/// <summary>YouTube's captions as yt-dlp lists and fetches them, for the fake tools.</summary>
+public static class FakeCaptions
+{
+    /// <summary>What yt-dlp finds of a video, as JSON, with these captions.</summary>
+    public static string Info(string[]? uploaded = null, string[]? automatic = null, long expire = 1_900_000_000) =>
+        JsonSerializer.Serialize(new Dictionary<string, object>
+        {
+            ["id"] = "abcdefghijk",
+            ["subtitles"] = Tracks(uploaded ?? [], expire),
+            ["automatic_captions"] = Tracks(automatic ?? [], expire),
+        });
+
+    /// <summary>YouTube's captions, as <c>json3</c>, of one line saying where they came from.</summary>
+    public static string Json3(string text) =>
+        JsonSerializer.Serialize(new { events = new object[] { new { tStartMs = 1000, dDurationMs = 2000, segs = new[] { new { utf8 = text } } } } });
+
+    /// <summary>What yt-dlp does fetching captions from what it found (<c>--load-info-json</c>).</summary>
+    public static ProcessResult Fetch(IReadOnlyList<string> arguments, List<IReadOnlyList<string>> fetches, string? error)
+    {
+        var list = arguments.ToList();
+        var names = list[list.IndexOf("--sub-langs") + 1].Split(',');
+        fetches.Add(names);
+        if (error is not null)
+        {
+            return new ProcessResult(1, string.Empty, error);
+        }
+
+        var folder = arguments.First(argument => argument.StartsWith("home:", StringComparison.Ordinal))["home:".Length..];
+        Directory.CreateDirectory(folder);
+        foreach (var name in names)
+        {
+            File.WriteAllText(Path.Combine(folder, $"Captions.{name}.json3"), Json3(name));
+        }
+
+        return new ProcessResult(0, string.Empty, string.Empty);
+    }
+
+    private static Dictionary<string, object> Tracks(string[] names, long expire) =>
+        names.ToDictionary(
+            name => name,
+            object (name) => new[]
+            {
+                new { ext = "json3", url = $"https://www.youtube.com/api/timedtext?v=abcdefghijk&lang={name}&fmt=json3&expire={expire}" },
+                new { ext = "vtt", url = $"https://www.youtube.com/api/timedtext?v=abcdefghijk&lang={name}&fmt=vtt&expire={expire}" },
+            });
+}
+
+/// <summary>The server's users' subtitle languages, as a test sets them.</summary>
+public sealed class FakeCaptionLanguages : ICaptionLanguages
+{
+    private static readonly Dictionary<string, string> _twoLetter = new(StringComparer.Ordinal)
+    {
+        ["eng"] = "en",
+        ["spa"] = "es",
+        ["fre"] = "fr",
+        ["fra"] = "fr",
+        ["heb"] = "he",
+        ["ger"] = "de",
+        ["jpn"] = "ja",
+    };
+
+    public List<string?> Users { get; } = [];
+
+    public IReadOnlyList<string?> UserPreferences() => Users;
+
+    public string? TwoLetterCode(string language) => _twoLetter.GetValueOrDefault(language);
 }
