@@ -80,6 +80,72 @@
                             yt-dlp runs YouTube's scripts with Deno. Leave empty for the plugin to download it and keep it up to date.
                         </div>
                     </div>
+
+                    <h3>Home</h3>
+                    <div class="checkboxContainer checkboxContainer-withDescription">
+                        <label class="emby-checkbox-label">
+                            <input id="MakesHomeRows" name="MakesHomeRows" type="checkbox" is="emby-checkbox" />
+                            <span>Make Portfolio's Home rows</span>
+                        </label>
+                        <div class="fieldDescription checkboxFieldDescription">
+                            The server ranks the rows under Portfolio's Continue Watching for each person, from what they
+                            watch, with Seerr's suggestions where Seerr is set up below, and makes them again daily and
+                            as the library and what they watched change. Off, each app shows its own rows in a fixed
+                            order.
+                        </div>
+                    </div>
+                    <div class="checkboxContainer checkboxContainer-withDescription">
+                        <label class="emby-checkbox-label">
+                            <input id="ShowsHomeRowsOnWeb" name="ShowsHomeRowsOnWeb" type="checkbox" is="emby-checkbox" />
+                            <span>Show them on Jellyfin's web Home</span>
+                        </label>
+                        <div class="fieldDescription checkboxFieldDescription">
+                            Through the Home Screen Sections plugin, which needs File Transformation: each person's
+                            first 20 rows join its sections, after the ones you've placed, as "Portfolio: Home row 1"
+                            to "Portfolio: Home row 20", titled for whoever is watching. Move them or turn them off in
+                            Home Screen Sections' settings. Turning this off takes them out of its settings.
+                            <div id="WebHomeStatus"></div>
+                        </div>
+                    </div>
+                    <div class="checkboxContainer checkboxContainer-withDescription">
+                        <label class="emby-checkbox-label">
+                            <input id="ShowsSeerrOnWeb" name="ShowsSeerrOnWeb" type="checkbox" is="emby-checkbox" />
+                            <span>Show Seerr's titles among them</span>
+                        </label>
+                        <div class="fieldDescription checkboxFieldDescription">
+                            Where Seerr is set up below, its suggestions show in the web's rows as in Portfolio's apps,
+                            and anyone can request them there, as their own Seerr account.
+                        </div>
+                    </div>
+
+                    <h3>Seerr</h3>
+                    <div class="inputContainer">
+                        <label class="inputLabel inputLabelUnfocused" for="SeerrUrl">Address</label>
+                        <input id="SeerrUrl" name="SeerrUrl" type="url" is="emby-input" placeholder="http://192.168.1.2:5055" />
+                        <div class="fieldDescription">
+                            The Seerr that goes with this server, set up with it as its Jellyfin. Portfolio reaches it
+                            through the server, so nobody signs in to Seerr in Portfolio. Leave empty for none.
+                        </div>
+                    </div>
+                    <div class="inputContainer">
+                        <label class="inputLabel inputLabelUnfocused" for="SeerrApiKey">API key</label>
+                        <input id="SeerrApiKey" name="SeerrApiKey" type="password" is="emby-input" autocomplete="off" />
+                        <div class="fieldDescription">
+                            In Seerr's Settings &rsaquo; General. The plugin acts with it as each person's own Seerr
+                            account, so their permissions and request limits apply, never as Seerr's admin.
+                        </div>
+                    </div>
+                    <div class="checkboxContainer checkboxContainer-withDescription">
+                        <label class="emby-checkbox-label">
+                            <input id="ImportsSeerrUsers" name="ImportsSeerrUsers" type="checkbox" is="emby-checkbox" />
+                            <span>Give Seerr accounts to people who have none</span>
+                        </label>
+                        <div class="fieldDescription checkboxFieldDescription">
+                            Someone on this server with no Seerr account is given one, with Seerr's default
+                            permissions, the first time Portfolio reaches Seerr for them, as Seerr's own Import
+                            Jellyfin Users does. Off, they can't use Seerr until it has an account for them.
+                        </div>
+                    </div>
                     <div>
                         <button is="emby-button" type="submit" class="raised button-submit block emby-button">
                             <span>Save</span>
@@ -90,7 +156,20 @@
         </div>
         <script type="text/javascript">
             var PortfolioConfig = {
-                pluginUniqueId: '0d674367-42ff-4e17-ac5f-a5da24e8b52f'
+                pluginUniqueId: '0d674367-42ff-4e17-ac5f-a5da24e8b52f',
+                webHomeStatuses: {
+                    Off: '',
+                    Shown: 'They\u2019re among Home Screen Sections\u2019 sections.',
+                    NeedsHomeScreenSections: 'Install the Home Screen Sections plugin to show them.',
+                    HomeScreenSectionsOff: 'Turn Home Screen Sections on in its settings to show them.',
+                    NeedsFileTransformation: 'Install the File Transformation plugin, which Home Screen Sections needs.',
+                    Failed: 'Home Screen Sections didn\u2019t take them: see the server\u2019s log.'
+                },
+                showWebHomeStatus: function () {
+                    ApiClient.getJSON(ApiClient.getUrl('Portfolio/Home/WebStatus')).then(function (answer) {
+                        document.querySelector('#WebHomeStatus').textContent = PortfolioConfig.webHomeStatuses[answer.Status] || '';
+                    });
+                }
             };
 
             document.querySelector('#PortfolioConfigPage')
@@ -104,8 +183,15 @@
                         document.querySelector('#StreamsTrailers').checked = config.StreamsTrailers;
                         document.querySelector('#YtDlpPath').value = config.YtDlpPath;
                         document.querySelector('#DenoPath').value = config.DenoPath;
+                        document.querySelector('#SeerrUrl').value = config.SeerrUrl;
+                        document.querySelector('#SeerrApiKey').value = config.SeerrApiKey;
+                        document.querySelector('#ImportsSeerrUsers').checked = config.ImportsSeerrUsers;
+                        document.querySelector('#MakesHomeRows').checked = config.MakesHomeRows;
+                        document.querySelector('#ShowsHomeRowsOnWeb').checked = config.ShowsHomeRowsOnWeb;
+                        document.querySelector('#ShowsSeerrOnWeb').checked = config.ShowsSeerrOnWeb;
                         Dashboard.hideLoadingMsg();
                     });
+                    PortfolioConfig.showWebHomeStatus();
                 });
 
             document.querySelector('#PortfolioConfigForm')
@@ -119,8 +205,16 @@
                         config.StreamsTrailers = document.querySelector('#StreamsTrailers').checked;
                         config.YtDlpPath = document.querySelector('#YtDlpPath').value.trim();
                         config.DenoPath = document.querySelector('#DenoPath').value.trim();
+                        config.SeerrUrl = document.querySelector('#SeerrUrl').value.trim();
+                        config.SeerrApiKey = document.querySelector('#SeerrApiKey').value.trim();
+                        config.ImportsSeerrUsers = document.querySelector('#ImportsSeerrUsers').checked;
+                        config.MakesHomeRows = document.querySelector('#MakesHomeRows').checked;
+                        config.ShowsHomeRowsOnWeb = document.querySelector('#ShowsHomeRowsOnWeb').checked;
+                        config.ShowsSeerrOnWeb = document.querySelector('#ShowsSeerrOnWeb').checked;
                         ApiClient.updatePluginConfiguration(PortfolioConfig.pluginUniqueId, config).then(function (result) {
                             Dashboard.processPluginConfigurationUpdateResult(result);
+                            // The rows are put there a moment after the settings are saved.
+                            setTimeout(PortfolioConfig.showWebHomeStatus, 2000);
                         });
                     });
 
