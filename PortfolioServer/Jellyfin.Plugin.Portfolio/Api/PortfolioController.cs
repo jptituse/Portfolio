@@ -1,5 +1,9 @@
 using System.Net.Mime;
+using Jellyfin.Plugin.Portfolio.Home;
+using Jellyfin.Plugin.Portfolio.Seerr;
 using Jellyfin.Plugin.Portfolio.Trailers;
+using Jellyfin.Plugin.Portfolio.Web;
+using MediaBrowser.Controller.Net;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -8,8 +12,15 @@ namespace Jellyfin.Plugin.Portfolio.Api;
 
 /// <summary>What the plugin offers, for the app to tell whether the server has it.</summary>
 /// <param name="Version">The plugin's version.</param>
-/// <param name="Features">What it offers: <c>TrailerStreams</c> while the admin has it on.</param>
+/// <param name="Features">What it offers: <c>TrailerStreams</c> while the admin has it on, and <c>Seerr</c> and
+/// <c>TitleChecks</c> while the admin has set up a Seerr, which the apps reach through the server, and which the
+/// server asks whether titles are adult content and movies out at home (<see cref="SeerrController"/>), and
+/// <c>HomeRows</c> while the server makes everyone's Home rows (<see cref="HomeRowsService"/>).</param>
 public sealed record PortfolioInfo(string Version, IReadOnlyList<string> Features);
+
+/// <summary>Where showing Portfolio's rows on the web's Home has got to (<see cref="WebHomeStatus"/>).</summary>
+/// <param name="Status">Its name.</param>
+public sealed record WebHomeStatusAnswer(string Status);
 
 /// <summary>
 /// The plugin's API, for Portfolio's app, under <c>/Portfolio</c>, for anyone signed in to the server as the
@@ -24,12 +35,26 @@ public class PortfolioController : ControllerBase
     internal static readonly TimeSpan PlaylistWait = TimeSpan.FromSeconds(30);
 
     private readonly TrailerStreams _trailers;
+    private readonly SeerrConnection _seerr;
+    private readonly HomeRowsService _homeRows;
+    private readonly IAuthorizationContext _authorization;
 
     /// <summary>Initializes a new instance of the <see cref="PortfolioController"/> class.</summary>
     /// <param name="trailers">The trailers streamed on request.</param>
-    public PortfolioController(TrailerStreams trailers) => _trailers = trailers;
+    /// <param name="seerr">The Seerr that goes with the server.</param>
+    /// <param name="homeRows">Everyone's Home rows.</param>
+    /// <param name="authorization">Says who is signed in.</param>
+    public PortfolioController(TrailerStreams trailers, SeerrConnection seerr, HomeRowsService homeRows, IAuthorizationContext authorization)
+    {
+        _trailers = trailers;
+        _seerr = seerr;
+        _homeRows = homeRows;
+        _authorization = authorization;
+    }
 
     private static bool StreamsTrailers => Plugin.Instance?.Configuration.StreamsTrailers == true;
+
+    private static bool MakesHomeRows => Plugin.Instance?.Configuration.MakesHomeRows == true;
 
     /// <summary>What the plugin offers.</summary>
     /// <response code="200">What it offers.</response>
@@ -38,9 +63,138 @@ public class PortfolioController : ControllerBase
     [Produces(MediaTypeNames.Application.Json)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     public ActionResult<PortfolioInfo> GetInfo() =>
-        new PortfolioInfo(
-            Plugin.Instance?.Version.ToString() ?? string.Empty,
-            StreamsTrailers ? ["TrailerStreams"] : []);
+        new PortfolioInfo(Plugin.Instance?.Version.ToString() ?? string.Empty, Features(StreamsTrailers, _seerr.IsConfigured, MakesHomeRows));
+
+    /// <summary>What the plugin offers, by name.</summary>
+    /// <param name="streamsTrailers">Whether the admin has trailer streams on.</param>
+    /// <param name="hasSeerr">Whether the admin has set up a Seerr.</param>
+    /// <param name="makesHomeRows">Whether the admin has the server make everyone's Home rows.</param>
+    /// <returns>Their names.</returns>
+    internal static IReadOnlyList<string> Features(bool streamsTrailers, bool hasSeerr, bool makesHomeRows = false) =>
+    [
+        .. streamsTrailers ? ["TrailerStreams"] : Array.Empty<string>(),
+        .. hasSeerr ? ["Seerr", "TitleChecks"] : Array.Empty<string>(),
+        .. makesHomeRows ? ["HomeRows"] : Array.Empty<string>(),
+    ];
+
+    /// <summary>
+    /// The Home rows of whoever is signed in, after Continue Watching, which Portfolio's apps make themselves, ranked
+    /// for them from what they watch, and kept by the server (<see cref="HomeRowsService"/>): <paramref name="limit"/>
+    /// of them from <paramref name="startIndex"/>. The first page starts a Home, and the pages after it go on from it.
+    /// </summary>
+    /// <param name="startIndex">The first row's place, from 0.</param>
+    /// <param name="limit">How many rows, at most 50.</param>
+    /// <param name="seerr">Whether Seerr's titles and rows are in them, while the server has a Seerr and they have an
+    /// account there.</param>
+    /// <param name="hidesAdultContent">Whether adult content is left out of Seerr's titles.</param>
+    /// <param name="cancellationToken">The app giving up.</param>
+    /// <response code="200">The rows.</response>
+    /// <response code="400">A start or limit below 0.</response>
+    /// <response code="403">An API key, which is no one.</response>
+    /// <response code="404">The server doesn't make Home's rows.</response>
+    /// <returns>The rows, and whether there may be more.</returns>
+    [HttpGet("Home/Rows")]
+    [Produces(MediaTypeNames.Application.Json)]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<HomeRowsAnswer>> GetHomeRows(
+        [FromQuery] int startIndex = 0,
+        [FromQuery] int limit = HomeRowsService.FirstPageCount,
+        [FromQuery] bool seerr = true,
+        [FromQuery] bool hidesAdultContent = true,
+        CancellationToken cancellationToken = default)
+    {
+        if (!MakesHomeRows)
+        {
+            return NotFound();
+        }
+
+        if (startIndex < 0 || limit < 0)
+        {
+            return BadRequest();
+        }
+
+        var signedIn = await _authorization.GetAuthorizationInfo(HttpContext).ConfigureAwait(false);
+        if (signedIn.IsApiKey || signedIn.UserId == Guid.Empty)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden);
+        }
+
+        var key = new HomeRowsKey(signedIn.UserId, seerr && _homeRows.HasSeerr, hidesAdultContent);
+        return await _homeRows.AnswerAsync(key, startIndex, limit, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The rows of the web's last visit of Home that have Seerr's titles in them, for Portfolio's script there, which
+    /// lays those titles among the server's items Home Screen Sections draws in each (<see cref="WebHome"/>): each row's
+    /// titles in order, the server's by their identifiers. None while the admin doesn't show Seerr's titles there.
+    /// </summary>
+    /// <param name="cancellationToken">The web giving up.</param>
+    /// <response code="200">The rows.</response>
+    /// <response code="403">An API key, which is no one.</response>
+    /// <response code="404">The rows don't show on the web's Home.</response>
+    /// <returns>The rows.</returns>
+    [HttpGet("Home/WebRows")]
+    [Produces(MediaTypeNames.Application.Json)]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<WebHomeAnswer>> GetWebHomeRows(CancellationToken cancellationToken = default)
+    {
+        var settings = WebHomeSettings.Current;
+        if (!settings.IsOn)
+        {
+            return NotFound();
+        }
+
+        var signedIn = await _authorization.GetAuthorizationInfo(HttpContext).ConfigureAwait(false);
+        if (signedIn.IsApiKey || signedIn.UserId == Guid.Empty)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden);
+        }
+
+        if (!settings.ShowsSeerr || !_homeRows.HasSeerr)
+        {
+            return new WebHomeAnswer([]);
+        }
+
+        var page = await _homeRows.WebRowsAsync(WebHome.Key(signedIn.UserId, _homeRows.HasSeerr, settings.ShowsSeerr), 0, WebHome.SlotCount, cancellationToken).ConfigureAwait(false);
+        return WebHome.Answer(page.Rows);
+    }
+
+    /// <summary>Where showing the rows on the web's Home has got to, for the plugin's page in the dashboard.</summary>
+    /// <response code="200">Where it has got to.</response>
+    /// <returns>Where it has got to.</returns>
+    [HttpGet("Home/WebStatus")]
+    [Produces(MediaTypeNames.Application.Json)]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    public ActionResult<WebHomeStatusAnswer> GetWebHomeStatus() =>
+        new WebHomeStatusAnswer((WebHomeStartup.Current?.Status() ?? WebHome.Status).ToString());
+
+    /// <summary>
+    /// Portfolio's script for the web's Home, which File Transformation puts in the web client's page: it lays Seerr's
+    /// titles among the server's items in Portfolio's rows, and requests them. For anyone, as a page's scripts are
+    /// fetched before anyone has signed in; it holds nothing of anyone's.
+    /// </summary>
+    /// <response code="200">The script.</response>
+    /// <returns>The script.</returns>
+    [HttpGet("Web/HomeRows.js")]
+    [AllowAnonymous]
+    [Produces("application/javascript")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    public ActionResult GetWebHomeScript()
+    {
+        var script = typeof(WebHome).Assembly.GetManifestResourceStream($"{typeof(WebHome).Namespace}.homeRows.js");
+        if (script is null)
+        {
+            return NotFound();
+        }
+
+        Response.Headers.CacheControl = "public, max-age=86400";
+        return File(script, "application/javascript; charset=utf-8");
+    }
 
     /// <summary>
     /// Starts streaming a trailer on YouTube, if it isn't kept or streaming already, so it's ready by the time

@@ -11,7 +11,11 @@ description: >
   Server-side features for Portfolio, the Jellyfin app for Apple TV. Downloads each movie's and
   show's trailer from YouTube with yt-dlp, as a local trailer in its folder, so apps can play it,
   and makes a two-minute clip of one with no trailer to download. Streams the trailers of titles
-  the server doesn't have, which Portfolio asks for, through the server.
+  the server doesn't have, which Portfolio asks for, through the server. Connects the server to
+  Seerr, so everyone on it can reach Seerr as their own Seerr account, and checks Seerr's titles for
+  adult content and for being out to watch at home. Makes each person's Home rows, ranked by what
+  they watch, and shows them on Jellyfin's web Home through the Home Screen Sections plugin, with
+  Seerr's titles to request.
 category: "General"
 # The plugin's image, which the release uploads beside the manifest (PortfolioServer/Images/portfolio.png).
 # Not `image`, which would put it in the zip and write the manifest's imageUrl relative to a repository URL
@@ -20,5 +24,9 @@ imageUrl: "https://github.com/jptituse/Portfolio/releases/download/plugin-reposi
 artifacts:
   - "Jellyfin.Plugin.Portfolio.dll"
 changelog: >
-  Downloads movies' and shows' trailers as local trailers, makes clips of those with none, and
-  streams trailers Portfolio asks for.
+  Connects to Seerr (its address and API key in the plugin's settings): Portfolio can reach it
+  through the server as each person's own Seerr account, giving an account to those without one,
+  and the server checks Seerr's titles for adult content and home release. Makes each person's Home
+  rows, ranked by taste, made again daily and as the library and what they watch change. Shows
+  them on Jellyfin's web Home through Home Screen Sections and File Transformation, once turned on
+  in the plugin's settings, with Seerr's titles to request.
