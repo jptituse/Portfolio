@@ -57,7 +57,7 @@ struct SettingsViewModelTests {
         let settings = try await settings()
 
         #expect(settings.menu(.root).rows.map(\.title) == [
-            "Appearance", "Video", "Audio", "Playback", "Servers", "Accounts & Profiles", "Services", "Developer", "About",
+            "About", "Appearance", "Audio", "Developer", "Playback", "Profile & Accounts", "Video",
         ])
         #expect(settings.menu(.root).title == "Settings")
     }
@@ -78,7 +78,7 @@ struct SettingsViewModelTests {
         let settings = try await settings()
 
         #expect(settings.menu(.root).rows.map(\.opens) == [
-            .appearance, .video, .audio, .playback, .servers, .accounts, .services, .developer, .about,
+            .about, .appearance, .audio, .developer, .playback, .accounts, .video,
         ])
         #expect(settings.menu(.video).row("upscale")?.opens == nil)
     }
@@ -245,20 +245,197 @@ struct SettingsViewModelTests {
         #expect(row("A Collection", in: settings)?.value == "Pixar")
     }
 
-    // MARK: Servers
+    // MARK: Profile & Accounts
 
-    @Test func listsTheServersAndTestsTheirSpeed() async throws {
+    /// The open profile's account.
+    func openProfile() throws -> ProfileID {
+        let saved = try #require(sessionManager.servers.first)
+        return ProfileID(serverID: saved.id, userID: try #require(saved.users.first).id)
+    }
+
+    @Test func showsTheOpenProfileLargeThenItsServers() async throws {
+        let settings = try await settings()
+        let profile = try openProfile()
+        try select("Profile & Accounts", in: settings)
+
+        let menu = settings.menu(.accounts)
+
+        #expect(menu.sections.map(\.id) == ["profile", "servers", "remove"])
+        #expect(menu.sections.map(\.header) == [nil, "Servers", nil])
+        let you = try #require(menu.row("profile"))
+        #expect(you.title == "alex")
+        // Under their name is what to do about them, not their server: a profile doesn't belong to one.
+        #expect(you.value == nil)
+        guard case .profile(_, let initials) = you.kind else {
+            Issue.record("The open profile isn't drawn large")
+            return
+        }
+        #expect(initials == "A")
+        #expect(you.opens == .picture(profile))
+        #expect(menu.sections[0].rows.map(\.id) == ["profile", "name", "switchProfile"])
+        let name = try #require(menu.row("name"))
+        #expect(name.value == "alex")
+        guard case .name = name.kind else {
+            Issue.record("Their name isn't typed in place")
+            return
+        }
+        // Add Server is the Servers header's own button.
+        #expect(menu.sections[1].accessory?.id == "addServer")
+        #expect(menu.sections[1].rows.map(\.id) == [profile.serverID])
+        #expect(menu.row(profile.serverID)?.opens == .server(profile.serverID))
+        #expect(menu.sections[2].rows.map(\.id) == ["deleteProfile", "removeAll"])
+        // Focus starts on their picture.
+        #expect(settings.focusTarget(in: .accounts) == "profile")
+    }
+
+    @Test func listsOnlyTheOpenProfilesServers() async throws {
+        let office = MockJellyfinServer(name: "Office")
+        let settings = try await settings()
+        let profile = try openProfile()
+        let server = try await client.validateServer(at: office.url)
+        try sessionManager.add(try await client.signIn(to: server, username: "alex", password: "hunter2"))
+        #expect(sessionManager.servers.count == 2)
+
+        let servers = try #require(settings.menu(.accounts).sections.first { $0.id == "servers" })
+
+        #expect(servers.rows.map(\.id) == [profile.serverID])
+    }
+
+    @Test func listsEachServerTheOpenProfileHasAnAccountOn() async throws {
+        let office = MockJellyfinServer(name: "Office", accounts: [.init(name: "alex.w", password: "work")])
+        let settings = try await settings()
+        let profile = try openProfile()
+        let server = try await client.validateServer(at: office.url)
+        try sessionManager.add(try await client.signIn(to: server, username: "alex.w", password: "work"), joining: profile)
+
+        let servers = try #require(settings.menu(.accounts).sections.first { $0.id == "servers" })
+
+        #expect(servers.rows.map(\.id) == [profile.serverID, office.id])
+        #expect(settings.openAccount(on: office.id)?.serverID == office.id)
+        // Its account there can go back to being a profile of its own; the one it started from can't.
+        #expect(settings.menu(.server(office.id)).row("separate") != nil)
+        #expect(settings.menu(.server(profile.serverID)).row("separate") == nil)
+        #expect(settings.menu(.server(office.id)).row("signOut")?.description?.contains("stays open on its other servers") == true)
+    }
+
+    @Test func addingAServerAddsItToTheOpenProfile() async throws {
+        let office = MockJellyfinServer(name: "Office", accounts: [.init(name: "alex.w", password: "work")])
+        let settings = try await settings()
+        let profile = try openProfile()
+        try select("Profile & Accounts", in: settings)
+        let addServer = try #require(settings.menu(.accounts).sections[1].accessory?.select)
+        addServer()
+        let flow = try #require(settings.adding)
+
+        flow.addServerByAddress()
+        guard case .server(let connection)? = flow.path.last else {
+            Issue.record("Add Server doesn't ask for the server's address")
+            return
+        }
+        connection.address = office.url.absoluteString
+        await connection.connect()
+        guard case .users(let users)? = flow.path.last else {
+            Issue.record("Add Server doesn't list the server's users")
+            return
+        }
+        users.pick(try #require(users.tiles.first).id)
+        guard case .signIn(let signIn)? = flow.path.last else {
+            Issue.record("Add Server doesn't sign in")
+            return
+        }
+        signIn.password = "work"
+        await signIn.signIn()
+
+        #expect(sessionManager.state.profile?.id == profile)
+        #expect(sessionManager.state.profile?.sessions.map(\.server.id) == [profile.serverID, office.id])
+        #expect(sessionManager.profiles.map(\.id) == [profile])
+        #expect(settings.adding == nil)
+    }
+
+    @Test func removingAnAccountFromTheProfileMakesItAProfileOfItsOwn() async throws {
+        let office = MockJellyfinServer(name: "Office", accounts: [.init(name: "alex.w", password: "work")])
+        let settings = try await settings()
+        let profile = try openProfile()
+        let server = try await client.validateServer(at: office.url)
+        try sessionManager.add(try await client.signIn(to: server, username: "alex.w", password: "work"), joining: profile)
+        settings.open(.accounts)
+        settings.open(.server(office.id))
+
+        try select("separate", in: settings)
+
+        #expect(settings.current == .accounts)
+        #expect(sessionManager.state.profile?.sessions.map(\.server.id) == [profile.serverID])
+        #expect(sessionManager.profiles.count == 2)
+    }
+
+    @Test func switchingProfileGoesBackToThePickerSignedIn() async throws {
+        let settings = try await settings()
+        let profile = try openProfile()
+        try select("Profile & Accounts", in: settings)
+
+        try select("switchProfile", in: settings)
+
+        #expect(sessionManager.state == .choosingProfile)
+        #expect(sessionManager.servers.first?.isSignedIn(profile.userID) == true)
+    }
+
+    @Test func deletingTheProfileAsksFirstThenTakesItOffThePicker() async throws {
+        let settings = try await settings()
+        let profile = try openProfile()
+        try select("Profile & Accounts", in: settings)
+
+        try select("deleteProfile", in: settings)
+        let confirmation = try #require(settings.confirmation)
+        #expect(confirmation.title == "Delete alex?")
+        #expect(sessionManager.state.session != nil)
+        confirmation.actions.first?.perform()
+        await waitUntil { sessionManager.state == .choosingProfile }
+
+        #expect(sessionManager.state == .choosingProfile)
+        let saved = try #require(sessionManager.servers.first { $0.id == profile.serverID })
+        #expect(!saved.users.contains { $0.id == profile.userID })
+        #expect(!saved.isSignedIn(profile.userID))
+    }
+
+    @Test func theProfilesPictureOpensThePicturesToChoose() async throws {
+        let settings = try await settings()
+        let profile = try openProfile()
+        try select("Profile & Accounts", in: settings)
+
+        try select("profile", in: settings)
+
+        #expect(settings.path == [.accounts, .picture(profile)])
+    }
+
+    // MARK: A server
+
+    @Test func opensTheProfilesServerAndTestsItsSpeed() async throws {
         let settings = try await settings()
         let serverID = try #require(sessionManager.servers.first?.id)
-        try select("Servers", in: settings)
+        try select("Profile & Accounts", in: settings)
         #expect(row(serverID, in: settings)?.title == "Living Room")
 
         try select(serverID, in: settings)
+        #expect(settings.path == [.accounts, .server(serverID)])
         try select("speedTest", in: settings)
         await waitUntil { ![nil, "Testing…"].contains(row("speedTest", in: settings)?.value) }
 
         #expect(row("speedTest", in: settings)?.value?.hasSuffix("bps") == true)
         #expect(settings.description(of: "speedTest", in: settings.current)?.hasPrefix("The server answers in") == true)
+    }
+
+    @Test func aServersPageHoldsItsSeerrUnderServices() async throws {
+        let settings = try await settings()
+        let profile = try openProfile()
+
+        let menu = settings.menu(.server(profile.serverID))
+
+        #expect(menu.sections.map(\.id) == ["server", "services", "remove"])
+        #expect(menu.sections.map(\.header) == [nil, "Services", nil])
+        #expect(menu.sections[0].rows.map(\.id) == ["name", "address", "port", "speedTest"])
+        #expect(menu.row("seerr")?.opens == .seerr(profile))
+        #expect(menu.row("seerr")?.value == "Off")
+        #expect(menu.sections[2].rows.map(\.id) == ["signOut", "delete"])
     }
 
     @Test func movingAServerToAnotherServersAddressSaysSoAndChangesNothing() async throws {
@@ -293,15 +470,11 @@ struct SettingsViewModelTests {
         #expect(sessionManager.state == .choosingProfile)
     }
 
-    // MARK: Accounts
-
     @Test func signingOutTheLastAccountOnAServerOffersToRemoveItToo() async throws {
         let settings = try await settings()
-        let saved = try #require(sessionManager.servers.first)
-        let user = try #require(saved.users.first)
-        try select("Accounts & Profiles", in: settings)
-        #expect(row("account/\(saved.id)/\(user.id)", in: settings)?.title == "alex")
-        try select("account/\(saved.id)/\(user.id)", in: settings)
+        let profile = try openProfile()
+        try select("Profile & Accounts", in: settings)
+        try select(profile.serverID, in: settings)
 
         try select("signOut", in: settings)
 
@@ -309,54 +482,40 @@ struct SettingsViewModelTests {
         #expect(confirmation.title == "Remove Living Room Too?")
         #expect(confirmation.actions.map(\.title) == ["Sign Out and Remove Server", "Sign Out Only"])
         confirmation.actions[1].perform()
+        // It goes back out of the server's page first, which lists the account's Sign Out.
+        #expect(settings.path == [.accounts])
         await waitUntil { sessionManager.state == .choosingProfile }
-        #expect(sessionManager.servers.first?.isSignedIn(user.id) == false)
+        #expect(sessionManager.servers.first?.isSignedIn(profile.userID) == false)
         #expect(sessionManager.servers.count == 1)
     }
 
-    @Test func listsEveryProfileOnThePickerAndTheAccountsSignedIn() async throws {
+    // MARK: Names and pictures
+
+    @Test func renamesTheOpenProfileOnItsServer() async throws {
         let settings = try await settings()
-        let saved = try #require(sessionManager.servers.first)
-        let alex = try #require(saved.users.first)
-        sessionManager.updateListedUsers([alex, User(id: "sam", name: "Sam", serverID: saved.id, primaryImageTag: nil)], on: saved.id)
+        settings.open(.accounts)
 
-        let menu = settings.menu(.accounts)
-
-        #expect(menu.sections.map(\.header) == ["Profiles", "Accounts", nil])
-        #expect(menu.sections[0].rows.map(\.title) == ["alex", "Sam"])
-        #expect(menu.sections[1].rows.map(\.title) == ["alex"])
-        // Someone signed out can't be changed from here.
-        let sam = settings.menu(.profile(ProfileID(serverID: saved.id, userID: "sam")))
-        #expect(sam.row("name")?.select == nil)
-        #expect(sam.row("picture") == nil)
-        #expect(sam.row("accounts")?.value == "Sam on Living Room")
-    }
-
-    @Test func renamesAnAccountOnItsServer() async throws {
-        let settings = try await settings()
-        let saved = try #require(sessionManager.servers.first)
-        let profile = ProfileID(serverID: saved.id, userID: try #require(saved.users.first).id)
-        settings.open(.account(profile))
-
-        try select("name", in: settings)
-        #expect(settings.textDraft == "alex")
-        settings.textDraft = "Alex Rivera"
-        settings.textEdit?.save()
+        // Typed in place, under their picture.
+        let name = try #require(row("name", in: settings))
+        guard case .name(let save) = name.kind else {
+            Issue.record("Their name isn't typed in place")
+            return
+        }
+        save("Alex Rivera")
         await waitUntil { sessionManager.state.session?.user.name == "Alex Rivera" }
 
         // The profile picker and the sidebar show it.
         #expect(sessionManager.servers.first?.users.first?.name == "Alex Rivera")
         #expect(sessionManager.state.session?.user.name == "Alex Rivera")
         #expect(row("name", in: settings)?.value == "Alex Rivera")
-        #expect(settings.menu(settings.current).title == "Alex Rivera")
+        #expect(row("profile", in: settings)?.title == "Alex Rivera")
     }
 
-    @Test func givesAnAccountOneOfThePicturesToChoose() async throws {
+    @Test func givesTheOpenProfileOneOfThePicturesToChoose() async throws {
         let settings = try await settings()
-        let saved = try #require(sessionManager.servers.first)
-        let profile = ProfileID(serverID: saved.id, userID: try #require(saved.users.first).id)
-        settings.open(.account(profile))
-        try select("picture", in: settings)
+        let profile = try openProfile()
+        settings.open(.accounts)
+        try select("profile", in: settings)
         let pictures = try #require(settings.menu(.picture(profile)).sections.first { $0.id == "pictures" })
         #expect(pictures.rows.map(\.title) == ProfilePicture.all.map(\.name))
         #expect(pictures.rows.first?.tile == .profilePicture(ProfilePicture.all[0]))
@@ -364,7 +523,7 @@ struct SettingsViewModelTests {
         try select("popcorn", in: settings)
         await waitUntil { sessionManager.servers.first?.users.first?.primaryImageTag != nil }
 
-        #expect(settings.path == [.account(profile)])
+        #expect(settings.path == [.accounts])
         let upload = try #require(mock.uploadedPictures.first)
         // A PNG, base64-encoded, as Jellyfin takes it.
         #expect(Data(base64Encoded: upload)?.starts(with: [0x89, 0x50, 0x4E, 0x47]) == true)
@@ -373,12 +532,11 @@ struct SettingsViewModelTests {
         #expect(settings.menu(.picture(profile)).row("remove") != nil)
     }
 
-    @Test func givesAnAccountAPhotoOfTheirOwnCroppedToItsMiddleSquare() async throws {
+    @Test func givesTheOpenProfileAPhotoOfTheirOwnCroppedToItsMiddleSquare() async throws {
         let settings = try await settings()
-        let saved = try #require(sessionManager.servers.first)
-        let profile = ProfileID(serverID: saved.id, userID: try #require(saved.users.first).id)
-        settings.open(.account(profile))
-        try select("picture", in: settings)
+        let profile = try openProfile()
+        settings.open(.accounts)
+        try select("profile", in: settings)
         #if os(iOS) || os(macOS)
         // Where there's a photo picker, choosing a photo asks for one.
         try select("photo", in: settings)
@@ -389,7 +547,7 @@ struct SettingsViewModelTests {
 
         await settings.setPicture(photo: try ProfilePhotoTests.png(width: 900, height: 600), for: profile)
 
-        #expect(settings.path == [.account(profile)])
+        #expect(settings.path == [.accounts])
         let upload = try #require(mock.uploadedPictures.first.flatMap { Data(base64Encoded: $0) })
         #expect(ProfilePhotoTests.size(of: upload) == CGSize(width: 512, height: 512))
         #expect(sessionManager.state.session?.user.primaryImageTag != nil)
@@ -414,24 +572,9 @@ struct SettingsViewModelTests {
         #expect(controls.rows.map(\.title) == ["Skip Forward", "Skip Back"])
     }
 
-    @Test func addingAnAccountStartsOnTheServersAndEndsOnceItsSaved() async throws {
+    @Test func addingAServerFromTheProfilesServersStartsOnTheWelcomeScreen() async throws {
         let settings = try await settings()
-        try select("Accounts & Profiles", in: settings)
-
-        try select("addAccount", in: settings)
-
-        let adding = try #require(settings.adding)
-        guard case .servers = adding.first else {
-            Issue.record("Adding an account didn't start on the servers")
-            return
-        }
-        adding.onAdded()
-        #expect(settings.adding == nil)
-    }
-
-    @Test func addingAServerStartsOnTheWelcomeScreen() async throws {
-        let settings = try await settings()
-        try select("Servers", in: settings)
+        try select("Profile & Accounts", in: settings)
 
         try select("addServer", in: settings)
 
@@ -461,6 +604,6 @@ struct SettingsViewModelTests {
         #expect(credit.logo == "TMDbLogo")
         #expect(credit.notice == "This application uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB.")
         // Only About does.
-        #expect(settings.menu(.services).credit == nil)
+        #expect(settings.menu(.accounts).credit == nil)
     }
 }

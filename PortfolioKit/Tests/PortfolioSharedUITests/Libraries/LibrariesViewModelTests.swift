@@ -67,6 +67,27 @@ struct LibrariesViewModelTests {
         #expect(libraries.special.map(\.title) == ["Music"])
     }
 
+    @Test func listsAProfilesOtherServersLibrariesLastEachNamedForItsServer() async throws {
+        let officeMovies = MockJellyfinServer.Library(name: "Movies", collectionType: "movies")
+        let living = MockJellyfinServer(name: "Living Room", libraries: [.init(name: "Movies", collectionType: "movies")])
+        var film = MockJellyfinServer.Item(name: "Sicario", libraryID: officeMovies.id)
+        film.runtimeMinutes = 120
+        let office = MockJellyfinServer(name: "Office", libraries: [officeMovies], items: [film])
+        let client = JellyfinServerClient.mocked
+        let lead = try await client.signIn(to: try await client.validateServer(at: living.url), username: "alex", password: "hunter2")
+        let other = try await client.signIn(to: try await client.validateServer(at: office.url), username: "alex", password: "hunter2")
+        let libraries = LibrariesViewModel(client: client, session: lead, otherSessions: [other])
+
+        await libraries.load()
+
+        #expect(libraries.standard == [.kind(.movies)])
+        #expect(libraries.special.map(\.title) == ["Movies on Office"])
+        // It lists from its own server.
+        let library = libraries.viewModel(for: try #require(libraries.special.first))
+        await library.load()
+        #expect(library.items.map(\.name) == ["Sicario"])
+    }
+
     @Test func keepsTheLibrariesWhenTheyCannotBeLoadedAgain() async throws {
         let mock = MockJellyfinServer(libraries: [.init(name: "Movies", collectionType: "movies")])
         let client = JellyfinServerClient.mocked

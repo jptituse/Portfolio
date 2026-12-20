@@ -94,9 +94,7 @@ extension SettingsIconView {
             case "tv": .indigo
             case "hifispeaker.2": .pink
             case "play.rectangle": .red
-            case "server.rack": .teal
             case "person.2": .orange
-            case "puzzlepiece.extension": .purple
             case "film.stack": .purple
             default: .gray
             }

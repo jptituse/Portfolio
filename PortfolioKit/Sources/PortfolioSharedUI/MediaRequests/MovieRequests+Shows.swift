@@ -23,7 +23,7 @@ extension MovieRequests {
             try await accounts.client.suggestedShows(like: tmdbID, session: session)
         }
         guard let suggested, let onServer = await onServer else { return [] }
-        let offered = Self.leavingOut(Set(onServer.values), from: aired(suggested, now: now), limit: .max)
+        let offered = Self.leavingOut(Set(onServer.values).union(await otherServersTMDbIDs(of: .series)), from: aired(suggested, now: now), limit: .max)
         return recorded(Array(await withoutAdultContentAsking(about: offered).prefix(limit)))
     }
 

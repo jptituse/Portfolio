@@ -148,6 +148,7 @@ internal sealed record LibraryItem
         Id = Id.ToString("N"),
         ShowId = Kind is LibraryItemKind.Episode or LibraryItemKind.Season ? ShowId?.ToString("N") : null,
         IsShow = Kind is LibraryItemKind.Series or LibraryItemKind.Season or LibraryItemKind.Episode,
+        IsMovieOrShow = Kind is not (LibraryItemKind.MusicVideo or LibraryItemKind.Other),
         Genres = Genres,
         TmdbId = TmdbId,
         HasNewSeason = HasNewSeason,

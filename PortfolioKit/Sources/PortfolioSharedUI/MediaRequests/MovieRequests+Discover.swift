@@ -90,7 +90,8 @@ extension MovieRequests {
         }
         let lists = suggested.compactMap { try? $0.get() }
         if lists.isEmpty, case .failure(let error) = suggested.first { throw error }
-        let offered = lists.map { Self.leavingOut(Set(onServer.values), from: $0, limit: .max).filter { !hidesWithoutAsking($0) } }
+        let owned = Set(onServer.values).union(await otherServersTMDbIDs(of: .movie))
+        let offered = lists.map { Self.leavingOut(owned, from: $0, limit: .max).filter { !hidesWithoutAsking($0) } }
         var listed: Set<Int> = []
         var movies: [MediaItem] = []
         for rank in 0..<(offered.map(\.count).max() ?? 0) {
@@ -306,7 +307,7 @@ extension MovieRequests {
         async let serverIDs = serverShowIDs()
         var page = 1
         var listed = try await listPage(page, listing)
-        let onServer = Set(try await serverIDs.values)
+        let onServer = Set(try await serverIDs.values).union(await otherServersTMDbIDs(of: .series))
         var listedIDs: Set<MediaItem.ID> = []
         var shows: [MediaItem] = []
         while true {
@@ -381,7 +382,7 @@ extension MovieRequests {
         async let serverIDs = serverMovieIDs()
         var page = startIndex / perPage + 1
         var listed = try await listPage(page, listing)
-        let onServer = Set(try await serverIDs.values)
+        let onServer = Set(try await serverIDs.values).union(await otherServersTMDbIDs(of: .movie))
         var movies = await released(Self.leavingOut(onServer, from: listed.movies, limit: .max))
         var asked = 1
         while page < listed.pageCount, asked < covered || (movies.count < minimum && asked < covered + Self.pagesAhead) {

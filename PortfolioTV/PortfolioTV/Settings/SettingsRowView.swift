@@ -6,13 +6,27 @@ import SwiftUI
 /// checkmark if it's the choice made. A row that only shows a value has no platter, and can't take
 /// focus, unless nothing in its menu can. One that can't be chosen for now, such as Seerr's Disconnect
 /// while the server reaches Seerr, is dimmed, but still takes focus, so its description says why.
+/// Someone drawn large atop a menu, the open profile atop Profile & Accounts, is their picture
+/// (`SettingsProfileRowView`), their name typed in place under it (`SettingsNameRowView`), and what to do
+/// about them, such as Switch Profile, as borderless buttons under that (`SettingsBorderlessButton`).
 struct SettingsRowView: View {
     let row: SettingsMenu.Row
     /// Whether it takes focus though it only shows a value, because nothing else in its menu can.
     let isFocusableInfo: Bool
+    /// Whether it's drawn under someone drawn large, centered, rather than as a row.
+    var isInProfile = false
+    /// Whether someone drawn large has their name drawn under their picture, having no row for it.
+    var showsName = true
 
     var body: some View {
-        if case .info = row.kind, !isFocusableInfo {
+        if case .profile(let pictureURL, let initials) = row.kind {
+            SettingsProfileRowView(row: row, pictureURL: pictureURL, initials: initials, showsName: showsName)
+        } else if case .name(let save) = row.kind {
+            SettingsNameRowView(row: row, save: save)
+        } else if isInProfile {
+            SettingsBorderlessButton(row: row, systemImage: nil, font: Metrics.profileActionFont)
+                .frame(maxWidth: .infinity)
+        } else if case .info = row.kind, !isFocusableInfo {
             label
         } else {
             Button(role: row.kind.isDestructive ? .destructive : nil) {
@@ -62,6 +76,8 @@ extension SettingsRowView {
         static let platter = Color.white.opacity(0.1)
         /// A row that can't be chosen for now (mine).
         static let unavailableOpacity: CGFloat = 0.45
+        /// What to do about someone drawn large, under their name, as a line under a title reads (mine).
+        static let profileActionFont = Font.callout.weight(.semibold)
     }
 }
 
@@ -71,7 +87,7 @@ private extension SettingsMenu.Row {
         guard select == nil, opens == nil else { return false }
         switch kind {
         case .action, .destructive, .text: return true
-        case .submenu, .setting, .choice, .info: return false
+        case .submenu, .setting, .choice, .info, .profile, .name: return false
         }
     }
 }

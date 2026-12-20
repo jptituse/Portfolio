@@ -6,17 +6,16 @@ import UniformTypeIdentifiers
 
 extension View {
     /// What Settings presents over its menus: a question before something that can't be undone, a
-    /// value to type, adding a server or an account, picking the account to sign in to Seerr with, and
-    /// choosing a photo for someone's picture.
+    /// value to type, adding a server or an account, and choosing a photo for someone's picture.
     func settingsPresentations(_ viewModel: SettingsViewModel) -> some View {
         modifier(SettingsPresentationsModifier(viewModel: viewModel))
     }
 }
 
-/// Settings' questions and text as alerts, as the TV has them, and adding an account and Seerr's
-/// sign-in as sheets, where the TV covers the screen. The sheets are onboarding's screens, at the app's
-/// sizes, though a Mac's Settings window is at macOS's own. Each sheet has Cancel, which a Mac's needs: it
-/// can't be swiped away. A photo for someone's picture comes from the system's photo picker, and on a
+/// Settings' questions and text as alerts, as the TV has them, and adding an account as a sheet, where the
+/// TV covers the screen. The sheet is onboarding's screens, at the app's sizes, though a Mac's Settings
+/// window is at macOS's own. It has Cancel, which a Mac's needs: it can't be swiped away. Signing in to
+/// Seerr is an account's Seerr page itself (`SeerrSignInView`), where the TV covers the screen. A photo for someone's picture comes from the system's photo picker, and on a
 /// Mac from an image file too (`SettingsViewModel.photoRequest`).
 private struct SettingsPresentationsModifier: ViewModifier {
     @Bindable var viewModel: SettingsViewModel
@@ -66,13 +65,6 @@ private struct SettingsPresentationsModifier: ViewModifier {
             .sheet(isPresented: Binding { viewModel.adding != nil } set: { if !$0 { viewModel.adding = nil } }) {
                 if let adding = viewModel.adding {
                     ProfilesView(viewModel: adding) { viewModel.adding = nil }
-                        .appTextAndControls()
-                        .sheetSize()
-                }
-            }
-            .sheet(isPresented: Binding { viewModel.seerrSignIn != nil } set: { if !$0 { viewModel.seerrSignIn = nil } }) {
-                if let seerrSignIn = viewModel.seerrSignIn {
-                    SeerrAccountPickerView(viewModel: seerrSignIn) { viewModel.seerrSignIn = nil }
                         .appTextAndControls()
                         .sheetSize()
                 }

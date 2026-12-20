@@ -21,6 +21,8 @@ final class RootViewModel {
     /// server moves, which shows the main UI again, and a new one there wouldn't share the preferences
     /// and playback progress the rest of the main UI holds.
     private var currentProfile: (profile: ProfileID, viewModel: CurrentProfileViewModel)?
+    /// Whether the profile opening opens onto its settings, as the picker's Profile Settings asks.
+    private var opensOnSettings = false
 
     init(sessionManager: SessionManager, client: JellyfinServerClient, seerr: SeerrAccounts, preferences: DevicePreferences) {
         self.sessionManager = sessionManager
@@ -44,13 +46,18 @@ final class RootViewModel {
     /// A fresh start for each time no profile is open: the profile picker, or the welcome screen.
     func makeProfilesViewModel() -> ProfilesViewModel {
         currentProfile = nil
-        return ProfilesViewModel(client: client, sessionManager: sessionManager)
+        opensOnSettings = false
+        let viewModel = ProfilesViewModel(client: client, sessionManager: sessionManager)
+        viewModel.onOpening = { [weak self] onSettings in self?.opensOnSettings = onSettings }
+        // Seerr is let go of on Seerr too, best effort, as Settings' Delete Profile does.
+        viewModel.onDeleted = { [seerr] profile in Task { await seerr.signOut(profile) } }
+        return viewModel
     }
 
     /// The open profile, for the main UI: a fresh one each time a profile opens, so it opens on Home,
     /// and the same one while it stays open.
     func makeCurrentProfileViewModel() -> CurrentProfileViewModel {
-        let profile = sessionManager.state.session.map { ProfileID(serverID: $0.server.id, userID: $0.user.id) }
+        let profile = sessionManager.state.profile?.id
         if let currentProfile, currentProfile.profile == profile {
             return currentProfile.viewModel
         }
@@ -63,6 +70,8 @@ final class RootViewModel {
             defaults: preferences.defaults
         )
         currentProfile = profile.map { ($0, viewModel) }
+        viewModel.opensOnSettings = opensOnSettings
+        opensOnSettings = false
         return viewModel
     }
 

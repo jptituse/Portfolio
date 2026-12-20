@@ -93,7 +93,7 @@ struct SettingsView: View {
         // tvOS puts focus back on the row it opened from, Address or Sign In, once it has gone.
         .fullScreenCover(isPresented: Binding { viewModel.seerrSignIn != nil } set: { if !$0 { viewModel.seerrSignIn = nil } }) {
             if let seerrSignIn = viewModel.seerrSignIn {
-                SeerrAccountPickerView(viewModel: seerrSignIn)
+                SeerrSignInView(viewModel: seerrSignIn)
                     .presentationBackground(.background)
             }
         }

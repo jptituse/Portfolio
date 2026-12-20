@@ -81,7 +81,7 @@ extension MovieRequests {
             }
             return described
         }
-        let onServer = Set(await serverIDs.map { Array($0.values) } ?? [])
+        let onServer = Set(await serverIDs.map { Array($0.values) } ?? []).union(await otherServersTMDbIDs(of: .movie))
         return found.compactMap { collection in
             guard let described = described[collection.id] else { return collection }
             return Self.isOwned(described.movies, onServer: onServer) ? nil : described.item

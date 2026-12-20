@@ -7,7 +7,7 @@ import PortfolioShared
 extension MediaItemDetails {
     init(_ dto: BaseItemDto) {
         self.init(
-            credits: (dto.people ?? []).compactMap(Credit.init),
+            credits: (dto.people ?? []).compactMap { Credit($0, serverID: dto.serverID) },
             studios: (dto.studios ?? []).compactMap(\.name),
             releaseDate: dto.premiereDate,
             countries: dto.productionLocations ?? [],
@@ -19,9 +19,11 @@ extension MediaItemDetails {
 }
 
 extension Credit {
-    init?(_ dto: BaseItemPerson) {
+    /// - Parameter serverID: the server of the item it's credited on, as a credit doesn't say.
+    init?(_ dto: BaseItemPerson, serverID: String?) {
         guard let id = dto.id, let name = dto.name else { return nil }
-        self.init(personID: id, name: name, kind: Kind(dto.type), role: dto.role.flatMap { $0.isEmpty ? nil : $0 }, imageTag: dto.primaryImageTag)
+        self.init(personID: id, name: name, kind: Kind(dto.type), role: dto.role.flatMap { $0.isEmpty ? nil : $0 }, imageTag: dto.primaryImageTag,
+                  serverID: serverID)
     }
 }
 
@@ -29,7 +31,7 @@ extension Person {
     /// Someone as `/Persons` lists them.
     init?(_ dto: BaseItemDto) {
         guard let id = dto.id, let name = dto.name else { return nil }
-        self.init(id: id, name: name, imageTag: dto.imageTags?[ImageType.primary.rawValue])
+        self.init(id: id, name: name, imageTag: dto.imageTags?[ImageType.primary.rawValue], serverID: dto.serverID)
     }
 }
 

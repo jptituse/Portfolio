@@ -24,8 +24,10 @@ final class AppNavigationUITests: PortfolioUITestCase {
     func testRemovingAllServersStartsOver() throws {
         signInWithSampleSession()
         goToTab("Settings")
-        openSettings("Servers")
-        openSettings("Remove All Servers")
+        openSettings("Profile & Accounts")
+        // At the end of Profile & Accounts, after the profile and its servers.
+        focus(settingsRow("Remove All Servers"), moving: .down)
+        press(.select)
 
         let confirm = app.alerts.buttons["Remove All Servers"].firstMatch
         XCTAssertTrue(confirm.waitForExistence(timeout: 5), "Removing should ask first")
@@ -91,22 +93,71 @@ final class AppNavigationUITests: PortfolioUITestCase {
     }
 
     @MainActor
-    func testServicesOpensSeerrOnItsAddress() throws {
+    func testProfileAndAccountsShowsTheProfileAndSwitchesToAnother() throws {
         signInWithSampleSession()
         goToTab("Settings")
 
-        openSettings("Services")
-        XCTAssertTrue(waitForFocus(settingsRow("Seerr")), "Focus didn't land on Seerr")
+        openSettings("Profile & Accounts")
+        // Focus lands on the profile itself, drawn large atop the menu: its button, which lifts itself,
+        // not the list's cell, as other rows' do.
+        XCTAssertTrue(waitForFocus(app.buttons["settings.profile"]), "Focus didn't land on the profile. Hierarchy:\n\(app.debugDescription)")
+        // Its name under it, typed in place, then Switch Profile.
+        let name = app.textFields["settings.name"]
+        focus(name, moving: .down)
+        XCTAssertEqual(name.value as? String, "Preview User")
+        XCTAssertTrue(settingsRow("Preview Server").exists, "Its server should be listed under Servers")
+        XCTAssertTrue(app.buttons["settings.addServer"].exists, "Add Server should end the Servers header")
+        XCTAssertTrue(settingsRow("Delete Profile").exists)
+        focus(app.buttons["settings.switchProfile"], moving: .down)
+        press(.select)
+
+        XCTAssertTrue(sampleProfile.waitForExistence(timeout: 10), "Switch Profile should go back to the profile picker")
+        XCTAssertTrue(app.buttons["Someone Else"].exists)
+    }
+
+    @MainActor
+    func testDeletingTheProfileTakesItOffThePicker() throws {
+        signInWithSampleSession()
+        goToTab("Settings")
+
+        openSettings("Profile & Accounts")
+        focus(settingsRow("Delete Profile"), moving: .down)
+        press(.select)
+        let confirm = app.alerts.buttons["Delete Profile"].firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5), "Deleting should ask first")
+        // Its two buttons sit side by side, focus starting on Cancel.
+        focus(confirm, moving: .left, orElse: .right, .up, .down)
+        press(.select)
+
+        XCTAssertTrue(app.buttons["Someone Else"].waitForExistence(timeout: 10), "Deleting should go back to the profile picker")
+        XCTAssertFalse(sampleProfile.exists, "The profile should be off the picker")
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.buttons["Someone Else"].waitForExistence(timeout: 10))
+        XCTAssertFalse(sampleProfile.exists, "The profile shouldn't come back at a relaunch")
+    }
+
+    @MainActor
+    func testAServerOpensItsSeerrOnSignIn() throws {
+        signInWithSampleSession()
+        goToTab("Settings")
+
+        openSettings("Profile & Accounts")
+        // The profile's server, under Servers.
+        focus(settingsRow("Preview Server"), moving: .down)
+        press(.select)
+        focus(settingsRow("Seerr"), moving: .down)
         XCTAssertTrue(settingsRow("Seerr", shows: "Off"), "Seerr should be off until it's connected")
 
-        openSettings("Seerr")
-        XCTAssertTrue(waitForFocus(settingsRow("Address")), "Focus didn't land on Seerr's address")
-        XCTAssertTrue(settingsRow("Address", shows: "Not Set"))
-
         press(.select)
-        XCTAssertTrue(app.alerts["Seerr’s Address"].waitForExistence(timeout: 5), "Selecting the address should ask for it")
+        XCTAssertTrue(waitForFocus(settingsRow("Sign In")), "Focus didn't land on Seerr's Sign In")
+        press(.select)
+        let form = app.staticTexts["Sign In to Seerr"]
+        XCTAssertTrue(form.waitForExistence(timeout: 5), "Sign In should ask for Seerr's address")
+        XCTAssertTrue(app.textFields["seerrSignIn.address"].exists, "The form should ask for Seerr's address")
         press(.menu)
-        XCTAssertTrue(app.alerts["Seerr’s Address"].waitForNonExistence(timeout: 5), "Menu didn't close the alert")
+        XCTAssertTrue(form.waitForNonExistence(timeout: 5), "Menu didn't close the form")
+        XCTAssertTrue(waitForFocus(settingsRow("Sign In"), timeout: 5), "Focus should go back to Sign In")
 
         press(.menu)
         XCTAssertTrue(waitForFocus(settingsRow("Seerr")), "Menu didn't go back to the row the menu opened from")

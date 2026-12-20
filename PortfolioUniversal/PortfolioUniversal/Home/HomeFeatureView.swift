@@ -173,11 +173,13 @@ struct HomeFeatureView: View {
     // MARK: Details
 
     /// The details at its bottom, below the toolbar, as the page's top has them, without the overview
-    /// where it wouldn't fit. On a narrow window, its mute button sits above them at their trailing side,
-    /// where the page's sits above its title.
+    /// where it wouldn't fit, or in a short window (`showsOverview`). On a narrow window, its mute button
+    /// sits above them at their trailing side, where the page's sits above its title.
     private var detailsArea: some View {
         ViewThatFits(in: .vertical) {
-            details(showsOverview: true)
+            if showsOverview {
+                details(showsOverview: true)
+            }
             details(showsOverview: false)
         }
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { [detailsFrame] in detailsFrame.rect = $0 }
@@ -191,6 +193,26 @@ struct HomeFeatureView: View {
         }
         .padding(.bottom, bottomPadding)
         .padding(.top, topInset)
+        // A show's details wait for its next episode, fading in only by their opacity.
+        .animation(Metrics.detailsFadeIn) { $0.opacity(waitsForNextEpisode ? 0 : 1) }
+        .allowsHitTesting(!waitsForNextEpisode)
+        .accessibilityHidden(waitsForNextEpisode)
+    }
+
+    /// Whether its details wait for a show's next episode, which they describe once it's known, rather
+    /// than show the show's own overview first and then the episode's (the owner's ask: "it looks like the
+    /// flash I was seeing was actually a tv show in the hero banner that changes its description from the
+    /// tv show description to the episode description. We should load that before displaying the
+    /// description block"). Only while the server is asked: a show without episodes, or whose server
+    /// can't say, shows its own.
+    private var waitsForNextEpisode: Bool {
+        card.isFindingNextEpisode
+    }
+
+    /// Whether Home is tall enough for the overview (the owner's ask: "remove the description on the hero
+    /// banner when the app is too small (i.e closed iPhone Duo)"). It fits there, but crowds the art.
+    private var showsOverview: Bool {
+        viewSize.height >= Metrics.overviewMinimumHeight
     }
 
     /// Room under its details, beyond the page's own on a wide window: on a wide window, for the page
@@ -218,6 +240,14 @@ struct HomeFeatureView: View {
     /// the logo's size for the window, it showed twice, apart, as the sidebar opened or closed (the owner
     /// saw it on an iPhone on its side).
     private func sizeArtwork() {
+        // At the page's logo's size, the same image as its page's. It doesn't depend on the window, so
+        // it's asked at once: asked once the art's width was known, a frame or more later, the title
+        // showed in its place first, then the logo.
+        let logo = DetailTitleView.Metrics.logoSize
+        let logoSize = CGSize(width: logo.width * displayScale, height: logo.height * displayScale)
+        if card.logoArtworkSize != logoSize {
+            card.logoArtworkSize = logoSize
+        }
         guard artWidth > 0 else { return }
         let step = Metrics.artworkWidthStep
         let coverWidth = max(artWidth, height * Metrics.artAspectRatio)
@@ -225,9 +255,6 @@ struct HomeFeatureView: View {
         if pixels > card.landscapeArtworkSize?.width ?? 0 {
             card.landscapeArtworkSize = CGSize(width: pixels, height: pixels / Metrics.artAspectRatio)
         }
-        // At the page's logo's size, the same image as its page's.
-        let logo = DetailTitleView.Metrics.logoSize
-        card.logoArtworkSize = CGSize(width: logo.width * displayScale, height: logo.height * displayScale)
     }
 }
 
@@ -249,6 +276,10 @@ extension HomeFeatureView {
         /// page's then.
         static let widePagesBand: CGFloat = 64
         static let compactMuteSpacing: CGFloat = 12
+        /// How tall Home must be, from the window's top to above the tab bar, for the overview (mine): a
+        /// closed iPhone Duo's is about 595 points (its screen is 678 tall) and an iPhone SE's about 618,
+        /// while an iPhone 13 mini's, the shortest of the rest in portrait, is about 730.
+        static let overviewMinimumHeight: CGFloat = 680
         /// Where the scrim starts darkening, down its height, and how dark it is at the bottom and at the
         /// leading side: as an item page's top has it (`DetailHeaderView.Metrics`), so the art doesn't
         /// change as its page comes in over it, from 0.35 and 0.5.
@@ -262,6 +293,9 @@ extension HomeFeatureView {
         static let visibleShare = 0.5
         /// How long after it shows its trailer starts, as the TV's banner's. Mine there.
         static let trailerDelay = Duration.seconds(2)
+        /// How its details fade in once a show's next episode is known (`waitsForNextEpisode`): as a logo
+        /// whose shape has just become known does (`FittedLogoView`), mine.
+        static let detailsFadeIn = FittedLogoView.Metrics.fadeIn
 
         /// How tall it is on a view `viewHeight` tall and `width` wide: as tall as its art cropped to
         /// `tallestAspectRatio` at that width, but at least `minimumShare` of the view (the owner's ask),

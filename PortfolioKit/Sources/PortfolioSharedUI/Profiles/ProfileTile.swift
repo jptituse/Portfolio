@@ -19,6 +19,12 @@ public struct ProfileTile: Identifiable, Hashable, Sendable {
         self.initials = Self.initials(of: name)
     }
 
+    /// The servers a profile is on, as a line under its name: "Living Room", or "Living Room and Office"
+    /// for one with accounts on both, in the language Portfolio shows in.
+    static func serverNames(_ names: [String]) -> String {
+        ListFormatter.localizedString(byJoining: names)
+    }
+
     /// The first letters of the first two words: "Alex Rivera" is "AR", and "alex" is "A".
     static func initials(of name: String) -> String {
         name.split(whereSeparator: \.isWhitespace)

@@ -18,6 +18,12 @@ internal static class HomeRowPlacement
     /// <summary>How many rows before a row it shares no titles with (the owner's ask).</summary>
     internal const int CollisionReach = 2;
 
+    /// <summary>The place on Home a Top 10 takes at the latest, Continue Watching counting as the first where it shows (the owner's
+    /// ask: "a top 10s normally is within the top 5-7 sections and at most in the top 15"), where its source loaded
+    /// with the rows placed before it. With both Top 10s still to place, the first goes
+    /// <see cref="SpecialSectionSpacing"/> and one more rows sooner, so the second can still keep its distance.</summary>
+    internal const int TopTenLatestPlace = 15;
+
     /// <summary>How many rows Home ranks together, a group at a time: the owner's ("groups of 20 home rows").</summary>
     internal const int RankingGroupSize = 20;
 
@@ -42,8 +48,12 @@ internal static class HomeRowPlacement
     /// appears in row 4 then we should avoid placing rows that display it in spot number 2,3,5, and 6", and "for rows
     /// that repeat titles we should apply that to all rows"), Continue Watching and the Top 10s
     /// included,</description></item>
+    /// <item><description>a collection's row where it would keep a Top 10 still to place from its place by
+    /// <see cref="TopTenLatestPlace"/>,</description></item>
     /// </list>
-    /// the group's first row reading the rows before it, so both hold across groups. Where every row that may go next
+    /// the group's first row reading the rows before it, so both hold across groups. A Top 10 that reaches its latest
+    /// place goes there, whatever it scores and whatever it shares with the rows before it
+    /// (<see cref="TopTenLatestPlace"/>), or as soon after as it can keep its distance, where it loaded too late. Where every row that may go next
     /// shares titles with those before it, the best of them that still has as many as it shows with
     /// (<paramref name="fewestToShow"/>, from its source) once those titles are left out goes, without them (the
     /// owner's ask: "removing the duplicated movies if we have no choice but to have rows that share movies next to
@@ -105,8 +115,19 @@ internal static class HomeRowPlacement
         HomeRowRanking ranking)
     {
         var isSpaced = RowsSinceSpecialSection(placed) >= SpecialSectionSpacing;
+        // The place being filled, Continue Watching the first where it shows: placing starts with it, even empty.
+        var place = placed.Count(row => row.Titles.Count > 0) + 1;
+        var topTens = Enumerable.Range(0, candidates.Count).Where(index => candidates[index].Row.IsTopTen).ToList();
+        var latestPlace = LatestPlaceForTopTen(topTens.Count);
+        if (isSpaced && place >= latestPlace && First(topTens, (a, b) => candidates[a].Score > candidates[b].Score, out var due))
+        {
+            return (due, candidates[due].Row);
+        }
+
         var ready = Enumerable.Range(0, candidates.Count)
             .Where(index => isSpaced || !candidates[index].Row.IsSpecialSection)
+            // A collection's row waits where the next special section it allows would come after the Top 10's place.
+            .Where(index => !candidates[index].Row.IsSpecialSection || candidates[index].Row.IsTopTen || place + SpecialSectionSpacing < latestPlace)
             .ToList();
         var nearby = placed.TakeLast(CollisionReach).Select(Titles).ToList();
         var shared = ready.ToDictionary(index => index, index =>
@@ -150,6 +171,14 @@ internal static class HomeRowPlacement
 
         return null;
     }
+
+    /// <summary>The place the next Top 10 takes at the latest, with <paramref name="topTens"/> of them still to place:
+    /// <see cref="TopTenLatestPlace"/> for the last, and <see cref="SpecialSectionSpacing"/> and one more sooner for
+    /// each still to come after it; as good as none with none.</summary>
+    /// <param name="topTens">How many Top 10s are still to place.</param>
+    /// <returns>The place, Continue Watching the first.</returns>
+    internal static int LatestPlaceForTopTen(int topTens) =>
+        topTens == 0 ? int.MaxValue : TopTenLatestPlace - ((topTens - 1) * (SpecialSectionSpacing + 1));
 
     /// <summary><paramref name="candidate"/>'s row without the titles among <paramref name="titles"/>, if it can be cut
     /// down so and still has as many as it shows with (<see cref="CandidateRow.FewestToShow"/>): never a special

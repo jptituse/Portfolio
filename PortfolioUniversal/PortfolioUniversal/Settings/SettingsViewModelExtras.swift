@@ -11,7 +11,8 @@ extension SettingsViewModel {
     /// title for a top-level menu or one with a picture of its own (a server's, Seerr's or someone's), and
     /// what it's for. About is headed by Portfolio's own icon. The first menu has none (mine).
     func header(of menu: SettingsMenu) -> PageHeader? {
-        guard menu.id != .root else { return nil }
+        // The open profile heads Accounts & Profiles itself (`SettingsProfileHeaderView`).
+        guard menu.id != .root, !menu.rows.contains(where: \.isProfile) else { return nil }
         if menu.id == .about {
             return PageHeader(icon: .portfolio, title: "Portfolio", summary: menu.summary)
         }
@@ -73,7 +74,7 @@ extension SettingsViewModel {
     /// The page a row opens: the menu it opens, or for Seerr's Address, the page of its address and
     /// port (the owner's ask), where the TV asks for it in an alert.
     func page(openedBy row: SettingsMenu.Row, in menu: SettingsMenu) -> SettingsMenu.ID? {
-        if menu.id == .seerr, row.id == "address" { return .seerrAddress }
+        if case .seerr(let account) = menu.id, row.id == "address" { return .seerrAddress(account) }
         return row.opens
     }
 
@@ -131,7 +132,7 @@ extension SettingsViewModel {
     /// Whether a menu is about someone, so its pictures are drawn as people's are, in circles.
     private static func isAboutSomeone(_ menu: SettingsMenu.ID) -> Bool {
         switch menu {
-        case .profile, .account, .picture: true
+        case .picture: true
         default: false
         }
     }
@@ -152,5 +153,12 @@ extension SettingsViewModel {
         case .symbol(let symbol), .image(_, let symbol): symbol
         case .profilePicture: "person.crop.circle"
         }
+    }
+}
+
+private extension SettingsMenu.Row {
+    /// Whether it's someone drawn large.
+    var isProfile: Bool {
+        if case .profile = kind { true } else { false }
     }
 }

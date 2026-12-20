@@ -109,7 +109,7 @@ public final class RemoteControlViewModel {
         findEpisodes = episodes
         self.userData = userData
         self.messageDuration = messageDuration
-        profile = sessionManager.state.session.map(Self.profile(of:))
+        profile = sessionManager.state.profile?.id
     }
 
     isolated deinit {
@@ -135,7 +135,7 @@ public final class RemoteControlViewModel {
         following = Task { [weak self] in
             for await state in states {
                 guard let self else { return }
-                sessionChanged(to: state.session)
+                sessionChanged(to: state.profile)
                 if hasEnded { return }
             }
         }
@@ -152,16 +152,18 @@ public final class RemoteControlViewModel {
         guard isBack else { return }
         isInBackground = false
         guard following != nil, !hasEnded else { return }
-        sessionChanged(to: sessionManager.state.session)
+        sessionChanged(to: sessionManager.state.profile)
     }
 
-    /// Connects for `session` while it's the profile's, connecting again if it reaches the server
-    /// elsewhere or signs in otherwise; otherwise the profile has closed, and it ends.
-    private func sessionChanged(to session: UserSession?) {
-        guard let session, Self.profile(of: session) == profile else {
+    /// Connects for the profile's lead session (`OpenProfile.session`) while it's the profile open,
+    /// connecting again if it reaches the server elsewhere or signs in otherwise, or another of its
+    /// accounts leads now; otherwise the profile has closed, and it ends.
+    private func sessionChanged(to open: OpenProfile?) {
+        guard let open, open.id == profile else {
             end()
             return
         }
+        let session = open.session
         guard !isInBackground else { return }
         if let connected, reading != nil, connected.server.url == session.server.url, connected.accessToken == session.accessToken {
             return
@@ -193,10 +195,6 @@ public final class RemoteControlViewModel {
         player = nil
         playerItem = nil
         waitingPlay = nil
-    }
-
-    private static func profile(of session: UserSession) -> ProfileID {
-        ProfileID(serverID: session.server.id, userID: session.user.id)
     }
 
     // MARK: Commands

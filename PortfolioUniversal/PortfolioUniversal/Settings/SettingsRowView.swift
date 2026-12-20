@@ -70,7 +70,7 @@ struct SettingsRowView: View {
             }
         case .text:
             editable
-        case .action, .destructive:
+        case .action, .destructive, .profile, .name:
             button
         }
     }
@@ -119,12 +119,29 @@ struct SettingsRowView: View {
                 value
                 Button(row.title, role: role) { row.select?() }
                     .disabled(row.select == nil)
+                    .modifier(DestructiveTint(isDestructive: role == .destructive))
             }
         } label: {
             if let subtitle {
                 Text(subtitle)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    /// Red, for what can't be undone (the owner's ask: "Remove all servers should have a destructive tint
+    /// in macOS"): a Mac's push button ignores its role's color, and tints only once it's prominent.
+    private struct DestructiveTint: ViewModifier {
+        let isDestructive: Bool
+
+        func body(content: Content) -> some View {
+            if isDestructive {
+                content
+                    .buttonStyle(.borderedProminent)
+                    .tint(.red)
+            } else {
+                content
             }
         }
     }

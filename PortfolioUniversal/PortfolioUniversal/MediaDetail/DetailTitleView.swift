@@ -13,23 +13,42 @@ import SwiftUI
 /// of maintaining the same distance to the logo so sometimes it lookes like they are super high"): fitted
 /// to the bottom of a box as big as any logo gets, a wide one left the box's room above it, under the
 /// capsule, as the TV's did once.
+///
+/// **The capsule shows with the logo** (`showsEvent`), keeping its place meanwhile. Shown at once, it
+/// sat above the logo's room as laid out for a guess at its shape, an empty box until the logo came in,
+/// then jumped to sit above the logo itself, 39 points for a logo twice as wide as it's tall (measured
+/// on a Mac, Home's banner loading from a stand-in).
 struct DetailTitleView: View {
     let info: MediaDetailInfoViewModel
     let titlesEpisode: Bool
 
     @Environment(\.pageSpace) private var pageSpace
+    /// The logo whose shape is known, or whose picture couldn't be had (`FittedLogoView`'s `onSettle`).
+    @State private var settledLogo: URL?
 
     var body: some View {
         VStack(alignment: .leading, spacing: Metrics.eventSpacing) {
             if let event = info.event {
+                let shows = showsEvent
                 Text(event)
                     .font(.app(.caption).weight(.semibold))
                     .padding(.horizontal, Metrics.eventHorizontalPadding)
                     .padding(.vertical, Metrics.eventVerticalPadding)
                     .glassEffect(.regular, in: .capsule)
+                    // As the logo fades in, and only its opacity, or it would slide from where it sat.
+                    .animation(FittedLogoView.Metrics.fadeIn) { $0.opacity(shows ? 1 : 0) }
+                    .accessibilityHidden(!shows)
             }
             title
         }
+    }
+
+    /// Whether the event's capsule shows: at once over a title, and over a logo once the logo's shape is
+    /// known, as the logo shows (`FittedLogoView`), which is at once for one in memory already.
+    private var showsEvent: Bool {
+        if titlesEpisode, info.episodeTitle != nil { return true }
+        guard let logoURL = info.logoURL else { return true }
+        return settledLogo == logoURL || ImagePipeline.shared.cachedImage(for: logoURL) != nil
     }
 
     @ViewBuilder private var title: some View {
@@ -45,7 +64,9 @@ struct DetailTitleView: View {
             .lineLimit(2)
         } else if let logoURL = info.logoURL {
             let fit = logoFit
-            FittedLogoView(url: logoURL, fit: fit, maxSize: fit.maxSize, alignment: .bottomLeading, priority: .high)
+            FittedLogoView(url: logoURL, fit: fit, maxSize: fit.maxSize, alignment: .bottomLeading, priority: .high) {
+                settledLogo = logoURL
+            }
             .accessibilityElement()
             .accessibilityLabel(info.title)
             .accessibilityAddTraits(.isHeader)

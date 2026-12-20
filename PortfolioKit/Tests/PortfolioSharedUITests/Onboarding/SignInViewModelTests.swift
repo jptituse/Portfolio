@@ -108,7 +108,7 @@ struct SignInViewModelTests {
         await signIn(viewModel, password: "hunter2")
 
         #expect(signedIn)
-        #expect(sessionManager.state == .signedIn(.sample()))
+        #expect(sessionManager.state == .signedIn(OpenProfile(.sample())))
         #expect(sessionManager.servers.map(\.server.name) == ["Living Room", "Living Room"])
         #expect(sessionManager.servers.last?.users.map(\.name) == ["alex"])
     }

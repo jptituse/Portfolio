@@ -57,6 +57,13 @@ public struct MediaItem: Hashable, Sendable, Identifiable {
     /// The Movie Database's ID for it, if the server knows it: how a request service such as Seerr,
     /// which knows movies by it, finds it.
     public let tmdbID: Int?
+    /// IMDb's ID for it, such as `tt1375666`, if the server knows it: with `tmdbID`, how the same title on
+    /// two of a profile's servers is told apart from another (`TitleMerge`).
+    public let imdbID: String?
+    /// The server it's on (`MediaServer.ID`, the server's own identifier), as the server said, or nil for
+    /// one beyond it, or one the server didn't say of. A profile can have accounts on several servers,
+    /// so this is where its images, details and playback are asked.
+    public let serverID: String?
     /// Whether it's on the server. One that isn't was suggested from beyond it by a request service such
     /// as Seerr, which can be asked to add it (`MediaRequest`): its `id` and `images` are the service's,
     /// so only the service's `MediaImageResolver` finds its images.
@@ -88,6 +95,8 @@ public struct MediaItem: Hashable, Sendable, Identifiable {
         hasNewSeason: Bool = false,
         version: MediaVersion? = nil,
         tmdbID: Int? = nil,
+        imdbID: String? = nil,
+        serverID: String? = nil,
         isOnServer: Bool = true,
         requestStatus: MediaRequest.Status? = nil
     ) {
@@ -112,6 +121,8 @@ public struct MediaItem: Hashable, Sendable, Identifiable {
         self.hasNewSeason = hasNewSeason
         self.version = version
         self.tmdbID = tmdbID
+        self.imdbID = imdbID
+        self.serverID = serverID
         self.isOnServer = isOnServer
         self.requestStatus = requestStatus
     }
@@ -168,8 +179,27 @@ extension MediaItem {
             hasNewSeason: hasNewSeason,
             version: version,
             tmdbID: tmdbID,
+            imdbID: imdbID,
+            serverID: serverID,
             isOnServer: isOnServer,
             requestStatus: requestStatus
         )
     }
+}
+
+extension MediaItem {
+    /// An item as told apart from every other a profile sees: Jellyfin makes an item's identifier from
+    /// its file's path, so two servers with their media at the same paths, such as two installs of the
+    /// same container, give different items the same `id`.
+    public struct Key: Hashable, Sendable {
+        public let serverID: String?
+        public let id: MediaItem.ID
+
+        public init(serverID: String?, id: MediaItem.ID) {
+            self.serverID = serverID
+            self.id = id
+        }
+    }
+
+    public var key: Key { Key(serverID: serverID, id: id) }
 }

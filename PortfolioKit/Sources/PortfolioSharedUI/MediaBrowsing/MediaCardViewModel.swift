@@ -20,6 +20,9 @@ public final class MediaCardViewModel {
     /// A show's next episode, the one Play plays, once it's known (`show(nextEpisode:)`): its card
     /// describes it, and Play says how far into it the user is and how much is left.
     public private(set) var nextEpisode: MediaItem?
+    /// Whether a show's next episode is still being found (`CurrentProfileViewModel.prepareDetails(for:)`),
+    /// so what describes it can wait rather than describe the show, then the episode.
+    public internal(set) var isFindingNextEpisode = false
     /// The card's own layer while its hierarchy is in `.preview`. Setting a previewed card to `.root`
     /// expands it to fill the screen. A card that's `.root` already while its hierarchy enters
     /// `.preview` goes straight from poster to full screen, skipping the platter.

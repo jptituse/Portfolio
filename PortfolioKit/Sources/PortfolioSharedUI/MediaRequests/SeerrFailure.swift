@@ -24,7 +24,7 @@ enum SeerrFailure {
         case .accessDenied:
             "Seerr doesn't let \(user) sign in. Someone who runs it can import them from Jellyfin, in Seerr's Users."
         case .signedOut:
-            "Seerr signed you out. Sign in again in Settings › Services › Seerr."
+            "Seerr signed you out. Sign in again in Settings › Accounts & Profiles, under your account’s Seerr."
         case .notAllowed(let reason):
             reason ?? "Seerr doesn't allow that for this account."
         case .alreadyRequested:

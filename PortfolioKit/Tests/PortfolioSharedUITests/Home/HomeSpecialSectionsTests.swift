@@ -107,6 +107,30 @@ struct HomeSpecialSectionsTests {
         #expect(placed(Array(sources.prefix(4)), groupEnds: [2]).waiting == ["collection-1", "favorites"])
     }
 
+    @Test func placesTheTopTensByTheFifteenthRowAtTheLatest() {
+        // The Top 10s load after two collections and the rows between them, so in the order they load, the
+        // second collection would take the 11th place, and the Top 10s the 16th and the 21st.
+        let rows = (1...15).map { row("row-\($0)") }
+        let home = placed([
+            [row("continue", .inProgress)],
+            [row("collection-1", .collection(collection))],
+            Array(rows[0..<8]),
+            [row("collection-2", .collection(collection))],
+            [row("top-movies", .ranked)],
+            [row("top-shows", .ranked)],
+            Array(rows[8...]),
+        ])
+
+        // The first by the 10th, so the second, five rows on, can still be by the 15th (the owner's ask), and
+        // the second collection waits until after them, as it would have kept the Top 10 Shows from its place.
+        #expect(home.placed == [
+            "continue", "collection-1", "row-1", "row-2", "row-3", "row-4", "row-5", "row-6", "row-7", "top-movies",
+            "row-8", "row-9", "row-10", "row-11", "top-shows", "row-12", "row-13", "row-14", "row-15", "collection-2",
+        ])
+        #expect(HomeViewModel.latestPlaceForTopTen(of: 2) == 10)
+        #expect(HomeViewModel.latestPlaceForTopTen(of: 1) == HomeViewModel.topTenLatestPlace)
+    }
+
     @Test func noTwoSpecialSectionsAreWithinFourRowsOfEachOther() {
         // Specials and other rows mixed every which way, one source at a time.
         let styles: [RelatedMediaGroup.Style] = [.ranked, .posters, .collection(collection), .collection(collection), .posters, .ranked,

@@ -43,8 +43,8 @@ public struct SettingsMenu: Identifiable {
         case profilePicture(ProfilePicture)
     }
 
-    /// Every row, in order.
-    public var rows: [Row] { sections.flatMap(\.rows) }
+    /// Every row, in order, each section's header button before its rows.
+    public var rows: [Row] { sections.flatMap { section in (section.accessory.map { [$0] } ?? []) + section.rows } }
 
     public func row(_ id: Row.ID) -> Row? {
         rows.first { $0.id == id }
@@ -64,12 +64,17 @@ public struct SettingsMenu: Identifiable {
         case audio, objectAudio, losslessAudio, audioDelay
         case playback, minimumQuality, maximumQuality, audioLanguage, subtitleLanguage, skipForward, skipBack
         case segment(MediaSegmentKind), credits
-        case servers, server(MediaServer.ID)
-        case accounts, profile(ProfileID), account(ProfileID), picture(ProfileID)
-        case services, seerr
-        /// Seerr's address and port as a page of their own, which iPhone, iPad and Mac open from Seerr's
-        /// Address row to change them; the TV types the address in an alert.
-        case seerrAddress
+        /// The open profile, and its servers.
+        case accounts
+        /// One of the open profile's servers: its settings, and its services.
+        case server(MediaServer.ID)
+        case picture(ProfileID)
+        /// An account's Seerr, among its server's services (the owner's ask: "a row inside for services
+        /// which holds this server's seer information").
+        case seerr(ProfileID)
+        /// An account's Seerr's address and port as a page of their own, which iPhone, iPad and Mac open
+        /// from Seerr's Address row to change them; the TV types the address in an alert.
+        case seerrAddress(ProfileID)
         case developer
         case about
     }
@@ -77,11 +82,14 @@ public struct SettingsMenu: Identifiable {
     public struct Section: Identifiable {
         public let id: String
         public let header: String?
+        /// A button at the trailing end of its header, such as Servers' Add Server, drawn borderless.
+        public let accessory: Row?
         public let rows: [Row]
 
-        init(id: String, header: String? = nil, rows: [Row]) {
+        init(id: String, header: String? = nil, accessory: Row? = nil, rows: [Row]) {
             self.id = id
             self.header = header
+            self.accessory = accessory
             self.rows = rows
         }
     }
@@ -143,6 +151,14 @@ public struct SettingsMenu: Identifiable {
             case info
             /// Edits its value as text, such as a server's address: drawn with a chevron.
             case text
+            /// Someone drawn large atop a menu: their picture, with an edit badge while selecting it opens
+            /// the pictures to choose. Their name is the row's title. The rest of its section is drawn in
+            /// place under it: their name typed in place (`name`), and buttons, borderless.
+            case profile(pictureURL: URL?, initials: String)
+            /// Someone's name under their picture, typed in place: borderless, with an edit symbol, its
+            /// whole text selected as it's focused, so typing replaces it. Saving calls `save` with what was
+            /// typed, trimmed. The row's value is their name as it is.
+            case name(save: (String) -> Void)
         }
     }
 }

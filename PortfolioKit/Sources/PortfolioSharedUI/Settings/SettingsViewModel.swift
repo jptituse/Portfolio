@@ -32,8 +32,8 @@ public final class SettingsViewModel {
     /// Someone choosing a photo for their picture, which iPhone's, iPad's and a Mac's pickers answer
     /// (`setPicture(photo:for:)`).
     public var photoRequest: PhotoRequest?
-    /// Picking the account to sign the open profile in to Seerr with, while that's under way.
-    public var seerrSignIn: SeerrAccountPickerViewModel?
+    /// The TV's form to sign an account in to Seerr with, over Settings, while it's under way.
+    public var seerrSignIn: SeerrSignInViewModel?
     /// A value being typed, such as a server's address, while it is. A password typed is let go of as
     /// soon as it's done with.
     public var textEdit: SettingsTextEdit? {
@@ -63,6 +63,8 @@ public final class SettingsViewModel {
     /// Whether Seerr is made believe, for UI tests: the sample session has no Seerr.
     @ObservationIgnored var usesSampleSeerr = false
     #endif
+    /// The settings of each account other than the open profile's, for their Seerr menus, made once.
+    @ObservationIgnored var accountPreferences: [ProfileID: ProfilePreferences] = [:]
 
     @ObservationIgnored let devicePreferences: DevicePreferences
     @ObservationIgnored let profilePreferences: ProfilePreferences?
@@ -104,7 +106,7 @@ public final class SettingsViewModel {
     // MARK: Moving between menus
 
     /// Opens `menu` on top of the one on show.
-    func open(_ menu: SettingsMenu.ID) {
+    public func open(_ menu: SettingsMenu.ID) {
         path.append(menu)
     }
 
@@ -140,10 +142,15 @@ public final class SettingsViewModel {
             Task { await loadGroupings(.collections) }
         case .heroPlaylist:
             Task { await loadGroupings(.playlists) }
-        case .servers, .server:
+        case .accounts:
             Task { await loadIcons() }
-        case .services, .seerr:
-            Task { await findSeerrThroughServer() }
+        case .server(let serverID):
+            Task { await loadIcons() }
+            if let account = openAccount(on: serverID) {
+                Task { await findSeerrThroughServer(for: account) }
+            }
+        case .seerr(let account):
+            Task { await findSeerrThroughServer(for: account) }
         default:
             break
         }
@@ -287,6 +294,54 @@ public final class SettingsViewModel {
         ))
     }
 
+    /// Asks before deleting the open profile: it's signed out, of Seerr too, and taken off the profile
+    /// picker on this device (`SessionManager.deleteProfile(_:)`), which closes it, so Settings goes with
+    /// it. Their account stays on their server, and signing in to it again ("Someone Else") brings them
+    /// back.
+    func confirmDeleting(_ profileID: ProfileID) {
+        let accounts = sessionManager.profile(withID: profileID).accounts
+        guard let primary = accounts.first, let user = sessionManager.user(primary) else { return }
+        confirm(SettingsConfirmation(
+            title: "Delete \(user.name)?",
+            message: "\(user.name) is signed out and taken off the profile picker on this \(Self.device). \(accountsStay(of: profileID)), and they can sign in again with Someone Else.",
+            actions: [.init(title: "Delete Profile", isDestructive: true) { [weak self, sessionManager, seerr] in
+                // Not through self: deleting the open profile closes it, and Settings with it.
+                Task {
+                    do {
+                        try await sessionManager.deleteProfile(profileID)
+                    } catch {
+                        self?.confirm(SettingsConfirmation(title: "Couldn't Delete the Profile", message: "It couldn't be deleted from this \(Self.device). Try again."))
+                        return
+                    }
+                    for account in accounts {
+                        await seerr.signOut(account)
+                    }
+                }
+            }]
+        ))
+    }
+
+    /// "Their account on Living Room stays", or "Their accounts on Living Room and Office stay", for a
+    /// profile's accounts as it's deleted.
+    func accountsStay(of profileID: ProfileID) -> String {
+        let names = sessionManager.profile(withID: profileID).accounts.compactMap { account in
+            sessionManager.servers.first { $0.id == account.serverID }?.server.name
+        }
+        return names.count == 1 ? "Their account on \(names[0]) stays" : "Their accounts on \(ProfileTile.serverNames(names)) stay"
+    }
+
+    /// Takes one of the open profile's accounts off it, to be a profile of its own
+    /// (`SessionManager.separate(_:)`), going back out of its server's menu first, as it's no longer
+    /// one of the profile's servers.
+    func separate(_ account: ProfileID) {
+        back()
+        do {
+            try sessionManager.separate(account)
+        } catch {
+            confirm(SettingsConfirmation(title: "Couldn't Remove the Account", message: "It couldn't be taken off the profile on this \(Self.device). Try again."))
+        }
+    }
+
     // MARK: Accounts
 
     /// Asks before signing an account out. Signing out a server's last signed-in account offers to
@@ -323,22 +378,39 @@ public final class SettingsViewModel {
     /// How long going back takes, for what waits until a menu has gone.
     static let goingBack = Duration.milliseconds(600)
 
-    /// Goes back out of the account's menu at once, then signs it out, of Seerr too.
+    /// Goes back out of the account's menus at once, then signs it out, of Seerr too.
     private func signOut(_ profile: ProfileID) {
-        if path.last == .account(profile) { back() }
+        while let last = path.last, Self.menu(last, isAbout: profile) { back() }
         Task {
             await sessionManager.signOut(profile.userID, on: profile.serverID)
             await seerr.signOut(profile)
         }
     }
 
-    /// Whether a menu shows one of a server's settings, accounts or profiles.
+    /// Whether a menu shows one of a server's settings, or one of its accounts'.
     static func menu(_ menu: SettingsMenu.ID, isAbout serverID: MediaServer.ID) -> Bool {
         switch menu {
         case .server(let id): id == serverID
-        case .profile(let profile), .account(let profile), .picture(let profile): profile.serverID == serverID
+        case .picture(let profile), .seerr(let profile), .seerrAddress(let profile):
+            profile.serverID == serverID
         default: false
         }
+    }
+
+    /// Whether a menu shows one of an account's settings: its server's, which signs it out, its
+    /// picture's or its Seerr's.
+    static func menu(_ menu: SettingsMenu.ID, isAbout account: ProfileID) -> Bool {
+        switch menu {
+        case .server(let serverID): serverID == account.serverID
+        case .picture(let profile), .seerr(let profile), .seerrAddress(let profile): profile == account
+        default: false
+        }
+    }
+
+    /// Closes the open profile for the profile picker, to open another (the owner's call), signed in as
+    /// it is.
+    func switchProfile() {
+        sessionManager.closeProfile()
     }
 
     // MARK: Names and pictures
@@ -403,8 +475,11 @@ public final class SettingsViewModel {
     // MARK: Adding
 
     /// Starts adding a server or an account, which ends once it's saved, or when it's dismissed.
-    func add(_ addition: ProfilesViewModel.Addition) {
-        let flow = ProfilesViewModel.adding(addition, client: client, sessionManager: sessionManager)
+    ///
+    /// - Parameter profile: the profile the account joins, as a server added in Profile & Accounts
+    ///   joins the open one.
+    func add(_ addition: ProfilesViewModel.Addition, joining profile: ProfileID? = nil) {
+        let flow = ProfilesViewModel.adding(addition, joining: profile, client: client, sessionManager: sessionManager)
         flow.onAdded = { [weak self] in self?.adding = nil }
         adding = flow
     }

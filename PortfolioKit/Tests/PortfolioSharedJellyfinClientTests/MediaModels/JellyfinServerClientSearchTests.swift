@@ -138,7 +138,7 @@ struct JellyfinServerClientSearchTests {
 
         let found = try await client.search("adams", for: session)
 
-        #expect(found.people == [Person(id: mock.items[0].people[0].id, name: "Amy Adams", imageTag: "i-amy")])
+        #expect(found.people == [Person(id: mock.items[0].people[0].id, name: "Amy Adams", imageTag: "i-amy", serverID: mock.id)])
         let query = URLComponents(url: try #require(mock.requests.last { $0.url?.path == "/Persons" }?.url), resolvingAgainstBaseURL: false)?.queryItems
         #expect(query?.contains(URLQueryItem(name: "searchTerm", value: "adams")) == true)
         #expect(query?.contains(URLQueryItem(name: "userId", value: session.user.id)) == true)

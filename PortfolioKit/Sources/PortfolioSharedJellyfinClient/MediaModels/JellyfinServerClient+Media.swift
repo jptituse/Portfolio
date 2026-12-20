@@ -41,6 +41,13 @@ extension JellyfinServerClient {
     ///
     /// - Throws: as `recentlyAdded(for:in:limit:)`, if no library could be listed.
     public func recentlyAdded(for session: UserSession, inEach libraryIDs: [String], limit: Int) async throws -> [MediaItem] {
+        try await datedRecentlyAdded(for: session, inEach: libraryIDs, limit: limit).map(\.item)
+    }
+
+    /// As `recentlyAdded(for:inEach:limit:)`, with when each was added, for a profile's servers' newest
+    /// to be put in order together.
+    public func datedRecentlyAdded(for session: UserSession, inEach libraryIDs: [String], limit: Int) async throws
+        -> [(item: MediaItem, added: Date?)] {
         let fields = Self.cardFields + [.dateLastMediaAdded]
         typealias Dated = [(item: MediaItem, added: Date?)]
         let lists = await withTaskGroup(of: Result<Dated, any Error>.self) { group in
@@ -82,8 +89,7 @@ extension JellyfinServerClient {
         // Newest first; a stable sort, so what the server gives no date keeps its library's order.
         return answered.flatMap { $0 }
             .sorted { ($0.added ?? .distantPast) > ($1.added ?? .distantPast) }
-            .map(\.item)
-            .filter { listed.insert($0.id).inserted }
+            .filter { listed.insert($0.item.id).inserted }
     }
 
     /// `items` with each season and episode in place of its show, once, a season's marked as having a

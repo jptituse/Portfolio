@@ -3,11 +3,11 @@ import PortfolioShared
 import PortfolioSharedJellyfinClient
 import PortfolioSharedSeerrClient
 
-/// Movies beyond the open profile's server that Seerr suggests, and asking for them: through the
-/// profile's own sign-in to the Seerr connected for their server (`SeerrAccounts`), else through their
+/// Movies beyond the open profile's server that Seerr suggests, and asking for them: through their
 /// server, as their own Seerr account, where Portfolio's plugin reaches a Seerr for them
-/// (`findSeerrThroughServer(waitingAtMost:)`), while Seerr is on for them (`ProfilePreferences.usesSeerr`).
-/// Without either, it suggests nothing.
+/// (`findSeerrThroughServer(waitingAtMost:)`), which wins (the owner's call: "Server's plugin wins"),
+/// else through the profile's own sign-in to the Seerr connected for their server (`SeerrAccounts`),
+/// while Seerr is on for them (`ProfilePreferences.usesSeerr`). Without either, it suggests nothing.
 ///
 /// Seerr keeps a sign-in for 30 days. One it has let go of is signed in again as the account it is
 /// (`SeerrSession.account`), through Quick Connect, once, while that Jellyfin account is signed in on this
@@ -62,6 +62,9 @@ public final class MovieRequests {
     /// The TMDb IDs of the shows the profile can see on their server, by each show's identifier there,
     /// asked at most every `serverMoviesLifetime`, as the movies are (`MovieRequests+Shows.swift`).
     var serverShows: (asked: ContinuousClock.Instant, finding: Task<[MediaItem.ID: Int], any Error>)?
+    /// The TMDb IDs of the movies, and of the shows, on the open profile's other servers
+    /// (`otherServersTMDbIDs(of:)`), by kind.
+    var otherServersTitles: [MediaItem.Kind: (asked: ContinuousClock.Instant, finding: Task<Set<Int>, Never>)] = [:]
     /// What the server last said of its shows, which stands while it's asked again.
     var knownServerShows: [MediaItem.ID: Int]?
     /// The shows beyond the server Seerr has said TMDb marks anime, for which Sonarr has defaults of its
@@ -128,26 +131,25 @@ public final class MovieRequests {
         seerrSession != nil && (preferences?.usesSeerr ?? true)
     }
 
-    /// The profile's sign-in to Seerr: their own, which wins, else their own Seerr account as their server
-    /// reaches it through Portfolio's plugin, with their sign-in to the server as it is now.
+    /// The profile's sign-in to Seerr: their own Seerr account as their server reaches it through
+    /// Portfolio's plugin, with their sign-in to the server as it is now, which wins (the owner's call:
+    /// "Server's plugin wins"), else their own.
     var seerrSession: SeerrSession? {
         guard let profile else { return nil }
-        if let own = accounts.session(for: profile) { return own }
-        guard let account = accounts.seerrThroughServer(for: profile)?.account, let session = sessionManager.state.session else {
-            return nil
+        if let account = accounts.seerrThroughServer(for: profile)?.account, let session = sessionManager.state.session {
+            return .throughServer(account, at: session.server.url, authorization: client.authorization(for: session), jellyfinUserID: session.user.id)
         }
-        return .throughServer(account, at: session.server.url, authorization: client.authorization(for: session), jellyfinUserID: session.user.id)
+        return accounts.session(for: profile)
     }
 
     /// Asks the profile's server whether it reaches Seerr for them through Portfolio's plugin, and as
     /// which of Seerr's accounts, which `accounts` keeps, so Seerr becomes available through it: at most
     /// every `throughServerLifetime`, what it last said standing meanwhile. Waits at most `limit` for the
     /// answer, and only while the server hasn't said yet this launch: the first ask, as the profile opens.
-    /// What it last said stands while the server can't be reached.
+    /// What it last said stands while the server can't be reached. It's asked even while they have a
+    /// sign-in of their own, since the server's wins.
     public func findSeerrThroughServer(waitingAtMost limit: Duration) async {
-        // Their own sign-in wins, so the server isn't asked meanwhile.
-        guard let profile, accounts.session(for: profile) == nil,
-            let finding = checkingThroughServer(for: profile), accounts.seerrThroughServer(for: profile) == nil else { return }
+        guard let profile, let finding = checkingThroughServer(for: profile), accounts.seerrThroughServer(for: profile) == nil else { return }
         let (answered, answering) = AsyncStream.makeStream(of: Void.self)
         let waiting = Task {
             await finding.value
@@ -204,7 +206,8 @@ public final class MovieRequests {
             try await accounts.client.suggestedMovies(like: tmdbID, genreNames: genreNames, session: session)
         }
         guard let suggested, let onServer = await onServer else { return [] }
-        return recorded(await released(Self.leavingOut(Set(onServer.values), from: suggested, limit: .max), limit: limit))
+        let owned = Set(onServer.values).union(await otherServersTMDbIDs(of: .movie))
+        return recorded(await released(Self.leavingOut(owned, from: suggested, limit: .max), limit: limit))
     }
 
     /// As `suggestions(like:limit:)`, for the movie on the server with the identifier `movieID`, such as
@@ -217,7 +220,8 @@ public final class MovieRequests {
         let suggested = try? await signedIn { [accounts] session in
             try await accounts.client.suggestedMovies(like: tmdbID, genreNames: genreNames, session: session)
         }
-        return recorded(await released(Self.leavingOut(Set(onServer.values), from: suggested ?? [], limit: .max), limit: limit))
+        let owned = Set(onServer.values).union(await otherServersTMDbIDs(of: .movie))
+        return recorded(await released(Self.leavingOut(owned, from: suggested ?? [], limit: .max), limit: limit))
     }
 
     /// Movies beyond the server by the person the server knows as `name`, as `kind`: those they directed
@@ -242,7 +246,8 @@ public final class MovieRequests {
             try await accounts.client.movies(creditedTo: personID, as: kind, genreNames: genreNames, session: session)
         }
         guard let credited, let onServer = await onServer else { return [] }
-        return recorded(await released(Self.leavingOut(Set(onServer.values), from: credited, limit: .max), limit: limit))
+        let owned = Set(onServer.values).union(await otherServersTMDbIDs(of: .movie))
+        return recorded(await released(Self.leavingOut(owned, from: credited, limit: .max), limit: limit))
     }
 
     /// The TMDb ID of the person the server knows as `name`: as found before, else asked now, shared by
@@ -450,7 +455,8 @@ public final class MovieRequests {
             guard let session = sessionManager.state.session else { throw SeerrError.signedOut }
             let answer = try await accounts.client.seerr(throughServerAt: session.server.url, authorization: client.authorization(for: session))
             accounts.setSeerrThroughServer(answer, for: profile)
-            guard let renewed = self?.seerrSession, renewed.isThroughServer else { throw SeerrError.signedOut }
+            // The server's word, else, once it reaches no Seerr for them, a sign-in of their own.
+            guard let renewed = self?.seerrSession else { throw SeerrError.signedOut }
             return renewed
         }
         renewing = renewal

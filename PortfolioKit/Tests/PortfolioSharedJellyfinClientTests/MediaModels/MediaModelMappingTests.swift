@@ -24,6 +24,26 @@ struct MediaModelMappingTests {
         #expect(item.primaryImageAspectRatio == 2.0 / 3)
         let lastPlayed = try Date("2025-11-02T20:14:07Z", strategy: .iso8601)
         #expect(item.userData == UserData(isPlayed: false, isFavorite: true, playbackPosition: .seconds(3600), playCount: 1, lastPlayed: lastPlayed))
+        #expect(item.serverID == "f2a4c1d3e5b64a7f9c8d0e1f2a3b4c5d")
+        #expect(item.key == MediaItem.Key(serverID: "f2a4c1d3e5b64a7f9c8d0e1f2a3b4c5d", id: "3e5c7a9b1d2f4e6a8c0b2d4f6a8c0e2b"))
+    }
+
+    @Test func readsItsIMDbIDWhateverItsCase() throws {
+        var dto = try Fixture.decode(BaseItemDto.self, from: "movie")
+        dto.providerIDs = ["imdb": " TT2543164 ", "Tmdb": "329865"]
+
+        let item = try #require(MediaItem(dto))
+
+        #expect(item.imdbID == "tt2543164")
+        #expect(item.tmdbID == 329865)
+    }
+
+    @Test func leavesOutAnIMDbIDThatIsntOne() throws {
+        var dto = try Fixture.decode(BaseItemDto.self, from: "movie")
+        for value in ["", "tt", "2543164", "tt25a43164"] {
+            dto.providerIDs = ["Imdb": value]
+            #expect(try #require(MediaItem(dto)).imdbID == nil, "\(value)")
+        }
     }
 
     @Test func mapsAnEpisodeWithItsPlaceInItsShow() throws {
@@ -91,6 +111,13 @@ struct MediaModelMappingTests {
         #expect(libraries.map(\.kind) == [.movies, .tvShows, .mixed, .other("books")])
         #expect(libraries[0].images[.primary] == "v-movies")
         #expect(libraries[1].images[.primary] == nil)
+    }
+
+    @Test func keepsTheServerALibraryAndAPersonAreOn() throws {
+        var dto = BaseItemDto(collectionType: .movies, id: "movies", name: "Movies", serverID: "cabin")
+        #expect(try #require(Library(dto)).serverID == "cabin")
+        dto.type = .person
+        #expect(try #require(Person(dto)).serverID == "cabin")
     }
 
     @Test func convertsTicksToDurations() {

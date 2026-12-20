@@ -23,17 +23,22 @@ public final class SignInViewModel {
     @ObservationIgnored private let client: JellyfinServerClient
     @ObservationIgnored private let sessionManager: SessionManager
     @ObservationIgnored private let opensProfile: Bool
+    @ObservationIgnored private let joining: ProfileID?
 
     /// - Parameters:
     ///   - user: the person signing in, or nil if they'll type their username.
-    ///   - opensProfile: whether signing in opens the profile, or only saves it, as adding an account
+    ///   - opensProfile: whether signing in opens the profile, or only saves it, as adding a server
     ///     from Settings does.
-    init(server: ServerInfo, user: User?, client: JellyfinServerClient, sessionManager: SessionManager, opensProfile: Bool = true) {
+    ///   - joining: the profile the account joins, for one saved without opening it
+    ///     (`SessionManager.add(_:joining:)`): the open profile, for a server added in its settings.
+    init(server: ServerInfo, user: User?, client: JellyfinServerClient, sessionManager: SessionManager, opensProfile: Bool = true,
+         joining: ProfileID? = nil) {
         self.server = server
         self.user = user
         self.client = client
         self.sessionManager = sessionManager
         self.opensProfile = opensProfile
+        self.joining = joining
         username = user?.name ?? ""
     }
 
@@ -93,7 +98,7 @@ public final class SignInViewModel {
             if opensProfile {
                 try sessionManager.signIn(session)
             } else {
-                try sessionManager.add(session)
+                try sessionManager.add(session, joining: joining)
             }
             onSignedIn()
         } catch is CancellationError {
