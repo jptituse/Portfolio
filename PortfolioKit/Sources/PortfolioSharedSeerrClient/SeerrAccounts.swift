@@ -27,6 +27,9 @@ public final class SeerrAccounts {
     public private(set) var servers: [MediaServer.ID: SeerrServer]
     /// Each profile's sign-in to its server's Seerr.
     private var sessions: [ProfileID: SeerrSession]
+    /// What each profile's media server last said of reaching Seerr for them through Portfolio's plugin,
+    /// for this launch: kept nowhere, as the server says it again.
+    private var throughServer: [ProfileID: SeerrThroughServer] = [:]
 
     @ObservationIgnored private let store: SeerrStore
 
@@ -49,9 +52,22 @@ public final class SeerrAccounts {
         servers[mediaServer]
     }
 
-    /// The profile's sign-in to its server's Seerr, if it's signed in.
+    /// The profile's sign-in to its server's Seerr, if it's signed in: their own, not one through the
+    /// media server, which takes its place while there's none (`seerrThroughServer(for:)`).
     public func session(for profile: ProfileID) -> SeerrSession? {
         sessions[profile]
+    }
+
+    /// What the profile's media server last said of reaching Seerr for them through Portfolio's plugin,
+    /// if it has been asked this launch.
+    public func seerrThroughServer(for profile: ProfileID) -> SeerrThroughServer? {
+        throughServer[profile]
+    }
+
+    /// Keeps what the profile's media server says of reaching Seerr for them, until it says otherwise.
+    public func setSeerrThroughServer(_ answer: SeerrThroughServer, for profile: ProfileID) {
+        guard throughServer[profile] != answer else { return }
+        throughServer[profile] = answer
     }
 
     // MARK: Connecting
@@ -161,6 +177,10 @@ public final class SeerrAccounts {
         let keptSessions = sessions.filter { profile, _ in
             mediaServers.first { $0.id == profile.serverID }?.isSignedIn(profile.userID) ?? false
         }
+        let keptThroughServer = throughServer.filter { profile, _ in
+            mediaServers.first { $0.id == profile.serverID }?.isSignedIn(profile.userID) ?? false
+        }
+        if keptThroughServer.count != throughServer.count { throughServer = keptThroughServer }
         guard keptServers.count != servers.count || keptSessions.count != sessions.count else { return }
         servers = keptServers
         sessions = keptSessions
@@ -176,6 +196,7 @@ public final class SeerrAccounts {
         try store.removeAll()
         servers = [:]
         sessions = [:]
+        throughServer = [:]
         for session in ended {
             try? await client.signOut(session)
         }

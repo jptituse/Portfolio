@@ -2,7 +2,9 @@ import PortfolioSharedUI
 import SwiftUI
 
 /// The block at a page's end, as the TV's: Information, Languages, Accessibility and the file, side by side
-/// on a band of their own as wide as the window allows, wrapping under each other as it narrows.
+/// on a band of glass as wide as the window allows (the owner's ask: "the platters and special areas inside
+/// the detail view should also get the glass treatment"; it was a faint gray), wrapping under each other
+/// as it narrows.
 struct MediaDetailFactsView: View {
     let columns: [MediaDetailViewModel.Column]
 
@@ -15,7 +17,7 @@ struct MediaDetailFactsView: View {
         .padding(.horizontal, ShelfView.Metrics.margin)
         .padding(.vertical, Metrics.verticalPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.fill.quinary)
+        .glassEffect(.regular, in: .rect)
     }
 }
 

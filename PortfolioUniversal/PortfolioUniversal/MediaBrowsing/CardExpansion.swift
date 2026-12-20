@@ -32,6 +32,6 @@ struct CardExpansion: ViewModifier {
                     preparePlayback(card.item)
                 }
             }
-            .onDisappear(perform: expansion.collapseAtOnce)
+            .onPageDisappear(perform: expansion.collapseAtOnce)
     }
 }

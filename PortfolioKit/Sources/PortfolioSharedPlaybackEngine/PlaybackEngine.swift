@@ -23,6 +23,8 @@ public protocol PlaybackEngine: AnyObject, Observable {
     var liveStatistics: PlaybackStatistics.Live? { get }
     /// How loud it plays, from silent (0) to as loud as the source is (1), in whatever it opens next too.
     var volume: Double { get set }
+    /// Picture in Picture for its picture, where the platform and the engine have it, else nil.
+    var pictureInPicture: PictureInPicture? { get }
 
     /// Opens `source`, in place of anything open before, ready to play from `position`, on the source's
     /// `audioTrack` with its `subtitleTrack` showing.
@@ -47,4 +49,8 @@ public protocol PlaybackEngine: AnyObject, Observable {
     func setPreferences(_ preferences: PlaybackPreferences)
     /// Ends the session and lets go of the source, its connections and the display mode it set.
     func stop()
+}
+
+extension PlaybackEngine {
+    public var pictureInPicture: PictureInPicture? { nil }
 }

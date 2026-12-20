@@ -202,6 +202,7 @@ public final class MockSeerrServer: Sendable {
     /// Seerr's Sonarr servers, and how it takes a show's seasons: see `MockSeerrServer+Shows.swift`.
     let sonarrStore = Mutex<[SonarrServer]>([])
     let seasonSettingsStore = Mutex((partialRequests: true, specialEpisodes: false))
+    let applicationURLStore = Mutex<String?>(nil)
     let failsToListServersStore = Mutex(false)
     let requestBodyStore = Mutex<[Data]>([])
     let requestEditStore = Mutex<[Data]>([])
@@ -262,10 +263,11 @@ public final class MockSeerrServer: Sendable {
         return URL(string: "\(scheme)://\(host)\(port.map { ":\($0)" } ?? "")")!
     }
 
-    /// Hand this to the client under test so its requests reach mock servers.
+    /// Hand this to the client under test so its requests reach mock servers: a Seerr's, and a Jellyfin
+    /// server's, which passes Seerr on through Portfolio's plugin (`MockJellyfinServer.PortfolioPlugin`).
     public static var sessionConfiguration: URLSessionConfiguration {
         let configuration = URLSessionConfiguration.ephemeral
-        configuration.protocolClasses = [MockSeerrURLProtocol.self]
+        configuration.protocolClasses = [MockSeerrURLProtocol.self] + (MockJellyfinServer.sessionConfiguration.protocolClasses ?? [])
         return configuration
     }
 
@@ -329,12 +331,34 @@ public final class MockSeerrServer: Sendable {
         return response
     }
 
-    private func route(_ request: URLRequest) -> Response {
+    /// Answers `request`, which a Jellyfin server's Portfolio plugin passes on to Seerr's API at `path`
+    /// (such as "movie/603") with Seerr's API key, as `name`'s own Seerr account, which Seerr takes
+    /// (`X-API-User`): their account, made for them if Seerr hasn't one, and with the CSRF token the plugin
+    /// fetches. The plugin answers 502 when Seerr can't be reached.
+    func answerThroughPlugin(_ request: URLRequest, path: String, as name: String) -> Response {
+        guard case .seerr = behavior else { return Response(status: 502, json: ["error": "SeerrUnavailable"]) }
+        users.withLock { users in
+            if users[name] == nil { users[name] = users.count + 1 }
+        }
+        let cookie = "s%3A\(UUID().uuidString.lowercased()).plugin"
+        sessions.withLock { $0[cookie] = name }
+        defer { sessions.withLock { _ = $0.removeValue(forKey: cookie) } }
+        var forwarded = request
+        var components = URLComponents(url: url.appending(path: "api/v1/" + path), resolvingAgainstBaseURL: false)
+        components?.percentEncodedQuery = request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }?.percentEncodedQuery
+        forwarded.url = components?.url
+        forwarded.setValue(nil, forHTTPHeaderField: "Authorization")
+        forwarded.setValue("connect.sid=\(cookie)", forHTTPHeaderField: "Cookie")
+        recorded.withLock { $0.append(forwarded) }
+        return route(forwarded, checksCSRF: false)
+    }
+
+    private func route(_ request: URLRequest, checksCSRF: Bool = true) -> Response {
         let path = request.url?.path ?? ""
         guard path.hasPrefix("/api/v1/") else { return Response(status: 404, html: "Not found") }
         let route = String(path.dropFirst("/api/v1/".count))
         let method = request.httpMethod ?? "GET"
-        if method != "GET", csrfProtection, !hasCSRFToken(request) {
+        if checksCSRF, method != "GET", csrfProtection, !hasCSRFToken(request) {
             return Response(status: 403, json: ["message": "invalid csrf token"])
         }
 
@@ -538,7 +562,7 @@ public final class MockSeerrServer: Sendable {
         }
     }
 
-    private func body(of request: URLRequest) -> [String: Any]? {
+    func body(of request: URLRequest) -> [String: Any]? {
         request.bodyData.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
     }
 
@@ -735,7 +759,13 @@ private final class MockSeerrURLProtocol: URLProtocol, @unchecked Sendable {
     /// Set once the request is given up on, so a delayed answer isn't delivered.
     private let isStopped = Mutex(false)
 
-    override class func canInit(with request: URLRequest) -> Bool { true }
+    /// Only what goes to a Seerr listening, or to nothing at all: what goes to a Jellyfin server goes to its
+    /// protocol, next.
+    override class func canInit(with request: URLRequest) -> Bool {
+        guard let url = request.url else { return true }
+        return MockSeerrServer.registry.withLock { $0[MockSeerrServer.origin(of: url)]?.server != nil } || !MockJellyfinServer.isListening(at: url)
+    }
+
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func stopLoading() {

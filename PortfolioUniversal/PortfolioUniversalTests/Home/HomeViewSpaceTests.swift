@@ -6,7 +6,7 @@ import Testing
 /// same, so the featured item doesn't jump as a bar comes and goes.
 @MainActor
 struct HomeViewSpaceTests {
-    typealias Space = HomeView.Space
+    typealias Space = PageSpace
 
     private let open = Space(size: CGSize(width: 669, height: 857), insets: EdgeInsets(top: 74, leading: 0, bottom: 20, trailing: 0))
 

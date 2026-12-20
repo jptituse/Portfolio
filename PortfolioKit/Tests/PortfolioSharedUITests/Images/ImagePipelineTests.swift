@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import PortfolioSharedTestSupport
 import Testing
@@ -81,6 +82,30 @@ struct ImagePipelineTests {
         let url = broken.url.appending(path: "Items/\(broken.items[0].id)/Images/Primary")
 
         await #expect(throws: ImagePipeline.LoadingError.undecodable) { try await pipeline.image(for: url) }
+    }
+
+    @Test func setsAnImageOutAsCoreAnimationDrawsIt() throws {
+        // As ImageIO sets out a JPEG: red, green, blue and a byte left over, in that order.
+        let pixels: [UInt8] = [255, 0, 0, 0, 0, 255, 0, 0, 0, 0, 255, 0, 10, 20, 30, 0]
+        let rgbx = try #require(CGImage(
+            width: 2, height: 2, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 8,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
+            provider: CGDataProvider(data: Data(pixels) as CFData)!,
+            decode: nil, shouldInterpolate: false, intent: .defaultIntent
+        ))
+
+        let ready = ImagePipeline.displayReady(rgbx)
+
+        #expect(ready.bitmapInfo.intersection(.byteOrderMask) == .byteOrder32Little)
+        #expect(ready.alphaInfo == .noneSkipFirst)
+        #expect(ready.width == 2 && ready.height == 2)
+        let data = try #require(ready.dataProvider?.data as Data?)
+        // Blue, green, red, then the byte left over: the first pixel red, the last (10, 20, 30).
+        #expect(Array(data[0..<3]) == [0, 0, 255])
+        let last = ready.bytesPerRow + 4
+        #expect(Array(data[last..<last + 3]) == [30, 20, 10])
+        #expect(ImagePipeline.displayReady(ready) === ready, "Set out so already, it stays as it is")
     }
 
     @Test func triesAFailedImageAgainNextTime() async {

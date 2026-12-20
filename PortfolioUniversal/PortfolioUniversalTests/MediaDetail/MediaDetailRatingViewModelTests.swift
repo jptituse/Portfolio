@@ -47,4 +47,22 @@ struct MediaDetailRatingViewModelTests {
         #expect(viewModel.symbol == "star")
         #expect(viewModel.title == "Rate")
     }
+
+    @Test func aMacsSliderRatesInHalvesAndClearsAtZero() {
+        let viewModel = rating()
+
+        viewModel.stars = 3.4
+        #expect(viewModel.halves == 7)
+        #expect(viewModel.stars == 3.5)
+        #expect(viewModel.starSymbols == ["star.fill", "star.fill", "star.fill", "star.leadinghalf.filled", "star"])
+        #expect(viewModel.ratingTitle == "3.5 Stars")
+
+        viewModel.stars = 0
+        #expect(!viewModel.isRated)
+        #expect(viewModel.starSymbols == Array(repeating: "star", count: 5))
+        #expect(viewModel.ratingTitle == "Not Rated")
+
+        viewModel.stars = 9
+        #expect(viewModel.halves == 10)
+    }
 }

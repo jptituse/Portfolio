@@ -10,7 +10,10 @@ extension SeerrClient {
     ///
     /// - Throws: `SeerrError.signedOut`, `.unreachable` or `.serverError`, if both fail;
     ///   `CancellationError` if the task is cancelled.
-    public func suggestedMovies(like tmdbID: Int, session: SeerrSession) async throws -> [MediaItem] {
+    ///
+    /// - Parameter genreNames: TMDb's movie genres' names, by ID (`movieGenres(session:)`), which name each
+    ///   movie's, as Home ranks its rows by their genres; none named without.
+    public func suggestedMovies(like tmdbID: Int, genreNames: [Int: String] = [:], session: SeerrSession) async throws -> [MediaItem] {
         async let recommended = result { try await movies("movie/\(tmdbID)/recommendations", session: session) }
         async let similar = result { try await movies("movie/\(tmdbID)/similar", session: session) }
         let lists = await [recommended, similar]
@@ -20,7 +23,7 @@ extension SeerrClient {
         var listed: Set<Int> = []
         return lists.flatMap { (try? $0.get()) ?? [] }
             .filter { movie in movie.isOffered && listed.insert(movie.id).inserted }
-            .map(MediaItem.init)
+            .map { MediaItem($0, genreNames: genreNames) }
     }
 
     private func result<Value>(_ operation: () async throws -> Value) async -> Result<Value, any Error> {

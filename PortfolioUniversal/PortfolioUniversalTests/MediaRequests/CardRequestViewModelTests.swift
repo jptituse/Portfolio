@@ -3,7 +3,7 @@ import PortfolioSharedUI
 @testable import PortfolioUniversal
 import Testing
 
-/// Request from a poster's plus or an expanded card, against a Seerr made believe, which offers an
+/// Request from a poster's plus, widened or not, against a Seerr made believe, which offers an
 /// admin's choices and turns down the 4K version.
 @MainActor
 struct CardRequestViewModelTests {

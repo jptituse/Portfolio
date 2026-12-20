@@ -191,11 +191,12 @@ public struct SeerrClient: Sendable {
         return SeerrUser(id: user.id, name: user.name ?? session.user.name)
     }
 
-    /// Ends the session on Seerr.
+    /// Ends the session on Seerr. One through the media server has nothing to end.
     ///
     /// - Throws: `SeerrError.unreachable` or `.serverError`; `CancellationError` if the task is
     ///   cancelled.
     public func signOut(_ session: SeerrSession) async throws {
+        guard !session.isThroughServer else { return }
         let (_, response) = try await send(post("auth/logout", on: session.server.url), on: session.server.url, session: session)
         guard (200..<300).contains(response.statusCode) else { throw SeerrError.serverError(statusCode: response.statusCode) }
     }
@@ -209,6 +210,68 @@ public struct SeerrClient: Sendable {
         }
         let account = user.jellyfinUserId.flatMap { $0.isEmpty ? nil : SeerrSession.Account.jellyfin(userID: $0) } ?? .local
         return SeerrSession(server: server, user: SeerrUser(id: user.id, name: user.name ?? ""), account: account, cookie: cookie)
+    }
+
+    // MARK: Through the media server
+
+    /// Where a media server at `url` passes Seerr's API on through Portfolio's plugin: under
+    /// `/Portfolio/Seerr`, as Seerr itself has it under its own address (`api/v1`).
+    public static func throughServerURL(of url: URL) -> URL {
+        url.appending(path: "Portfolio/Seerr")
+    }
+
+    /// Whether the media server at `url` reaches Seerr for whoever `authorization` signs in to it, through
+    /// Portfolio's plugin, and as which Seerr account: their own, which the plugin finds, or gives them
+    /// if its admin has it do so. It asks who they are (`/auth/me`), then Seerr's version (`/status`).
+    ///
+    /// - Parameter authorization: the `Authorization` header Jellyfin reads, with their access token.
+    /// - Returns: `.none` from a server without the plugin, or whose admin hasn't set a Seerr up there,
+    ///   which answer 404; `.noAccount` if Seerr has no account for them, and gives them none.
+    /// - Throws: `SeerrError.signedOut` if the server doesn't take the sign-in; `.unreachable` if the
+    ///   server, or Seerr behind it, can't be reached; `.serverError`; `CancellationError` if the task is
+    ///   cancelled.
+    public func seerr(throughServerAt url: URL, authorization: String) async throws -> SeerrThroughServer {
+        let base = Self.throughServerURL(of: url)
+        let probe = SeerrSession.throughServer(
+            SeerrServerAccount(user: SeerrUser(id: 0, name: ""), version: ""),
+            at: url,
+            authorization: authorization,
+            jellyfinUserID: ""
+        )
+        let (data, response) = try await send(request("auth/me", on: base), on: base, session: probe)
+        switch response.statusCode {
+        case 200:
+            break
+        case 404:
+            return .none
+        case 401:
+            throw SeerrError.signedOut
+        case 403 where Self.failure(in: data)?.error == SeerrAPI.noAccountThroughServer:
+            return .noAccount
+        case 502:
+            throw SeerrError.unreachable
+        default:
+            throw SeerrError.serverError(statusCode: response.statusCode)
+        }
+        guard let user = try? JSONDecoder().decode(SeerrAPI.User.self, from: data) else {
+            throw SeerrError.serverError(statusCode: response.statusCode)
+        }
+        async let settings = try? value(SeerrAPI.PublicSettings.self, of: request("settings/public", on: base), session: probe)
+        let status = try await value(SeerrAPI.Status.self, of: request("status", on: base), session: probe)
+        return .account(SeerrServerAccount(
+            user: SeerrUser(id: user.id, name: user.name ?? ""),
+            version: status.version,
+            address: await settings.flatMap { Self.applicationAddress($0.applicationUrl) }
+        ))
+    }
+
+    /// Seerr's Application URL, as its settings have it, if it's an address: empty unless its admin set
+    /// one.
+    static func applicationAddress(_ text: String?) -> URL? {
+        guard let text = text?.trimmingCharacters(in: .whitespaces), !text.isEmpty,
+              let url = URL(string: text), let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
+              url.host() != nil else { return nil }
+        return url
     }
 
     // MARK: Requests
@@ -284,6 +347,8 @@ public struct SeerrClient: Sendable {
             return .notAllowed(failure?.message)
         case 409:
             return .alreadyRequested
+        case 502 where failure?.error == SeerrAPI.seerrUnavailableThroughServer:
+            return .unreachable
         default:
             return .serverError(statusCode: status)
         }
@@ -302,6 +367,12 @@ public struct SeerrClient: Sendable {
     /// - Throws: `SeerrError.unreachable`; `CancellationError` if the task is cancelled.
     func send(_ request: URLRequest, on server: URL, session: SeerrSession? = nil, timeout: TimeInterval? = nil) async throws -> (Data, HTTPURLResponse) {
         var request = request
+        // Through the media server, its own sign-in goes with each request, and the plugin sees to
+        // Seerr's cookies and CSRF tokens itself.
+        if let authorization = session?.serverAuthorization {
+            request.setValue(authorization, forHTTPHeaderField: "Authorization")
+            return try await load(request, timeout: timeout)
+        }
         var cookies: [String: String] = [:]
         if let session { cookies[SeerrAPI.sessionCookie] = session.cookie }
         // Seerr's CSRF protection covers every request that changes something.
@@ -365,4 +436,9 @@ extension SeerrAPI {
     /// (Enable Local Sign-In).
     static let jellyfinSignInOff = "Jellyfin login is disabled"
     static let localSignInOff = "Password sign-in is disabled."
+    /// What Portfolio's plugin answers, under `error`, for someone Seerr has no account for, who wasn't
+    /// given one.
+    static let noAccountThroughServer = "NoSeerrAccount"
+    /// What it answers, under `error`, when it can't reach Seerr.
+    static let seerrUnavailableThroughServer = "SeerrUnavailable"
 }

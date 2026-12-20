@@ -658,31 +658,54 @@ extension SettingsViewModel {
     /// Seerr for the open profile, in a word: off until it's connected and they're signed in, and while
     /// they've turned it off.
     private var seerrState: String {
-        guard let profile, seerr.server(for: profile.serverID) != nil else { return "Off" }
-        guard seerr.session(for: profile) != nil else { return "Not Signed In" }
+        guard let profile else { return "Off" }
+        let throughServer = seerr.seerrThroughServer(for: profile)?.account != nil
+        guard seerr.server(for: profile.serverID) != nil || throughServer else { return "Off" }
+        guard seerr.session(for: profile) != nil || throughServer else { return "Not Signed In" }
         return (profilePreferences?.usesSeerr ?? true) ? "On" : "Off"
     }
 
     /// Seerr for the open profile: its address, shared by everyone on their server, and their own
     /// sign-in. Each row keeps its place as Seerr is connected and signed in to and out of, so the row
     /// with focus is never taken away; disconnecting goes back out of the menu first.
+    ///
+    /// Where their server reaches Seerr for them and they have no sign-in of their own here, it's the
+    /// same menu, as though they'd signed in (the owner's ask: "look like you've already loged into
+    /// seerr if it's setup in the plugin"): Seerr and Hide Adult Content, theirs to change, then their
+    /// account, with Sign Out and Disconnect Seerr there but not to be chosen, as the server signs them
+    /// in and its admin set Seerr up (`seerrThroughServerSections`), and no Address (the owner's call:
+    /// "the address menu shouldn't exist in this case"), the tile Seerr's icon from where Seerr says it's
+    /// reached. Where the server's Seerr has no account for them, Address stays, to connect one of their
+    /// own (mine).
     private var seerrMenu: SettingsMenu {
         let tile = SettingsMenu.Tile.symbol(Self.symbol(of: .seerr))
         guard let session, let profile else {
             return SettingsMenu(id: .seerr, title: "Seerr", tile: tile, sections: [])
         }
-        let connected = seerr.server(for: session.server.id)
         let signedIn = seerr.session(for: profile)
+        let throughServer = seerr.seerrThroughServer(for: profile)
+        // A sign-in of their own here wins; a Seerr connected here without one isn't used, so it isn't shown.
+        let fromServer = seerrComesFromServer
+        let connected = fromServer ? nil : seerr.server(for: session.server.id)
+        let serversAddress = fromServer ? throughServer?.account?.address : nil
         let address = connected.map { Self.address(of: $0.url) } ?? ""
+        let addressDescription = fromServer
+            ? Self.seerrNoAccountAddressDescription(server: session.server.name)
+            : throughServer?.account == nil
+            ? Self.seerrAddressDescription(server: session.server.name)
+            : Self.seerrOwnAddressDescription(server: session.server.name)
+        let addressValue = isConnectingSeerr ? "Connecting…" : connected != nil ? address : "Not Set"
+        // Signed in by the server, there's no address of theirs to set.
+        let addressRows = fromServer && throughServer?.account != nil ? [] : [
+            SettingsMenu.Row(id: "address", title: "Address", value: addressValue,
+                             description: addressDescription, kind: .text) { [weak self] in
+                self?.edit("Seerr’s Address", message: addressDescription, text: address) { typed in
+                    Task { await self?.connectSeerr(at: typed) }
+                }
+            },
+        ]
         var sections = [
-            SettingsMenu.Section(id: "seerr", rows: [
-                SettingsMenu.Row(id: "address", title: "Address", value: isConnectingSeerr ? "Connecting…" : connected == nil ? "Not Set" : address,
-                                 description: Self.seerrAddressDescription(server: session.server.name), kind: .text) { [weak self] in
-                    self?.edit("Seerr’s Address", message: Self.seerrAddressDescription(server: session.server.name), text: address) { typed in
-                        Task { await self?.connectSeerr(at: typed) }
-                    }
-                },
-            ] + (signedIn == nil ? [] : [
+            SettingsMenu.Section(id: "seerr", rows: addressRows + (signedIn == nil && throughServer?.account == nil ? [] : [
                 setting(
                     "usesSeerr", "Seerr", isOn: profilePreferences?.usesSeerr ?? true,
                     description: "Suggests movies that aren’t on \(session.server.name), in Home’s rows, and lets you request them. Off, you stay signed in."
@@ -693,6 +716,15 @@ extension SettingsViewModel {
                 ) { [profilePreferences] in profilePreferences?.hidesAdultContent = $0 },
             ])),
         ]
+        if fromServer, let throughServer {
+            sections += seerrThroughServerSections(throughServer, server: session.server.name)
+        } else if signedIn == nil, let throughServer, throughServer != .none {
+            // Connected here but not signed in: through the server meanwhile, until they are.
+            sections.insert(SettingsMenu.Section(id: "throughServer", header: "Through \(session.server.name)", rows: [
+                SettingsMenu.Row(id: "throughServer", title: "Account", value: throughServer.account?.user.name ?? "None",
+                                 description: Self.seerrThroughServerDescription(throughServer, server: session.server.name), kind: .info),
+            ]), at: 1)
+        }
         if let connected {
             // Its title changes as the profile signs in and out, so focus stays on it.
             let account = signedIn.map { signedIn in
@@ -712,12 +744,23 @@ extension SettingsViewModel {
                                  kind: .destructive) { [weak self] in self?.confirmDisconnectingSeerr() },
             ]))
         }
+        let summary = if let connected {
+            "Seerr \(connected.version), for everyone on \(session.server.name), each with a sign-in of their own."
+        } else if let account = throughServer?.account {
+            "Seerr \(account.version), which \(session.server.name) reaches for you as your own Seerr account."
+        } else if throughServer == .noAccount {
+            "\(session.server.name) reaches a Seerr, which has no account for you yet."
+        } else {
+            "Seerr suggests movies that aren’t on \(session.server.name), and requests them for you. Connect it by its address."
+        }
         return SettingsMenu(
             id: .seerr,
             title: "Seerr",
-            tile: connected.map { .image($0.iconURL, placeholder: Self.symbol(of: .seerr)) } ?? tile,
-            summary: connected.map { "Seerr \($0.version), for everyone on \(session.server.name), each with a sign-in of their own." }
-                ?? "Seerr suggests movies that aren’t on \(session.server.name), and requests them for you. Connect it by its address.",
+            // The server's Seerr's icon from where Seerr says it is, else Seerr's symbol, as when it can't
+            // be reached there.
+            tile: (connected?.iconURL ?? serversAddress.map { SeerrServer(url: $0, version: "").iconURL })
+                .map { .image($0, placeholder: Self.symbol(of: .seerr)) } ?? tile,
+            summary: summary,
             sections: sections
         )
     }
@@ -726,6 +769,47 @@ extension SettingsViewModel {
     /// never what's on the server.
     static func adultContentDescription(server: String) -> String {
         "Hides titles that aren’t on \(server) whose name or overview mentions sex, nudity, porn, prostitutes, strippers, an affair or the like, wherever Seerr suggests or finds them. Nothing on \(server) is hidden."
+    }
+
+    /// Seerr's Account and Disconnect Seerr while it comes from the profile's server: where they'd be
+    /// with a Seerr of this device's, with nothing to choose, each saying why. The same rows as signed
+    /// in, so focus keeps its place as they connect a Seerr of their own.
+    private func seerrThroughServerSections(_ throughServer: SeerrThroughServer, server: String) -> [SettingsMenu.Section] {
+        let account = SettingsMenu.Row(
+            id: "account",
+            title: throughServer.account == nil ? "Sign In" : "Sign Out",
+            value: throughServer.account?.user.name,
+            description: Self.seerrThroughServerDescription(throughServer, server: server),
+            kind: throughServer.account == nil ? .action : .destructive
+        )
+        let disconnect = SettingsMenu.Row(
+            id: "disconnect", title: "Disconnect Seerr",
+            description: "\(server) reaches this Seerr for everyone on it, set up by whoever runs \(server) in Portfolio’s plugin, so it can’t be disconnected here.",
+            kind: .destructive
+        )
+        return [
+            SettingsMenu.Section(id: "account", header: "Account", rows: [account]),
+            SettingsMenu.Section(id: "disconnect", rows: [disconnect]),
+        ]
+    }
+
+    /// What reaching Seerr through the server means for the profile: Seerr's account for them, or that it
+    /// has none.
+    static func seerrThroughServerDescription(_ throughServer: SeerrThroughServer, server: String) -> String {
+        throughServer.account == nil
+            ? "\(server) reaches a Seerr, which has no account for you. Someone who runs it can import you from Jellyfin, in Seerr’s Users, or have Portfolio’s plugin give everyone one."
+            : "\(server) signs you in to Seerr as your own Seerr account, set up by whoever runs \(server), so there’s nothing to sign in to or out of here."
+    }
+
+    /// Seerr's address while the server's Seerr has no account for the profile: one of their own, to
+    /// sign in to with an account they have.
+    static func seerrNoAccountAddressDescription(server: String) -> String {
+        "\(server)’s Seerr has no account for you. To use a Seerr with a sign-in of your own, connect it here, such as 192.168.1.10:\(SeerrClient.defaultHTTPPort)."
+    }
+
+    /// Seerr's address while the server reaches Seerr for the profile: one of their own, in its place.
+    static func seerrOwnAddressDescription(server: String) -> String {
+        "\(server) reaches Seerr for you. To use another Seerr, or the same one with a sign-in of your own, connect it here, such as 192.168.1.10:\(SeerrClient.defaultHTTPPort)."
     }
 
     static func seerrAddressDescription(server: String) -> String {

@@ -26,6 +26,21 @@ extension RelatedMediaGroupPosterView {
         static var rankedPosterHeight: CGFloat { posterSize.height * rankedScale }
         static var rankedPosterSpacing: CGFloat { posterSpacing * rankedScale }
 
+        // A collection's row (#107; the owner's ask: "tall rows with tall posters like top 10 but with a
+        // backdrop that colors the section entirely and the posters offset from leading by a third of the
+        // screen") has a ranking's posters, in a section as tall as the screen
+        // (`RelatedMediaGroupViewModel.CollectionPlacement`).
+
+        /// Under a collection's backdrop, and all it shows until the backdrop has loaded, or without one.
+        static let collectionBandOpacity = 0.35
+        /// Over a collection's backdrop, darkest behind its description (mine).
+        static let collectionScrim: [Gradient.Stop] = [
+            .init(color: .black.opacity(0.8), location: 0),
+            .init(color: .black.opacity(0.55), location: 0.3),
+            .init(color: .black.opacity(0.2), location: 0.6),
+            .init(color: .black.opacity(0.1), location: 1),
+        ]
+
         /// How many posters a row draws past the furthest one focus has reached, and from its start: more
         /// than fit on the screen beside it, so it never shows one that isn't drawn.
         static let postersDrawnAhead = 8

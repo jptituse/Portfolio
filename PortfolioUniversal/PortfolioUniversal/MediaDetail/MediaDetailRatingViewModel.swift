@@ -3,8 +3,8 @@ import Observation
 import PortfolioShared
 
 /// The profile's own rating of an item, half a star to 5 in halves, kept on this device
-/// (`ProfilePreferences.ratings`), as its page's star menu offers it: each rating it can give, which it
-/// gave, and taking it back.
+/// (`ProfilePreferences.ratings`), as its page's star menu offers it on iPhone and iPad, and its slider on
+/// a Mac: each rating it can give, which it gave, and taking it back.
 @MainActor
 @Observable
 final class MediaDetailRatingViewModel {
@@ -42,6 +42,29 @@ final class MediaDetailRatingViewModel {
     }
 
     var isRated: Bool { halves != nil }
+
+    /// The rating given, in stars, 0 for none, as a Mac's slider sets it: half a star to 5 in halves,
+    /// and none at 0. A value between halves goes to the nearest.
+    var stars: Double {
+        get { halves.map { Double($0) / 2 } ?? 0 }
+        set {
+            let halves = Int((min(max(newValue, 0), Double(Self.halvesInFive) / 2) * 2).rounded())
+            self.halves = halves > 0 ? halves : nil
+        }
+    }
+
+    /// How each of five stars is drawn for the rating given: whole, half or empty.
+    var starSymbols: [String] {
+        let halves = halves ?? 0
+        return (1...Self.halvesInFive / 2).map { star in
+            if halves >= star * 2 { "star.fill" } else if halves == star * 2 - 1 { "star.leadinghalf.filled" } else { "star" }
+        }
+    }
+
+    /// What the slider's rating reads: "4.5 Stars", or "Not Rated".
+    var ratingTitle: String {
+        halves.map(Self.title(forHalves:)) ?? String(localized: "Not Rated")
+    }
 
     /// The star the menu is drawn as: filled once the item is rated.
     var symbol: String { isRated ? "star.fill" : "star" }

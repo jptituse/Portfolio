@@ -15,7 +15,9 @@ struct DetailSectionsView: View {
                 MediaDetailRequestSeasonsView(seasons: page.requestSeasons)
             }
             if !page.collectionItems.isEmpty {
-                ShelfView(title: String(localized: "Movies in the Collection"), cards: page.collectionItems)
+                // Under no title, where a show's episodes would be: only the rows suggested beside it have
+                // titles (the owner's ask).
+                ShelfView(title: nil, cards: page.collectionItems)
             }
             if !page.episodes.isEmpty {
                 MediaDetailEpisodesView(page: page)

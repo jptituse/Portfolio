@@ -33,7 +33,7 @@ struct PersonDetailPageView: View {
             .onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
         }
         .detailPage(title: viewModel.name, page: nil, extendsUnderToolbar: false)
-        .task { await viewModel.load() }
+        .pageTask { await viewModel.load() }
         .onAppear {
             viewModel.setArtworkSizes(
                 poster: CGSize(width: PosterStyle.height * DetailPageModifier.Metrics.posterAspectRatio, height: PosterStyle.height),

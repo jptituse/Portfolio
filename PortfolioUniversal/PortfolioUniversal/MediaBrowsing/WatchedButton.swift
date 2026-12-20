@@ -13,7 +13,7 @@ struct WatchedButton: View {
         let button = Button(action: action) {
             Label(card.watchedActionTitle, systemImage: "checkmark")
         }
-        .labelStyle(.iconOnly)
+        .labelStyle(.roundIcon)
         .buttonBorderShape(.circle)
         .help(card.watchedActionTitle)
         .accessibilityValue(card.isWatched ? Text("Watched") : Text("Not Watched"))

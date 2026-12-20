@@ -85,6 +85,130 @@ struct SettingsSeerrTests {
 
         #expect(settings.menu(.services).rows.map(\.title) == ["Seerr"])
         #expect(row("Seerr", in: settings)?.value == "Off")
+        // iPhone, iPad and Mac show a form to connect one.
+        #expect(!settings.showsSeerrMenu)
+    }
+
+    /// The host of the icon Seerr's menu shows, if it's an image.
+    func tileHost(in settings: SettingsViewModel) -> String? {
+        guard case .image(let url, _) = settings.menu(.seerr).tile else { return nil }
+        return url?.host()
+    }
+
+    /// Connects `seerr` here and signs alex in to it, before the server reaches one for them, then has
+    /// Settings ask the server again, as it does as Seerr's menu opens, once it does.
+    func signInOfTheirOwn(to seerr: MockSeerrServer, in settings: SettingsViewModel) async throws {
+        try openSeerr(in: settings)
+        try await connectAndSignIn(seerr, in: settings)
+        jellyfin.portfolioPlugin = .init(seerr: seerr)
+        await settings.findSeerrThroughServer()
+    }
+
+    @Test func showsTheServersSeerrAsSignedInWithNothingToSignOutOfOrDisconnect() async throws {
+        jellyfin.portfolioPlugin = .init(seerr: MockSeerrServer(jellyfin: jellyfin))
+        let settings = try await settings()
+
+        try openSeerr(in: settings)
+        await waitUntil { row("account", in: settings) != nil }
+
+        // The menu of a Seerr signed in to, with what's theirs to change, on iPhone, iPad and Mac too, and
+        // no address to set.
+        #expect(settings.showsSeerrMenu)
+        #expect(!settings.isSeerrConnected)
+        #expect(settings.menu(.seerr).rows.map(\.id) == ["usesSeerr", "hidesAdultContent", "account", "disconnect"])
+        #expect(settings.menu(.seerr).sections.map(\.header) == [nil, "Account", nil])
+        #expect(row("usesSeerr", in: settings)?.select != nil)
+        #expect(row("hidesAdultContent", in: settings)?.select != nil)
+        // Signed in by the server, to a Seerr its admin set up.
+        #expect(row("account", in: settings)?.title == "Sign Out")
+        #expect(row("account", in: settings)?.value == "alex")
+        #expect(row("account", in: settings)?.select == nil)
+        #expect(row("disconnect", in: settings)?.select == nil)
+        #expect(settings.menu(.services).row("Seerr")?.value == "On")
+    }
+
+    @Test func turnsTheServersSeerrOffAndOnAndShowsAdultContentForThem() async throws {
+        jellyfin.portfolioPlugin = .init(seerr: MockSeerrServer(jellyfin: jellyfin))
+        let settings = try await settings()
+        try openSeerr(in: settings)
+        await waitUntil { row("account", in: settings) != nil }
+
+        try select("usesSeerr", in: settings)
+        try select("hidesAdultContent", in: settings)
+
+        // Still the server's Seerr, signed in, only off for them.
+        #expect(settings.menu(.seerr).rows.map(\.id) == ["usesSeerr", "hidesAdultContent", "account", "disconnect"])
+        #expect(row("usesSeerr", in: settings)?.isOn == false)
+        #expect(row("hidesAdultContent", in: settings)?.isOn == false)
+        #expect(row("account", in: settings)?.value == "alex")
+        #expect(settings.menu(.services).row("Seerr")?.value == "Off")
+
+        try select("usesSeerr", in: settings)
+
+        #expect(row("usesSeerr", in: settings)?.isOn == true)
+        #expect(settings.menu(.services).row("Seerr")?.value == "On")
+    }
+
+    @Test func showsTheServersSeerrIconFromWhereSeerrSaysItIs() async throws {
+        let seerr = MockSeerrServer(jellyfin: jellyfin)
+        seerr.applicationURL = "https://seerr.example.com/"
+        jellyfin.portfolioPlugin = .init(seerr: seerr)
+        let settings = try await settings()
+
+        try openSeerr(in: settings)
+        await waitUntil { row("account", in: settings) != nil }
+
+        #expect(tileHost(in: settings) == "seerr.example.com")
+        #expect(row("address", in: settings) == nil)
+        #expect(!settings.isSeerrConnected)
+    }
+
+    @Test func aSeerrSignInOfTheirOwnTakesThePlaceOfTheServers() async throws {
+        let seerr = MockSeerrServer(jellyfin: jellyfin)
+        let settings = try await settings()
+
+        try await signInOfTheirOwn(to: seerr, in: settings)
+
+        #expect(settings.menu(.seerr).rows.map(\.id) == ["address", "usesSeerr", "hidesAdultContent", "account", "disconnect"])
+        #expect(row("account", in: settings)?.select != nil)
+        #expect(row("disconnect", in: settings)?.select != nil)
+    }
+
+    @Test func showsTheServersSeerrSignedInOverOneConnectedHereWithoutASignIn() async throws {
+        let seerr = MockSeerrServer(jellyfin: jellyfin)
+        seerr.applicationURL = "https://seerr.example.com"
+        let settings = try await settings()
+        try await signInOfTheirOwn(to: seerr, in: settings)
+
+        // Signed out of their own, still connected here.
+        try select("account", in: settings)
+        await waitUntil { row("account", in: settings)?.select == nil }
+
+        #expect(settings.isSeerrConnected)
+        #expect(settings.showsSeerrMenu)
+        #expect(settings.menu(.seerr).rows.map(\.id) == ["usesSeerr", "hidesAdultContent", "account", "disconnect"])
+        #expect(row("account", in: settings)?.title == "Sign Out")
+        #expect(row("account", in: settings)?.value == "alex")
+        #expect(row("disconnect", in: settings)?.select == nil)
+        #expect(tileHost(in: settings) == "seerr.example.com")
+        #expect(settings.menu(.services).row("Seerr")?.value == "On")
+    }
+
+    @Test func saysTheServersSeerrHasNoAccountForThemAndOffersOneOfTheirOwn() async throws {
+        jellyfin.portfolioPlugin = .init(seerr: MockSeerrServer(jellyfin: jellyfin), usersWithoutSeerrAccounts: ["alex"])
+        let settings = try await settings()
+
+        try openSeerr(in: settings)
+        await waitUntil { row("account", in: settings) != nil }
+
+        #expect(settings.menu(.seerr).rows.map(\.id) == ["address", "account", "disconnect"])
+        #expect(row("address", in: settings)?.value == "Not Set")
+        #expect(row("address", in: settings)?.select != nil)
+        #expect(row("account", in: settings)?.title == "Sign In")
+        #expect(row("account", in: settings)?.value == nil)
+        #expect(row("account", in: settings)?.select == nil)
+        #expect(row("disconnect", in: settings)?.select == nil)
+        #expect(settings.menu(.services).row("Seerr")?.value == "Off")
     }
 
     @Test func connectsSeerrByItsAddressThenAsksWhoSignsInToIt() async throws {

@@ -273,17 +273,14 @@ struct HomeViewModelTopShowsTests {
         let (_, home) = try await home(jellyfin: jellyfin, seerr: server)
 
         await home.load()
-        // Focus goes down the rows, and Home loads more ahead of it.
-        for _ in 0..<4 {
-            guard let last = home.groups.last else { break }
-            await home.focusEntered(row: last.id)
-        }
+        await home.goDownToTheLastRow()
 
-        // A few rows after the Top 10 Movies: the server's recommendations and the first library's
-        // latest come between them.
-        #expect(home.groups.map(\.title).prefix(6) == [
-            "Continue Watching", "We Think You'll Love These", "Top 10 Movies Today", "Because You Watched Gravity",
-            "Latest \(movies.name)", "Top 10 Shows Today",
+        // Four rows after the Top 10 Movies, and two after Latest TV Shows, which has Severance and The Bear
+        // too, and Popular Shows to Request, which has the shows of Seerr's it trends with.
+        #expect(home.groups.map(\.title) == [
+            "Continue Watching", "We Think You'll Love These", "Top 10 Movies Today", "Latest TV Shows",
+            "Because You Watched Gravity", "Popular Shows to Request", "Latest \(movies.name)", "Science Fiction Movies",
+            "Top 10 Shows Today",
         ])
     }
 
@@ -326,6 +323,7 @@ struct HomeViewModelTopShowsTests {
 
         server.responseDelay = .zero
         await home.load()
+        await home.goDownToTheLastRow()
 
         #expect(topShows(in: home)?.items.count == HomeViewModel.topShowCount)
     }

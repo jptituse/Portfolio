@@ -19,6 +19,7 @@ struct MediaRequestsView: View {
     #endif
     /// Whether it's on screen: not while another section shows, or a request's card over it.
     @State private var isShowing = false
+    @Environment(\.pageIsCovered) private var pageIsCovered
 
     var body: some View {
         List(viewModel.requests) { request in
@@ -37,37 +38,43 @@ struct MediaRequestsView: View {
             .buttonStyle(.plain)
             #endif
             .accessibilityIdentifier("requests.request")
+            // The app's own side margin, as the shelves and grids have it: the list's own was far too
+            // little (the owner's ask: "way too little padding on the sides").
+            .listRowInsets(.horizontal, Metrics.margin)
             .onAppear { viewModel.requestAppeared(request) }
         }
         .listStyle(.plain)
         .overlay { emptyState }
         .safeAreaBar(edge: .top) {
             if isCompact {
-                filterPicker
-                    .padding(.horizontal, Metrics.barMargin)
+                filterPicker(isInToolbar: false)
+                    .padding(.horizontal, Metrics.margin)
                     .padding(.bottom, Metrics.barBottomPadding)
             }
         }
         .navigationTitle("Requests")
-        .largeTitleOnMac()
+        .hidesToolbarTitleOnMac()
         .toolbar {
-            if !isCompact {
+            // Not while a request's page covers it, on a Mac, which keeps the list alive under it.
+            if !isCompact && !pageIsCovered {
                 ToolbarItem(placement: .principal) {
-                    filterPicker
+                    filterPicker(isInToolbar: true)
                         .fixedSize()
                 }
+                // Glass of its own, without the toolbar's behind it.
+                .sharedBackgroundVisibility(.hidden)
             }
         }
         .refreshable { await viewModel.load() }
-        .task { await viewModel.load() }
-        .onAppear {
+        .pageTask { await viewModel.load() }
+        .onPageAppear {
             isShowing = true
             // Back from a request's card, the list is free again.
             if viewModel.review != nil {
                 withAnimation(Metrics.changing) { _ = viewModel.reviewClosed() }
             }
         }
-        .onDisappear { isShowing = false }
+        .onPageDisappear { isShowing = false }
         .onGeometryChange(for: CGSize.self, of: \.size) { size in
             viewModel.setArtworkSizes(poster: MediaRequestRowView.Metrics.posterSize, screen: size, scale: displayScale)
         }
@@ -76,19 +83,12 @@ struct MediaRequestsView: View {
         }
     }
 
-    private var filterPicker: some View {
-        Picker("Show", selection: Binding {
+    private func filterPicker(isInToolbar: Bool) -> some View {
+        GlassSegmentedPicker("Show", selection: Binding {
             viewModel.chosenFilter
         } set: { filter in
             viewModel.filterSelected(filter)
-        }) {
-            ForEach(viewModel.filters, id: \.self) { filter in
-                Text(filter.title)
-                    .tag(filter)
-            }
-        }
-        .pickerStyle(.segmented)
-        .labelsHidden()
+        }, choices: viewModel.filters, isInToolbar: isInToolbar) { $0.title }
         .accessibilityIdentifier("requests.filters")
     }
 
@@ -116,7 +116,7 @@ struct MediaRequestsView: View {
 
 extension MediaRequestsView {
     struct Metrics {
-        static let barMargin: CGFloat = 16
+        static let margin = ShelfView.Metrics.margin
         static let barBottomPadding: CGFloat = 8
         static let changing = Animation.smooth(duration: 0.3)
     }

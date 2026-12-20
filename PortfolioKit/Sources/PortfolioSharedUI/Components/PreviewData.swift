@@ -182,6 +182,24 @@ extension RelatedMediaGroup {
     )
 }
 
+extension RelatedMediaGroup {
+    /// A sample collection's row, as Home draws the profile's collections: a collection on the server
+    /// with an overview, and the first six sample movies, for previews, and for checking the row without
+    /// a server (`PORTFOLIO_SAMPLE_COLLECTION_ROW`). It has no artwork, as the sample server doesn't
+    /// exist.
+    public static let sampleCollection = RelatedMediaGroup(
+        id: "sample-collection",
+        title: "Sample Collection",
+        items: Array(MediaItem.samples.prefix(6)),
+        style: .collection(MediaItem(
+            id: "sample-collection",
+            name: "Sample Collection",
+            kind: .boxSet,
+            overview: "A sample collection on the server: six sample movies, from the first to the last that came out, gathered as a saga would be."
+        ))
+    )
+}
+
 extension UserSession {
     /// A session for previews and the debug sign-in. Its server doesn't exist.
     static let preview = UserSession(

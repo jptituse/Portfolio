@@ -17,7 +17,7 @@ struct MediaDetailPageView: View {
             }
         }
         .detailPage(title: title, page: viewModel)
-        .task { await viewModel.load() }
+        .pageTask { await viewModel.load() }
     }
 
     /// An episode's own page is titled by the episode.

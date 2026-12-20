@@ -27,13 +27,27 @@ struct MediaRequestIndicatorTests {
         #expect(indicator.symbolName == nil)
     }
 
+    @Test(arguments: [
+        (MediaRequestIndicator.requestable, "plus"),
+        (.requested, "binoculars"),
+    ])
+    func drawsAPlainSymbolOnAPostersGlass(_ indicator: MediaRequestIndicator, symbol: String) {
+        #expect(indicator.posterSymbolName == symbol)
+    }
+
+    @Test func drawsTheRingOnAPostersGlassOnceApproved() {
+        #expect(MediaRequestIndicator.approved(progress: 0.4).posterSymbolName == nil)
+    }
+
     #if canImport(UIKit)
-    /// Both are tvOS's from 17, by SF Symbols' own availability: a name it doesn't have draws nothing.
+    /// All are tvOS's from 17, by SF Symbols' own availability: a name it doesn't have draws nothing.
     @Test(arguments: [MediaRequestIndicator.requestable, .requested])
     func drawsSymbolsTheSystemHas(_ indicator: MediaRequestIndicator) throws {
         let name = try #require(indicator.symbolName)
+        let posterName = try #require(indicator.posterSymbolName)
 
         #expect(UIImage(systemName: name) != nil)
+        #expect(UIImage(systemName: posterName) != nil)
     }
     #endif
 }

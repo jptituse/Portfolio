@@ -176,17 +176,16 @@ struct HomeViewModelTopMoviesTests {
         try set("Arrival") { $0.releaseDate = lately }
         try set("Extra 9") { $0.releaseDate = lately }
         try set("Extra 11") { $0.releaseDate = lately }
-        let (_, home) = try await home(jellyfin: jellyfin, seerr: server)
+        let (profile, home) = try await home(jellyfin: jellyfin, seerr: server)
+        let expected = ["Arrival", "Heat"] + (1...8).map { "Extra \($0)" }
 
-        await home.load()
-
-        let top = try #require(topMovies(in: home))
-        #expect(top.items.map(\.name) == ["Arrival", "Heat"] + (1...8).map { "Extra \($0)" })
+        // Asked for alone first: Home loads Popular Movies to Request alongside, which asks about the
+        // popular movies out lately too.
+        let found = try await profile.movieRequests.topMovies(limit: HomeViewModel.topMovieCount)
+        #expect(found.map(\.name) == expected)
         // Only Seerr's out lately, all together, up to where those that need nothing asked make up ten
-        // (with Extra 10): Extra 9 too, though Extra 1 is enough, and not Extra 11. Asked by the Top 10
-        // Movies, that is: Popular Movies to Request, further down, starts only once it has loaded, and
-        // asks about the popular movies out lately too.
-        let topMoviesRequests = server.requests.prefix { $0.url?.path != "/api/v1/discover/movies" }
+        // (with Extra 10): Extra 9 too, though Extra 1 is enough, and not Extra 11.
+        let topMoviesRequests = server.requests
         func detailsAsked(_ id: Int) -> Int {
             topMoviesRequests.count { $0.url?.path == "/api/v1/movie/\(id)" }
         }
@@ -198,6 +197,10 @@ struct HomeViewModelTopMoviesTests {
         #expect(detailsAsked(110) == 0)
         // Nor their Rotten Tomatoes scores, which Seerr looks up as it's asked.
         #expect(!server.requests.contains { $0.url?.path.hasSuffix("/ratings") == true })
+
+        await home.load()
+
+        #expect(topMovies(in: home)?.items.map(\.name) == expected)
     }
 
     @Test func asksForTheNextPageWhileItLooksIntoOneThatCantMakeTenWithoutLookups() async throws {
@@ -277,7 +280,7 @@ struct HomeViewModelTopMoviesTests {
         #expect(topMovies(in: home)?.items.map(\.name) == ["Dune", "Arrival", "Contact", "Heat", "Extra 1", "Extra 2"])
     }
 
-    @Test func comesAfterTailoredForYouAndBeforeTheServersRecommendations() async throws {
+    @Test func waitsForTheRowsItSharesTitlesWithToBeTwoRowsBack() async throws {
         // Gravity is watched, and the server finds six science fiction movies like it, which suit the
         // profile too.
         let space = (1...6).map { index in
@@ -297,10 +300,16 @@ struct HomeViewModelTopMoviesTests {
         let (_, home) = try await home(jellyfin: jellyfin, seerr: server)
 
         await home.load()
+        await home.goDownToTheLastRow()
 
-        // The rows Home loads ahead of focus, in order: the Latest rows come as focus nears them.
+        // Below Tailored for You, every row of the server's has the Space movies it has, or Arrival, in
+        // Continue Watching, so Popular Movies to Request, sharing nothing, goes next, though it scores
+        // lower. The Top 10 has Arrival and Seerr's movies trending today, most of them popular too, so it
+        // waits until neither is among the two rows before it; the rest, with nothing more to come, go in
+        // sharing fewest first, the fullest of those sharing as few.
         #expect(home.groups.map(\.title) == [
-            "Continue Watching", "We Think You'll Love These", "Top 10 Movies Today", "Because You Watched Gravity",
+            "Continue Watching", "We Think You'll Love These", "Popular Movies to Request", "Latest Movies",
+            "Because You Watched Gravity", "Top 10 Movies Today", "Science Fiction Movies",
         ])
     }
 
@@ -341,6 +350,7 @@ struct HomeViewModelTopMoviesTests {
 
         server.responseDelay = .zero
         await home.load()
+        await home.goDownToTheLastRow()
 
         #expect(topMovies(in: home)?.items.count == HomeViewModel.topMovieCount)
     }

@@ -11,7 +11,10 @@ extension SeerrClient {
     ///
     /// - Throws: `SeerrError.signedOut`, `.unreachable` or `.serverError`; `CancellationError` if the
     ///   task is cancelled.
-    public func movies(creditedTo personID: Int, as kind: Credit.Kind, session: SeerrSession) async throws -> [MediaItem] {
+    ///
+    /// - Parameter genreNames: TMDb's movie genres' names, by ID, as for
+    ///   `suggestedMovies(like:genreNames:session:)`.
+    public func movies(creditedTo personID: Int, as kind: Credit.Kind, genreNames: [Int: String] = [:], session: SeerrSession) async throws -> [MediaItem] {
         let credits = try await value(SeerrAPI.CombinedCredits.self, of: request("person/\(personID)/combined_credits", on: session.server.url), session: session)
         let credited: [SeerrAPI.PersonCredit] = switch kind {
         case .actor, .guestStar: credits.cast ?? []
@@ -21,6 +24,6 @@ extension SeerrClient {
         return credited
             .filter { $0.movie?.isOffered ?? false }
             .sorted { ($0.popularity ?? 0) > ($1.popularity ?? 0) }
-            .compactMap { credit in listed.insert(credit.id).inserted ? credit.movie.map(MediaItem.init) : nil }
+            .compactMap { credit in listed.insert(credit.id).inserted ? credit.movie.map { MediaItem($0, genreNames: genreNames) } : nil }
     }
 }

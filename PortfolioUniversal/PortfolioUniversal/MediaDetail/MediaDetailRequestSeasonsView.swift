@@ -47,7 +47,9 @@ struct MediaDetailRequestSeasonsView: View {
         }
         .padding(Metrics.padding)
         .frame(width: Metrics.tileSize.width, height: Metrics.tileSize.height, alignment: .topLeading)
-        .background(.fill.tertiary, in: .rect(cornerRadius: Metrics.cornerRadius, style: .continuous))
+        // Glass, as the About tiles are (the owner's ask: "the platters and special areas inside the detail
+        // view should also get the glass treatment").
+        .glassEffect(.regular, in: .rect(cornerRadius: Metrics.cornerRadius, style: .continuous))
         .accessibilityElement(children: .combine)
     }
 }

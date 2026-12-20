@@ -5,21 +5,39 @@ import SwiftUI
 /// A page's top, the TV's full-screen card sized for the window, as Apple's TV app lays out a product
 /// page: the item's landscape art, its trailer playing over it after a moment, then its details (an
 /// event, its logo or title, scores, kind, genres and rating, its overview, when it's from, how long it
-/// is and its file's format, Starring and Director) and its actions.
+/// is and its file's format, Starring and Director) and its actions, laid out by `DetailSummaryView`, as
+/// Home's featured item's are, so they're in the same place on both.
 ///
 /// On a wide window the details sit over the art's bottom, light over a scrim, the actions under them and
-/// the credits at the trailing side where there's room for them beside the details, the art as tall as most of the window and reaching under the sidebar
-/// (`backgroundExtensionEffect`). On an iPhone, or a window as narrow, the art comes first, fading into
-/// the page, and the details stack under it, centered as Music's album pages are, with the overview and
-/// credits after the actions. Its bottom is a clear edge on a wide window, never faded into the page.
+/// the credits at the trailing side where there's room for them beside the details, the art as tall as most of the window and reaching under the safe areas at
+/// its sides, under the sidebar too, so it stays where it is as the sidebar opens or closes (the owner's
+/// ask: "we should be extending beyond", rather than the system's extension of it there,
+/// `backgroundExtensionEffect`, which held the art to the safe area). On an iPhone, or a window as narrow,
+/// the art is as tall as Home's featured item and reaches under the safe areas at its sides too (the owner
+/// saw it stop short of an iPhone Duo's controls down its side, closed), and the details sit over its
+/// bottom as the featured item's do, in the same order and from the same edge, without the overview where
+/// they wouldn't fit, and without Starring and Director, which Cast & Crew lists (the owner's ask, of an
+/// iPhone Duo closed: "We should also have the description stack in the backdrop like on the home
+/// banner"; they stacked under it, as Apple's TV app has them on an iPhone). Its bottom is a clear edge,
+/// never faded into the page.
 ///
-/// What follows the art, `below` it (the page's sections, and on an iPhone its details too), slides up
-/// over the art as the page scrolls, the art and its trailer staying in place (the owner's ask), over a
-/// background that blurs the art at its top and fades into the page's (`FrostedPageBackground`). The
-/// trailer plays `trailerDelay` after the page shows, and stops once what follows has covered half of
-/// the art (the owner's ask: "stop the video once it gets occluded by the scroll"; half, mine), playing
-/// again once it's back. While it plays, a button mutes it (`TrailerMuteButton`): at the end of the details'
-/// row on a wide window, over the art's trailing corner on a narrow one.
+/// What follows the art, `below` it (the page's sections), slides up over the art as the page scrolls,
+/// the art and its trailer staying in place (the owner's ask), over a background that blurs the art at its
+/// top and fades into the page's (`FrostedPageBackground`). The trailer plays `trailerDelay` after the page
+/// shows, and stops once what follows has covered half of the art (the owner's ask: "stop the video once it
+/// gets occluded by the scroll"; half, mine), playing again once it's back. While it plays, a button mutes
+/// it (`TrailerMuteButton`): at the end of the details' row on a wide window, above the details' trailing
+/// side on a narrow one, where the featured item has it.
+///
+/// Come in over the art it was opened from (`pageArrival`), as from Home's banner, which shows the very
+/// art in the very place under the very scrim, its art is there from the first frame, its details move
+/// down from where the banner's were to their own place (`ArrivingDetails`, `Metrics.arrivalMove`; the
+/// owner's ask: "animate the description block moving down instead of fading the same block in/out"),
+/// and all else fades in over it (`Metrics.arrival`), Starring and Director too, which the banner hasn't,
+/// so the art stays where it is and the details are never gone. Where the banner's weren't measured, the
+/// details fade in with the rest. Back goes back as it came (`pageIsLeaving`): its trailer stops, all but
+/// its art fades out (`Metrics.departure`) and its details move back up to where the banner's are
+/// (`Metrics.departureMove`), wherever the page had scrolled to.
 struct DetailHeaderView<Actions: View, Below: View>: View {
     let card: MediaCardViewModel
     @ViewBuilder let actions: Actions
@@ -30,8 +48,16 @@ struct DetailHeaderView<Actions: View, Below: View>: View {
     @Environment(\.hidesSpoilers) private var hidesSpoilers
     @Environment(\.trailerPreviews) private var trailerPreviews
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    /// How wide the page is, once it's measured.
+    @Environment(\.pageSpace) private var pageSpace
+    @Environment(\.pageArrival) private var arrival
+    @Environment(\.pageIsLeaving) private var isLeaving
+    /// Whether all but its art has faded in, come in over the art it was opened from.
+    @State private var hasArrived = false
+    /// How wide the page is inside the safe area, once it's measured.
     @State private var width: CGFloat?
+    /// How wide the window is across the page, under the safe areas at its sides too, such as the
+    /// sidebar's, once it's measured.
+    @State private var wholeWidth: CGFloat?
     /// How tall its art is, which what follows fades over.
     @State private var artHeight: CGFloat = 0
     /// Whether what follows leaves at least half of the art uncovered.
@@ -46,9 +72,17 @@ struct DetailHeaderView<Actions: View, Below: View>: View {
             }
         }
         .frame(maxWidth: .infinity)
-        .onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
+        .onGeometryChange(for: CGSize.self) { proxy in
+            CGSize(width: proxy.size.width, height: proxy.size.width + proxy.safeAreaInsets.leading + proxy.safeAreaInsets.trailing)
+        } action: { widths in
+            width = widths.width
+            wholeWidth = widths.height
+        }
         .onAppear {
             card.logoArtworkSize = CGSize(width: DetailTitleView.Metrics.logoSize.width * displayScale, height: DetailTitleView.Metrics.logoSize.height * displayScale)
+            if arrival != nil, !hasArrived {
+                withAnimation(Metrics.arrival) { hasArrived = true }
+            }
         }
         .onChange(of: showsArt) { _, showsArt in
             if showsArt {
@@ -57,7 +91,12 @@ struct DetailHeaderView<Actions: View, Below: View>: View {
                 trailerPreviews?.stop(in: card)
             }
         }
-        .onDisappear { trailerPreviews?.stop(in: card) }
+        .onPageDisappear { trailerPreviews?.stop(in: card) }
+        .onChange(of: isLeaving) { _, isLeaving in
+            guard isLeaving, arrival != nil else { return }
+            trailerPreviews?.stop(in: card)
+            withAnimation(Metrics.departure) { hasArrived = false }
+        }
     }
 
     /// Follows how tall the part of the page the art fills is, and how much of it shows: it scrolls on
@@ -74,11 +113,33 @@ struct DetailHeaderView<Actions: View, Below: View>: View {
         view
             .frame(maxWidth: .infinity, alignment: .leading)
             .frostedOverPageArt(fadeLength: artHeight, inset: inset)
+            .opacity(arrivalOpacity)
     }
 
-    /// Whether it stacks, as on an iPhone: by the page's width once it's known, else by the size class.
+    /// All but its art, come in over the art it was opened from: nothing until it fades in.
+    private var arrivalOpacity: Double {
+        arrival != nil && !hasArrived ? 0 : 1
+    }
+
+    /// Its details, which move to their place from where the details over the art were rather than
+    /// fading in, where that's known.
+    private func arriving(_ details: some View) -> some View {
+        let origin = arrival?.detailsFrame
+        return details
+            .modifier(ArrivingDetails(origin: origin, animation: Metrics.arrivalMove, departure: Metrics.departureMove, isLeaving: isLeaving))
+            .opacity(origin == nil ? arrivalOpacity : 1)
+    }
+
+    /// Starring and Director, which fade in with the rest as the details move.
+    private var creditsOpacity: Double {
+        arrival?.detailsFrame == nil ? 1 : arrivalOpacity
+    }
+
+    /// Whether it stacks, as on an iPhone: by the window's width across the page once it's known, safe
+    /// areas and all, else by the size class. By the page's own width, an iPhone Duo on its side stacked
+    /// it as the sidebar opened, its art no wider than what the sidebar left (the owner saw it shrink).
     private var isCompact: Bool {
-        width.map { $0 < Metrics.compactWidth } ?? (horizontalSizeClass == .compact)
+        wholeWidth.map { $0 < Metrics.compactWidth } ?? (horizontalSizeClass == .compact)
     }
 
     private var info: MediaDetailInfoViewModel { card.detailInfo }
@@ -102,47 +163,44 @@ struct DetailHeaderView<Actions: View, Below: View>: View {
     /// than squeezing the details and their actions (the owner's ask).
     private var showsCreditsBeside: Bool {
         guard let width else { return false }
-        return width - 2 * Metrics.widePadding >= Metrics.detailsWidth + Metrics.creditsSpacing + Metrics.creditsWidth
+        return width - 2 * Summary.Metrics.widePadding >= Summary.Metrics.detailsWidth + Summary.Metrics.creditsSpacing + Summary.Metrics.creditsWidth
     }
+
+    /// Its details and actions, laid out as Home's featured item's are.
+    private typealias Summary = DetailSummaryView<Actions>
 
     private var wideTop: some View {
         ZStack(alignment: .bottom) {
-            Color.clear
-                .containerRelativeFrame(.vertical) { length, _ in max(Metrics.minimumWideHeight, length * Metrics.wideHeightShare) }
-            HStack(alignment: .bottom, spacing: Metrics.creditsSpacing) {
-                VStack(alignment: .leading, spacing: Metrics.spacing) {
-                    DetailTitleView(info: info, titlesEpisode: titlesEpisode, alignment: .leading)
-                    DetailClassificationView(info: info)
-                    description(lineLimit: Metrics.wideOverviewLines)
-                    DetailInfoLineView(card: card)
-                    if !info.requestLines.isEmpty {
-                        DetailCreditLinesView(lines: info.requestLines)
-                    }
+            wideArtSpace
+            arriving(
+                Summary(card: card, isCompact: false, titlesEpisode: titlesEpisode, showsCredits: showsCreditsBeside, creditsOpacity: creditsOpacity) {
                     actions
-                        .padding(.top, Metrics.actionsSpacing)
                 }
-                .frame(maxWidth: Metrics.detailsWidth, alignment: .leading)
-                Spacer(minLength: 0)
-                if !info.credits.isEmpty && showsCreditsBeside {
-                    DetailCreditLinesView(lines: info.credits)
-                        .frame(maxWidth: Metrics.creditsWidth, alignment: .leading)
-                }
-                TrailerMuteButton(card: card)
-                    .controlSize(.actions)
-            }
-            .padding(.horizontal, Metrics.widePadding)
-            .padding(.top, Metrics.wideTopRoom)
-            .padding(.bottom, Metrics.widePadding)
+            )
+            .padding(.top, Metrics.topRoom)
         }
         .background {
             artwork
                 .overlay { scrim }
-                .backgroundExtensionEffect()
-                .staysInPlaceWhileScrolling()
+                .ignoresSafeArea(.container, edges: .horizontal)
+                .staysInPlaceWhileScrolling(growsWhenPulledDown: true)
                 .allowsHitTesting(false)
         }
         // Light over the art, whatever the page's appearance.
         .environment(\.colorScheme, .dark)
+    }
+
+    /// The art's room: as tall as Home's featured item, or most of the page's height if that's taller
+    /// (`PageSpace.backdropHeight`), held through a bar coming and going as the sidebar opens or closes on
+    /// an iPhone Duo; else most of the scroll view's height.
+    @ViewBuilder private var wideArtSpace: some View {
+        if let pageSpace {
+            Color.clear
+                .frame(height: pageSpace.backdropHeight)
+        } else {
+            Color.clear
+                .containerRelativeFrame(.vertical) { length, _ in max(Metrics.minimumWideHeight, length * Metrics.wideHeightShare) }
+        }
     }
 
     /// Darker toward the bottom and the leading side, where the details are.
@@ -152,67 +210,77 @@ struct DetailHeaderView<Actions: View, Below: View>: View {
                 .init(color: .clear, location: Metrics.scrimStart),
                 .init(color: .black.opacity(Metrics.scrimOpacity), location: 1),
             ], startPoint: .top, endPoint: .bottom)
-            LinearGradient(colors: [.black.opacity(Metrics.leadingScrimOpacity), .clear], startPoint: .leading, endPoint: .center)
+            LeadingScrim(opacity: Metrics.leadingScrimOpacity)
         }
         .allowsHitTesting(false)
     }
 
     // MARK: Compact
 
-    /// The art first, fading into the page, then the details under it, the title over the art's fade,
-    /// and what follows: all but the art slide up over it.
+    /// The art, as tall as Home's featured item, with the details over its bottom as the featured item has
+    /// them, then what follows, which slides up over it.
     private var compact: some View {
         VStack(spacing: 0) {
-            tracksArt(
-                Color.clear
-                    .aspectRatio(Metrics.compactArtworkAspectRatio, contentMode: .fit)
-                    .overlay { artwork }
-                    .mask {
-                        LinearGradient(stops: [
-                            .init(color: .black, location: Metrics.compactFadeStart),
-                            .init(color: .clear, location: 1),
-                        ], startPoint: .top, endPoint: .bottom)
-                    }
-                    .staysInPlaceWhileScrolling()
-                    .allowsHitTesting(false)
-            )
-            // Over the art's trailing corner, clear of the title reaching up over its fade.
-            .overlay(alignment: .bottomTrailing) {
-                TrailerMuteButton(card: card)
-                    .padding(.trailing, Metrics.compactPadding)
-                    .padding(.bottom, Metrics.compactTitleOverlap + Metrics.spacing)
-            }
-            // The title reaches up over the art's fade, and its background starts where the art ends.
-            followingArt(compactDetails, inset: Metrics.compactTitleOverlap - Metrics.compactSpacing)
-                .padding(.top, Metrics.compactSpacing - Metrics.compactTitleOverlap)
+            tracksArt(compactTop)
+            followingArt(below.padding(.top, Metrics.belowSpacing))
         }
     }
 
-    private var compactDetails: some View {
-        VStack(spacing: Metrics.compactSpacing) {
-            VStack(spacing: Metrics.spacing) {
-                DetailTitleView(info: info, titlesEpisode: titlesEpisode, alignment: .center)
-                DetailClassificationView(info: info)
-                DetailInfoLineView(card: card)
+    private var compactTop: some View {
+        compactArtSpace
+            .overlay(alignment: .bottom) {
+                arriving(compactSummary)
+                    .padding(.top, Metrics.topRoom)
+                    .padding(.bottom, Metrics.compactBottomPadding)
             }
-            .padding(.horizontal, Metrics.compactPadding)
-            actions
-                .padding(.horizontal, Metrics.compactPadding)
-            VStack(alignment: .leading, spacing: Metrics.spacing) {
-                description(lineLimit: Metrics.compactOverviewLines)
-                if !info.credits.isEmpty {
-                    DetailCreditLinesView(lines: info.credits)
-                }
-                if !info.requestLines.isEmpty {
-                    DetailCreditLinesView(lines: info.requestLines)
-                }
+            .background {
+                artwork
+                    .overlay { compactScrim }
+                    .ignoresSafeArea(.container, edges: .horizontal)
+                    .staysInPlaceWhileScrolling(growsWhenPulledDown: true)
+                    .allowsHitTesting(false)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, Metrics.compactPadding)
-            below
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.top, Metrics.belowSpacing - Metrics.compactSpacing)
+            // Light over the art, whatever the page's appearance.
+            .environment(\.colorScheme, .dark)
+    }
+
+    /// The art's room: as tall as Home's featured item, or as the art at 4:3 if that's taller
+    /// (`PageSpace.backdropHeight`); else the art at 4:3.
+    @ViewBuilder private var compactArtSpace: some View {
+        if let pageSpace {
+            Color.clear
+                .frame(maxWidth: .infinity)
+                .frame(height: pageSpace.backdropHeight)
+        } else {
+            Color.clear
+                .aspectRatio(Metrics.compactArtworkAspectRatio, contentMode: .fit)
         }
+    }
+
+    /// Its details, with the overview where they fit over the art below `topRoom`, else without it, an
+    /// episode's number and name too (the owner's ask, of an iPhone Duo closed: "we can even remove the
+    /// description even from episodes if we have limited space"): About, below, has it whole. The mute
+    /// button sits above their trailing side.
+    private var compactSummary: some View {
+        ViewThatFits(in: .vertical) {
+            Summary(card: card, isCompact: true, titlesEpisode: titlesEpisode, showsCredits: false) { actions }
+            Summary(card: card, isCompact: true, titlesEpisode: titlesEpisode, showsOverview: false, showsCredits: false) { actions }
+        }
+        .overlay(alignment: .topTrailing) {
+            let spacing = Metrics.compactMuteSpacing
+            TrailerMuteButton(card: card)
+                .padding(.trailing, Metrics.compactPadding)
+                .alignmentGuide(.top) { $0[.bottom] + spacing }
+        }
+    }
+
+    /// Darker toward the bottom, where the details are, as the featured item's.
+    private var compactScrim: some View {
+        LinearGradient(stops: [
+            .init(color: .clear, location: Metrics.scrimStart),
+            .init(color: .black.opacity(Metrics.scrimOpacity), location: 1),
+        ], startPoint: .top, endPoint: .bottom)
+        .allowsHitTesting(false)
     }
 
     // MARK: Parts
@@ -246,30 +314,6 @@ struct DetailHeaderView<Actions: View, Below: View>: View {
         }
     }
 
-    /// The overview, an episode's number and name leading it in bold (on a show's page, its next
-    /// episode's; on an episode's own, titled by its name, just its number), cut short with More.
-    @ViewBuilder private func description(lineLimit: Int) -> some View {
-        let overview = info.overview(hidingSpoilers: hidesSpoilers)
-        let lead = titlesEpisode && info.episodeTitle != nil ? info.episodeNumber : info.episodeLead
-        if lead != nil || overview != nil {
-            ExpandableTextView(
-                text: Self.descriptionText(lead: lead, overview: overview),
-                lineLimit: lineLimit,
-                panel: MediaDetailPanel(title: titlesEpisode ? info.episodeTitle ?? info.title : info.title, subtitle: lead, text: overview)
-            )
-            .font(.app(.callout))
-        }
-    }
-
-    private static func descriptionText(lead: String?, overview: String?) -> Text {
-        switch (lead, overview) {
-        case (let lead?, let overview?): Text("\(Text("\(lead):").bold()) \(overview)")
-        case (let lead?, nil): Text(lead).bold()
-        case (nil, let overview?): Text(overview)
-        case (nil, nil): Text(verbatim: "")
-        }
-    }
-
     /// Fetches the landscape art at the smallest 16:9 size that covers what shows it, only ever larger,
     /// so a window being resized doesn't fetch it again at every step.
     private func sizeArtwork(toCover size: CGSize) {
@@ -284,37 +328,25 @@ extension DetailHeaderView {
     // Computed: a generic type can't have stored static properties.
     struct Metrics {
         /// Narrower than this, it stacks, as on an iPhone.
-        static var compactWidth: CGFloat { 640 }
+        static var compactWidth: CGFloat { PageSpace.Backdrop.compactWidth }
         /// How much of the window the art takes on a wide one, as Apple's TV app's does, and at least.
-        static var wideHeightShare: CGFloat { 0.78 }
-        static var minimumWideHeight: CGFloat { 460 }
-        static var widePadding: CGFloat {
-            #if os(macOS)
-            40
-            #else
-            32
-            #endif
-        }
-        /// Room above the details for the art, however tall they are.
-        static var wideTopRoom: CGFloat { 120 }
-        static var detailsWidth: CGFloat { 560 }
-        static var creditsWidth: CGFloat { 320 }
-        static var creditsSpacing: CGFloat { 40 }
-        static var spacing: CGFloat { 10 }
-        static var actionsSpacing: CGFloat { 8 }
-        static var wideOverviewLines: Int { 3 }
-        static var compactOverviewLines: Int { 4 }
+        static var wideHeightShare: CGFloat { PageSpace.Backdrop.wideHeightShare }
+        static var minimumWideHeight: CGFloat { PageSpace.Backdrop.minimumWideHeight }
+        /// Room above the details for the art, however tall they are, and the toolbar: inside the page's
+        /// scroll view, which reaches under the toolbar, the safe area's top reads 0 (logged in the
+        /// simulator on an iPhone Duo closed).
+        static var topRoom: CGFloat { 120 }
+        /// As its details have them (`DetailSummaryView`).
+        static var compactPadding: CGFloat { Summary.Metrics.compactPadding }
+        /// Under a narrow page's details, and between them and the mute button: as the featured item's.
+        static var compactBottomPadding: CGFloat { HomeFeatureView.Metrics.compactBottomPadding }
+        static var compactMuteSpacing: CGFloat { HomeFeatureView.Metrics.compactMuteSpacing }
         static var scrimStart: Double { 0.3 }
         static var scrimOpacity: Double { 0.85 }
         static var leadingScrimOpacity: Double { 0.45 }
         /// Taller than the art's 16:9, as Apple's TV app has it on an iPhone: its top is under the
         /// navigation bar.
-        static var compactArtworkAspectRatio: CGFloat { 4 / 3 }
-        static var compactFadeStart: Double { 0.6 }
-        /// How far the title reaches up over the art's fade.
-        static var compactTitleOverlap: CGFloat { 56 }
-        static var compactSpacing: CGFloat { 16 }
-        static var compactPadding: CGFloat { ShelfView.Metrics.margin }
+        static var compactArtworkAspectRatio: CGFloat { PageSpace.Backdrop.compactAspectRatio }
         static var artworkAspectRatio: CGFloat { 16 / 9 }
         static var spoilerBlur: CGFloat { 40 }
         /// How long the page rests before its trailer plays (mine).
@@ -323,5 +355,75 @@ extension DetailHeaderView {
         static var trailerVisibleShare: Double { 0.5 }
         /// From its top to what follows.
         static var belowSpacing: CGFloat { 40 }
+        /// How all but its art fades in, come in over the art it was opened from (mine).
+        static var arrival: Animation { .easeOut(duration: 0.35) }
+        /// How its details move to their place from where the details over that art were. Mine.
+        static var arrivalMove: Animation { .smooth(duration: 0.4) }
+        /// How all but its art fades out going back to that art: the arrival's fade backwards. Mine.
+        static var departure: Animation { .easeIn(duration: 0.35) }
+        /// How its details move back up to where the details over that art are: on a curve that ends when
+        /// it says, as the page goes then (`PageArrival.departure`), where the arrival's spring was still
+        /// short of its end. Mine.
+        static var departureMove: Animation { .easeInOut(duration: 0.4) }
+    }
+}
+
+/// Details come in over the art they were opened from, from where the same details over that art were
+/// (`origin`, on the window), as Home's banner's: drawn there, their bottom leading corner on that one's,
+/// then moved to their own place in `animation`. The move starts once they're
+/// laid out on the window: a page pushed is laid out first in a container of no size, off the window,
+/// where it appears, so started as it appeared, the move had ended before they were first drawn, and
+/// they showed at their place from the first frame (seen in iOS 27.2's simulator). Where they are is read
+/// as they're drawn (`visualEffect`), so they're there from their first frame, with nothing laid out
+/// again.
+private struct ArrivingDetails: ViewModifier {
+    let origin: CGRect?
+    let animation: Animation
+    /// How they move back up to `origin` as the page goes back to the art (`isLeaving`).
+    let departure: Animation
+    let isLeaving: Bool
+    /// How far they've moved, from where the details over the art were at 0 to their own place at 1.
+    @State private var progress = 0.0
+
+    func body(content: Content) -> some View {
+        content
+            .modifier(Moving(origin: origin, progress: origin == nil ? 1 : progress))
+            .onGeometryChange(for: Bool.self) { Self.isOnWindow($0.frame(in: .global)) } action: { isOnWindow in
+                guard isOnWindow, progress == 0, !isLeaving else { return }
+                withAnimation(animation) { progress = 1 }
+            }
+            .onChange(of: isLeaving) { _, isLeaving in
+                guard isLeaving else { return }
+                withAnimation(departure) { progress = 0 }
+            }
+    }
+
+    /// Whether they're laid out where they show, not where a page about to be pushed is laid out first.
+    nonisolated static func isOnWindow(_ frame: CGRect) -> Bool {
+        frame.width > 0 && frame.minX >= 0 && frame.minY >= 0
+    }
+
+    /// The details `progress` of the way from `origin` to their own place, which the animation that
+    /// changes it moves them through (`Animatable`).
+    struct Moving: ViewModifier, Animatable {
+        let origin: CGRect?
+        var progress: Double
+
+        var animatableData: Double {
+            get { progress }
+            set { progress = newValue }
+        }
+
+        func body(content: Content) -> some View {
+            content.visualEffect { [origin, progress] content, proxy in
+                content.offset(ArrivingDetails.offset(from: origin, to: proxy.frame(in: .global), progress: progress))
+            }
+        }
+    }
+
+    nonisolated static func offset(from origin: CGRect?, to frame: CGRect, progress: Double) -> CGSize {
+        guard let origin else { return .zero }
+        let left = 1 - progress
+        return CGSize(width: (origin.minX - frame.minX) * left, height: (origin.maxY - frame.maxY) * left)
     }
 }

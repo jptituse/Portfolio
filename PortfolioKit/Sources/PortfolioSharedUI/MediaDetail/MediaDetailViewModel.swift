@@ -28,7 +28,18 @@ public final class MediaDetailViewModel: Identifiable {
     public private(set) var episodes: [MediaCardViewModel] = []
     /// Cards of the movies in a collection, in release order, on the collection's page, once its source
     /// has said which: the server's own where the profile can see them there, else a request service's.
+    /// A collection on the server lists whatever the server holds in it, shows too.
     public private(set) var collectionItems: [MediaCardViewModel] = []
+
+    /// The title of the row of a collection's items: "Movies in the Collection", else, where a collection
+    /// on the server holds more than movies, "In the Collection" (mine).
+    public var collectionItemsTitle: String {
+        holdsOnlyMovies ? String(localized: "Movies in the Collection") : String(localized: "In the Collection")
+    }
+
+    private var holdsOnlyMovies: Bool {
+        collectionItems.allSatisfy { $0.item.kind == .movie }
+    }
     /// The card of the collection a movie is part of, where its details say, on its page: its poster opens
     /// the collection's card.
     public private(set) var collection: MediaCardViewModel?
@@ -449,10 +460,11 @@ public final class MediaDetailViewModel: Identifiable {
         }
     }
 
-    /// A collection's: how many movies it has, and the years they came out in, "2005–2012".
+    /// A collection's: how many movies it has (titles, where it holds more than movies), and the years
+    /// they came out in, "2005–2012".
     private var collectionFacts: [Fact] {
         guard !collectionItems.isEmpty else { return [] }
-        var facts = [Fact(label: "Movies", value: collectionItems.count.formatted())]
+        var facts = [Fact(label: holdsOnlyMovies ? "Movies" : "Titles", value: collectionItems.count.formatted())]
         let years = collectionItems.compactMap { $0.item.productionYear }
         if let first = years.min(), let last = years.max() {
             facts.append(Fact(label: "Released", value: first == last ? String(first) : "\(first)–\(last)"))

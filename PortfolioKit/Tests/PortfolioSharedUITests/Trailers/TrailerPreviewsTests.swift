@@ -57,7 +57,8 @@ struct TrailerPreviewsTests {
         #expect(card.showsTrailer)
         #expect(card.trailerSurface != nil)
         #expect(setup.engine.loads.map(\.source) == [source])
-        #expect(setup.engine.loads.map(\.position) == [.seconds(5)])
+        // 10 s in.
+        #expect(setup.engine.loads.map(\.position) == [.seconds(10)])
         #expect(setup.engine.isPlaying)
         // Quieter than it is, so it doesn't startle.
         #expect(setup.engine.volume == TrailerPreviews.Metrics.volume)
@@ -234,6 +235,46 @@ struct TrailerPreviewsTests {
         #expect(card.trailerSurface == nil)
         await waitUntil { setup.engine.isStopped }
         #expect(setup.engine.isStopped)
+    }
+
+    @Test func stopsTenSecondsBeforeItsEndAndSaysSo() async {
+        let setup = Setup(source: source)
+        let card = MediaCardViewModel(item: arrival)
+        var ends = 0
+        setup.trailers.play(in: card, onEnd: { ends += 1 })
+        await waitUntil { card.showsTrailer }
+        setup.engine.duration = .seconds(90)
+        setup.engine.currentTime = .seconds(30)
+
+        setup.engine.currentTime = .seconds(79)
+        try? await Task.sleep(for: .milliseconds(100))
+        #expect(card.showsTrailer)
+        #expect(ends == 0)
+
+        setup.engine.currentTime = .seconds(80)
+        await waitUntil { !card.showsTrailer }
+
+        #expect(!card.showsTrailer)
+        #expect(ends == 1)
+        #expect(!setup.engine.isPlaying)
+        #expect(!setup.trailers.isPlaying(in: card))
+    }
+
+    @Test func aTrailerTooShortToStopBeforeItsEndPlaysToItsEnd() async {
+        let setup = Setup(source: source)
+        let card = MediaCardViewModel(item: arrival)
+        var ends = 0
+        setup.trailers.play(in: card, onEnd: { ends += 1 })
+        await waitUntil { card.showsTrailer }
+        setup.engine.duration = .seconds(18)
+        setup.engine.currentTime = .seconds(12)
+
+        try? await Task.sleep(for: .milliseconds(100))
+        #expect(card.showsTrailer)
+        #expect(ends == 0)
+        setup.engine.status = .ended
+        await waitUntil { !card.showsTrailer }
+        #expect(ends == 1)
     }
 
     @Test func saysItStartedAsItsPictureShows() async {

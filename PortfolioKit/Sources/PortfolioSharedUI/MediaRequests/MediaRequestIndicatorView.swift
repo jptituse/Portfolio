@@ -10,6 +10,11 @@ import SwiftUI
 /// poster (`MediaCardView`), and the button's own color on a Request button. It's left out of
 /// accessibility: whoever draws it says the same in words.
 ///
+/// **A poster draws it on glass** (`onGlass(diameter:isInteractive:)`): a plain plus or binoculars, or the ring,
+/// white, on a disc of glass (the owner's asks: "not be just the sf symbol and change to be plus without
+/// circle and have a glass background", then "give the binoculars and the ring glass too"), where a
+/// Request button still draws the symbols in their rings beside its title.
+///
 /// **The ring is a line, never a filled shape.** Inside a glass button,
 /// which draws its label in vibrant colors, a filled shape takes a fill's vibrancy, far fainter than the
 /// title's, while a line takes the title's: filled, the whole indicator showed light gray beside a black
@@ -51,17 +56,43 @@ public struct MediaRequestIndicatorView: View {
             .accessibilityHidden(true)
     }
 
-    /// As a poster's top trailing corner draws it: white, at its size, over a faint dark disc reaching a
-    /// little past the ring and a soft shadow, so it reads over bright artwork, inset from the corner.
-    func overArtwork() -> some View {
-        foregroundStyle(.white)
-            .frame(width: Metrics.posterDiameter, height: Metrics.posterDiameter)
-            .background {
-                Circle()
-                    .fill(.black.opacity(Metrics.posterBackingOpacity))
-                    .padding(-Metrics.posterBackingOutset)
+    /// As a poster draws it: white, on a disc of glass `diameter` across (the owner's asks), which reacts
+    /// to being pressed where it's a button of its own (`isInteractive`): the plain symbol
+    /// (`MediaRequestIndicator.posterSymbolName`), or the ring, inside the glass. It's that size whatever
+    /// it's offered, so no poster can squash it (the owner saw some do). Their sizes and weight are mine.
+    public func onGlass(diameter: CGFloat, isInteractive: Bool = false) -> some View {
+        glassContent(width: diameter)
+            .foregroundStyle(.white)
+            .frame(width: diameter, height: diameter)
+            #if os(visionOS)
+            .glassBackgroundEffect(in: .circle)
+            #else
+            .glassEffect(isInteractive ? Glass.regular.interactive() : Glass.regular, in: .circle)
+            #endif
+            .fixedSize()
+            .accessibilityHidden(true)
+    }
+
+    /// What the glass holds, for glass `width` across.
+    @ViewBuilder private func glassContent(width: CGFloat) -> some View {
+        if let symbol = indicator.posterSymbolName {
+            Image(systemName: symbol)
+                .font(.system(size: width * Metrics.glassSymbolShare(of: indicator), weight: Metrics.glassSymbolWeight))
+        } else if case .approved(let progress) = indicator {
+            let ringWidth = width * Metrics.glassRingShare
+            let line = StrokeStyle(lineWidth: ringWidth * Metrics.glassRingLine, lineCap: .round, lineJoin: .round)
+            ZStack {
+                Ring(lineWidthShare: Metrics.glassRingLine).stroke(style: line)
+                    .opacity(Metrics.trackOpacity)
+                Ring(progress: progress, lineWidthShare: Metrics.glassRingLine).stroke(style: line)
             }
-            .shadow(color: .black.opacity(Metrics.posterShadowOpacity), radius: Metrics.posterShadowRadius)
+            .frame(width: ringWidth, height: ringWidth)
+        }
+    }
+
+    /// As a poster's top trailing corner draws it: on glass, inset from the corner.
+    func overArtwork() -> some View {
+        onGlass(diameter: Metrics.posterDiameter)
             .padding(Metrics.posterInset)
     }
 }
@@ -75,22 +106,28 @@ extension MediaRequestIndicatorView {
         static let symbolWeight = Font.Weight.regular
         /// The track the ring fills along as it downloads.
         static let trackOpacity = 0.3
-        /// How big the poster's indicator is, and how far it sits from its top and trailing edges, clear
-        /// of its rounded corner: 14 points from a 36-point one's, kept in proportion.
-        static let posterDiameter: CGFloat = 30
-        static let posterInset: CGFloat = 14 * posterDiameter / 36
-        /// A dark disc behind it on a poster, reaching a little past the ring (3 points past a 36-point
-        /// one, kept in proportion), and a soft shadow around it, so it reads over bright artwork.
-        static let posterBackingOpacity = 0.3
-        static let posterBackingOutset: CGFloat = 3 * posterDiameter / 36
-        static let posterShadowOpacity = 0.35
-        static let posterShadowRadius: CGFloat = 4
+        /// How big the poster's glass is, and how far it sits from its top and trailing edges, clear of
+        /// its rounded corner: where the dark disc it took the place of was, 30 points with 2.5 more a
+        /// side, 11.7 in from the corner less those 2.5.
+        static let posterDiameter: CGFloat = 35
+        static let posterInset: CGFloat = 9
+        /// The symbols on glass, as a share of the glass's width, the binoculars a little smaller, being
+        /// wider, and their weight; the ring as a share of the glass's width, and its line as a share of
+        /// the ring's.
+        static func glassSymbolShare(of indicator: MediaRequestIndicator) -> Double {
+            indicator == .requested ? 0.4 : 0.46
+        }
+        static let glassSymbolWeight = Font.Weight.semibold
+        static let glassRingShare = 0.56
+        static let glassRingLine = 0.14
     }
 
     /// The middle of the ring's line, just inside the edge: whole, or clockwise from the top as far as
     /// `progress` reaches, which animates.
     nonisolated struct Ring: Shape {
         var progress = 1.0
+        /// Its line, as a share of its width, for the middle of the line to sit just inside its edge.
+        var lineWidthShare = Metrics.lineWidth
 
         var animatableData: Double {
             get { progress }
@@ -104,7 +141,7 @@ extension MediaRequestIndicatorView {
             // Angles grow clockwise on the screen, whose y grows downward.
             path.addArc(
                 center: CGPoint(x: rect.midX, y: rect.midY),
-                radius: Self.radius(width: min(rect.width, rect.height)),
+                radius: Self.radius(width: min(rect.width, rect.height), lineWidthShare: lineWidthShare),
                 startAngle: .degrees(-90),
                 endAngle: .degrees(-90 + 360 * reach),
                 clockwise: false
@@ -112,8 +149,8 @@ extension MediaRequestIndicatorView {
             return path
         }
 
-        static func radius(width: CGFloat) -> CGFloat {
-            (width - width * Metrics.lineWidth) / 2
+        static func radius(width: CGFloat, lineWidthShare: Double = Metrics.lineWidth) -> CGFloat {
+            (width - width * lineWidthShare) / 2
         }
     }
 }

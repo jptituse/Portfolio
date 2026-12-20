@@ -66,7 +66,7 @@ struct RequestOptionsPopover: ViewModifier {
     /// the popover's own (`.bottom` opens above it), as each platform's own popovers do (measured: the
     /// same edge opened the other way on each).
     private func edge(for options: MovieRequestOptionsViewModel) -> Edge? {
-        guard let frame, let window else { return nil }
+        guard let frame, let window = window?.rect else { return nil }
         let above = frame.minY - window.minY
         let below = window.maxY - frame.maxY
         let opensAbove = above >= RequestOptionsView.estimatedHeight(of: options) && above >= below
@@ -79,6 +79,17 @@ struct RequestOptionsPopover: ViewModifier {
 }
 
 extension EnvironmentValues {
-    /// Where the main window's content is (`.global`), which popovers open within.
-    @Entry var mainWindowFrame: CGRect?
+    /// Where the main window's content is, which popovers open within.
+    @Entry var mainWindowFrame: MainWindowFrame?
+}
+
+/// Where the main window's content is (`.global`), which popovers open within: handed down once, so
+/// only what reads it follows its changes. As a frame in the tab view's environment, each change built
+/// the tabs again, and an iPad's search tab with them, taking its field out of the window: with the
+/// field under the top bar, the keyboard coming up for it changed the frame, since the tab view keeps
+/// clear of the keyboard, so the field let go of the keyboard, which changed the frame back, again and
+/// again, and the app hung (seen in the simulator).
+@Observable
+final class MainWindowFrame {
+    var rect: CGRect?
 }

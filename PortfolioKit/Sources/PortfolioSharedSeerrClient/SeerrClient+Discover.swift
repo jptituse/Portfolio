@@ -28,10 +28,12 @@ extension SeerrClient {
     /// ask for: not on Seerr's own media server, not blocklisted, and not adult. For Home's Top 10 Movies,
     /// where one on the server is the server's.
     ///
+    /// - Parameter genreNames: TMDb's movie genres' names, by ID (`movieGenres(session:)`), which name each
+    ///   movie's, as Home ranks its rows by their genres; none named without.
     /// - Throws: as `trendingMovies(page:session:)`.
-    public func rankedTrendingMovies(page: Int, session: SeerrSession) async throws -> (titles: [(title: MediaItem, isOffered: Bool)], pageCount: Int) {
+    public func rankedTrendingMovies(page: Int, genreNames: [Int: String] = [:], session: SeerrSession) async throws -> (titles: [(title: MediaItem, isOffered: Bool)], pageCount: Int) {
         let listed = try await listedPage("discover/trending", query: Self.trendingQuery, page: page, session: session)
-        return (listed.results.map { (MediaItem($0), $0.isOffered) }, listed.pageCount)
+        return (listed.results.map { (MediaItem($0, genreNames: genreNames), $0.isOffered) }, listed.pageCount)
     }
 
     /// A page of the shows trending today, in Seerr's rank order (`GET /discover/trending`, with
@@ -43,11 +45,13 @@ extension SeerrClient {
     /// older Seerr lists movies and people among them, which are left out, so a page can have fewer
     /// than `moviesPerPage`.
     ///
+    /// - Parameter genreNames: TMDb's TV genres' names, by ID (`showGenres(session:)`), as for
+    ///   `rankedTrendingMovies(page:genreNames:session:)`.
     /// - Throws: as `trendingMovies(page:session:)`.
-    public func rankedTrendingShows(page: Int, session: SeerrSession) async throws -> (titles: [(title: MediaItem, isOffered: Bool)], pageCount: Int) {
+    public func rankedTrendingShows(page: Int, genreNames: [Int: String] = [:], session: SeerrSession) async throws -> (titles: [(title: MediaItem, isOffered: Bool)], pageCount: Int) {
         let query = [URLQueryItem(name: "page", value: String(page)), URLQueryItem(name: "mediaType", value: "tv")]
         let listed = try await value(SeerrAPI.ShowPage.self, of: request("discover/trending", on: session.server.url, query: query), session: session)
-        return (listed.results.map { (MediaItem($0), $0.isOffered) }, min(listed.totalPages ?? page, Self.lastPage))
+        return (listed.results.map { (MediaItem($0, genreNames: genreNames), $0.isOffered) }, min(listed.totalPages ?? page, Self.lastPage))
     }
 
     /// Only movies, which Seerr has taken since 3.2.
@@ -59,10 +63,13 @@ extension SeerrClient {
     /// set for discovering in it, if one is.
     ///
     /// - Throws: as `trendingMovies(page:session:)`.
-    public func popularMovies(in genre: Genre? = nil, page: Int, session: SeerrSession) async throws -> (movies: [MediaItem], pageCount: Int) {
+    ///
+    /// - Parameter genreNames: TMDb's movie genres' names, by ID, as for
+    ///   `rankedTrendingMovies(page:genreNames:session:)`.
+    public func popularMovies(in genre: Genre? = nil, page: Int, genreNames: [Int: String] = [:], session: SeerrSession) async throws -> (movies: [MediaItem], pageCount: Int) {
         var query = [URLQueryItem(name: "sortBy", value: "popularity.desc")]
         if let genre { query.append(URLQueryItem(name: "genre", value: genre.id)) }
-        return try await moviePage("discover/movies", query: query, page: page, session: session)
+        return try await moviePage("discover/movies", query: query, page: page, genreNames: genreNames, session: session)
     }
 
     /// A page of the most popular shows (`GET /discover/tv`, with `sortBy=popularity.desc`, its default;
@@ -75,10 +82,13 @@ extension SeerrClient {
     /// filters by original language.
     ///
     /// - Throws: as `trendingMovies(page:session:)`.
-    public func popularShows(page: Int, session: SeerrSession) async throws -> (shows: [MediaItem], pageCount: Int) {
+    ///
+    /// - Parameter genreNames: TMDb's TV genres' names, by ID, as for
+    ///   `rankedTrendingShows(page:genreNames:session:)`.
+    public func popularShows(page: Int, genreNames: [Int: String] = [:], session: SeerrSession) async throws -> (shows: [MediaItem], pageCount: Int) {
         let query = [URLQueryItem(name: "page", value: String(page)), URLQueryItem(name: "sortBy", value: "popularity.desc")]
         let listed = try await value(SeerrAPI.ShowPage.self, of: request("discover/tv", on: session.server.url, query: query), session: session)
-        return (listed.results.filter(\.isOffered).map(MediaItem.init), min(listed.totalPages ?? page, Self.lastPage))
+        return (listed.results.filter(\.isOffered).map { MediaItem($0, genreNames: genreNames) }, min(listed.totalPages ?? page, Self.lastPage))
     }
 
     /// TMDb's movie genres, by name, as Seerr lists them (`GET /genres/movie`), for
@@ -94,9 +104,9 @@ extension SeerrClient {
     }
 
     /// A page of one of Seerr's lists of movies at `path`, asked with `query`: those to offer.
-    private func moviePage(_ path: String, query: [URLQueryItem], page: Int, session: SeerrSession) async throws -> (movies: [MediaItem], pageCount: Int) {
+    private func moviePage(_ path: String, query: [URLQueryItem], page: Int, genreNames: [Int: String] = [:], session: SeerrSession) async throws -> (movies: [MediaItem], pageCount: Int) {
         let listed = try await listedPage(path, query: query, page: page, session: session)
-        return (listed.results.filter(\.isOffered).map(MediaItem.init), listed.pageCount)
+        return (listed.results.filter(\.isOffered).map { MediaItem($0, genreNames: genreNames) }, listed.pageCount)
     }
 
     /// A page of one of Seerr's lists of movies at `path`, asked with `query`, every movie on it.

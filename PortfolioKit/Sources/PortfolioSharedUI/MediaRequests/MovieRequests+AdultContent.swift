@@ -91,7 +91,8 @@ enum KeywordCheck: Sendable {
     /// None of them does.
     case clean
     /// They couldn't be found out: it's left out this time, as Seerr's details that can't be found out
-    /// leave a movie out, and they're asked again next time.
+    /// leave a movie out, and they're asked again next time. Also what the profile's server didn't say
+    /// (`checkOnServer(_:)`).
     case unknown
 }
 
@@ -108,8 +109,16 @@ extension MovieRequests {
     /// shared by whoever asks meanwhile; one that couldn't be found out is asked again. It returns once
     /// they're all known, or at once if the task is cancelled, while the lookups go on. A key TMDb turns
     /// down isn't used again, and its keywords decide nothing.
+    ///
+    /// Where the profile's server checks titles (`checksTitlesOnServer()`), it's asked instead, about them
+    /// all in one ask, with or without a key (`checkOnServer(_:)`).
     func checkKeywords(of titles: [MediaItem]) async {
-        guard hidesAdultContent, let key = accounts.tmdbCredential else { return }
+        guard hidesAdultContent else { return }
+        if await checksTitlesOnServer() {
+            await checkOnServer(titles.filter { !WeightedRating.isTrusted($0) })
+            return
+        }
+        guard let key = accounts.tmdbCredential else { return }
         var lookups: [Task<KeywordCheck?, any Error>] = []
         for title in titles where !title.isOnServer && !WeightedRating.isTrusted(title) {
             guard let tmdbTitle = TMDbTitle(title), [nil, .unknown].contains(keywordChecks[title.id]) else { continue }
@@ -141,16 +150,17 @@ extension MovieRequests {
         }
     }
 
-    /// Whether TMDb's keywords for `title`, as last asked (`checkKeywords(of:)`), mark it adult content,
-    /// or, while there's a key to ask with, couldn't be found out or are still being asked for, whatever
-    /// the setting: a list cut short while they're asked for, as Home cuts Seerr short, leaves out what
-    /// it doesn't know yet.
+    /// Whether TMDb's keywords for `title`, as last asked (`checkKeywords(of:)`), or the profile's server
+    /// (`checkOnServer(_:)`), mark it adult content, or, while there's a key or a server to ask, couldn't
+    /// be found out or are still being asked for, whatever the setting: a list cut short while they're
+    /// asked for, as Home cuts Seerr short, leaves out what it doesn't know yet.
     func isAdultByKeywords(_ title: MediaItem) -> Bool {
+        let canAsk = accounts.tmdbCredential != nil || serverChecksTitles
         switch keywordChecks[title.id] {
-        case .adult: true
-        case .unknown: accounts.tmdbCredential != nil
-        case .clean: false
-        case nil: keywordLookups[title.id] != nil && accounts.tmdbCredential != nil
+        case .adult: return true
+        case .unknown: return canAsk
+        case .clean: return false
+        case nil: return (keywordLookups[title.id] != nil || serverCheckLookups[title.id] != nil) && canAsk
         }
     }
 }

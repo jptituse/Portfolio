@@ -3,39 +3,69 @@ import PortfolioSharedUI
 import SwiftUI
 
 /// The item featured at Home's top (#99), what was added last or the first of the collection or
-/// playlist chosen: its landscape art, where its trailer plays, with its logo or title, a line of
-/// details, its overview, and Play or Resume and Info. In place of the TV's banner, which goes through
-/// its items, it stays on the first, and the rest follow as a shelf (the owner's call: "no carousels").
+/// playlist chosen: its landscape art, where its trailer plays, with the details and actions an item
+/// page's top has (the owner's ask: "the home banner also should have the same description text and
+/// controls as the detail page"), its event, logo or title, scores, kind, genres and rating, its overview
+/// with More, when it's from, how long it is and its file's format, and Play and the page's round buttons
+/// (`DetailActionsView`; tapping or clicking its art opens its page), laid out as the page's top lays them out (`DetailSummaryView`), so they're
+/// where the page has them (the owner's ask): over the art's bottom, on a wide window at its leading
+/// side, on a narrow one across it. Home goes through the
+/// banner's items, one of these for each, side by side a page apart (`HomeBannerView`,
+/// `HomeFeatureViewModel`).
 ///
-/// It spans Home from edge to edge and reaches under the toolbar, under the safe area at its trailing
-/// side, as beside an iPhone's controls on its side (the owner's ask: the system's extension there
-/// "glitches a little bit" as the art changes size with the sidebar opening or closing), and under the
-/// sidebar (`backgroundExtensionEffect`), as tall as its art at Home's width, but at least 65% as tall as Home,
-/// and never so tall that the next row doesn't peek in under it (the owner's ask); its art fills
+/// It spans Home from edge to edge and reaches under the toolbar, and its art under the safe areas at its
+/// sides, under the sidebar and beside an iPhone's controls on its side, so the art stays where it is as
+/// the sidebar opens or closes (the owner's ask: "we should be extending beyond"; the system's extension
+/// of it there, `backgroundExtensionEffect`, "glitches a little bit" as the art changes size with the
+/// sidebar), as tall as its art cropped to 4:3 at Home's width, but at least 70% as tall as Home,
+/// and never so tall that the next row doesn't peek in under it (the owner's asks); its art fills
 /// whatever that leaves, cropped about its middle. Its details sit over the art's bottom, light over a
 /// scrim, leaving out the overview where they wouldn't fit. As Home scrolls, its art and trailer stay in
 /// place while its details and the rows slide up over them (`staysInPlaceWhileScrolling()`, the owner's
 /// ask), the rows over the art blurred (`frostedOverPageArt(fadeLength:)`). Its trailer plays
 /// `trailerDelay` after it shows, while `playsTrailer`, as the TV's banner's does, and stops once the
 /// rows have covered half of it (the owner's ask: "stop the video once it gets occluded by the scroll";
-/// half, mine) or it doesn't. While it plays, a button beside the actions mutes it (`TrailerMuteButton`).
+/// half, mine) or it doesn't. While it plays, a button mutes it (`TrailerMuteButton`), where the page's
+/// is: at the end of the actions' row on a wide window, above the details' trailing side on a narrow one.
 struct HomeFeatureView: View {
     let card: MediaCardViewModel
-    /// Home's size: how wide it is, and how tall from the window's top, under the toolbar, to the bottom
-    /// of what shows of it, above a tab bar.
+    /// Home's size: how wide the window is across it, under the safe areas at its sides too, and how tall
+    /// from the window's top, under the toolbar, to the bottom of what shows of it, above a tab bar.
     let viewSize: CGSize
+    /// How far the safe area reaches in from the window's leading edge at rest, which its art starts that
+    /// far before.
+    let leadingInset: CGFloat
+    /// How tall it is, from the window's top: as tall as an item page's art, or more
+    /// (`PageSpace.backdropHeight`).
+    let height: CGFloat
     /// How much of its top the toolbar covers, which its details stay below.
     let topInset: CGFloat
-    /// How far the safe area reaches in at its trailing side, which its art reaches under.
-    var trailingInset: CGFloat = 0
-    /// Whether its trailer may play: Home showing, uncovered, with no card expanded over it.
+    /// Whether its trailer may play: Home showing, uncovered, with no card expanded over it, while it's
+    /// the banner's item showing, at rest.
     let playsTrailer: Bool
+    /// Whether to leave room under its details for the banner's page indicator, on a narrow window.
+    var leavesRoomForPages = false
+    /// Whether the banner is on screen, half of it at the least, which its trailer waits for. The banner
+    /// tells, not the item: an item dragged halfway out would have said Home's top had gone.
+    var isOnScreen = true
+    /// Whether its art grows as Home is pulled down past its top: only the banner's item showing. Growing
+    /// about its middle, the art widens too, so the next item's, a page to the side, came in over the
+    /// edge of the one showing (the owner: "whenever I pull to refresh up the next poster in the hero
+    /// banner peaks through and it shouldnt").
+    var growsWhenPulledDown = true
 
-    @State private var isOnScreen = false
+    /// How wide its art is, under the safe areas at its sides too, once it's measured.
+    @State private var artWidth: CGFloat = 0
+    /// Where its details are on the window, which its page's move down from as it comes in over the art.
+    @State private var detailsFrame = DetailsFrame()
+
+    /// Where its details are on the window, kept out of what's observed, since it changes on every frame
+    /// Home scrolls.
+    final class DetailsFrame {
+        var rect: CGRect?
+    }
 
     @Environment(\.openPage) private var openPage
-    @Environment(\.playItem) private var playItem
-    @Environment(\.markWatched) private var markWatched
     @Environment(\.trailerPreviews) private var trailers
     @Environment(\.prepareDetails) private var prepareDetails
     @Environment(\.preparePlayback) private var preparePlayback
@@ -46,23 +76,12 @@ struct HomeFeatureView: View {
         Color.clear
             .frame(maxWidth: .infinity)
             .frame(height: height)
-            .background { artwork }
+            .background(alignment: .leading) { artwork }
             .pageArtHeight(height)
             .overlay { openButton }
-            .overlay(alignment: .bottomLeading) { detailsArea }
-            .overlay(alignment: .bottomTrailing) {
-                // On a wide window, at the details' end of the screen, level with their actions; on a
-                // narrow one, at the end of the actions' own row.
-                if isWide {
-                    TrailerMuteButton(card: card)
-                        .controlSize(.actions)
-                        .padding(.horizontal, ShelfView.Metrics.margin)
-                        .padding(.vertical, Metrics.padding)
-                }
-            }
+            .overlay(alignment: .bottom) { detailsArea }
             // Light over the art, whatever Home's appearance.
             .environment(\.colorScheme, .dark)
-            .onScrollVisibilityChange(threshold: Metrics.visibleShare) { isOnScreen = $0 }
             .onChange(of: playsTrailer && isOnScreen, initial: true) { _, plays in
                 if plays {
                     trailers?.play(in: card, after: Metrics.trailerDelay)
@@ -70,24 +89,21 @@ struct HomeFeatureView: View {
                     trailers?.stop(in: card)
                 }
             }
-            .onChange(of: viewSize, initial: true) { sizeArtwork() }
-            .onAppear {
+            .onChange(of: CGSize(width: artWidth, height: height), initial: true) { sizeArtwork() }
+            .onPageAppear {
                 card.isWarm = true
                 prepareDetails(card)
                 preparePlayback(card.item)
             }
-            .onDisappear {
+            .onPageDisappear {
                 trailers?.stop(in: card)
                 card.isWarm = false
             }
     }
 
-    private var height: CGFloat {
-        Metrics.height(forWidth: viewSize.width, viewHeight: viewSize.height)
-    }
-
+    /// Whether its details are laid out over the art's leading side, as wherever the page's are.
     private var isWide: Bool {
-        viewSize.width >= Metrics.wideLayoutWidth
+        viewSize.width >= PageSpace.Backdrop.compactWidth
     }
 
     // MARK: Art
@@ -110,14 +126,20 @@ struct HomeFeatureView: View {
                     .allowsHitTesting(false)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(width: viewSize.width)
+        .frame(maxHeight: .infinity)
         .clipped()
         .overlay { scrim }
-        // The art itself under the safe area at the trailing side, which no sidebar is ever at, and the
-        // system's extension of it at the leading side, under the sidebar.
-        .ignoresSafeArea(.container, edges: .trailing)
-        .backgroundExtensionEffect()
-        .staysInPlaceWhileScrolling()
+        .onGeometryChange(for: CGFloat.self, of: \.size.width) { artWidth = $0 }
+        // The art itself under the safe areas at its sides, under the sidebar too: as wide as the window,
+        // from its leading edge, by the insets Home has at rest. Reaching under them by the safe area
+        // (`ignoresSafeArea`), it took the insets where it was drawn, which the banner's paging moves:
+        // dragged or moving on, an item's trailing inset fell to nothing, so its art stopped at the
+        // safe area there, leaving a black gap before the next item's, and snapped back out once it was
+        // at rest (the owner's recording, an iPhone Duo on its side, where the status bar is a safe area
+        // at the trailing side).
+        .staysInPlaceWhileScrolling(growsWhenPulledDown: growsWhenPulledDown)
+        .padding(.leading, -leadingInset)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
@@ -130,7 +152,7 @@ struct HomeFeatureView: View {
                 .init(color: .black.opacity(Metrics.scrimOpacity), location: 1),
             ], startPoint: .top, endPoint: .bottom)
             if isWide {
-                LinearGradient(colors: [.black.opacity(Metrics.leadingScrimOpacity), .clear], startPoint: .leading, endPoint: .center)
+                LeadingScrim(opacity: Metrics.leadingScrimOpacity)
             }
         }
         .allowsHitTesting(false)
@@ -139,7 +161,7 @@ struct HomeFeatureView: View {
     /// The art opens the item's page.
     private var openButton: some View {
         Button {
-            openPage(card)
+            openPage(card, detailsFrom: detailsFrame.rect)
         } label: {
             Color.clear
                 .contentShape(.rect)
@@ -150,142 +172,89 @@ struct HomeFeatureView: View {
 
     // MARK: Details
 
-    /// The details at its bottom, below the toolbar, without the overview where it wouldn't fit.
+    /// The details at its bottom, below the toolbar, as the page's top has them, without the overview
+    /// where it wouldn't fit. On a narrow window, its mute button sits above them at their trailing side,
+    /// where the page's sits above its title.
     private var detailsArea: some View {
         ViewThatFits(in: .vertical) {
             details(showsOverview: true)
             details(showsOverview: false)
         }
-        .foregroundStyle(.white)
-        .frame(maxWidth: isWide ? Metrics.detailsWidth : .infinity, alignment: .leading)
-        // Lined up with the rows' titles below.
-        .padding(.horizontal, ShelfView.Metrics.margin)
-        .padding(.vertical, isWide ? Metrics.padding : Metrics.compactPadding)
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { [detailsFrame] in detailsFrame.rect = $0 }
+        .overlay(alignment: .topTrailing) {
+            if !isWide {
+                let spacing = Metrics.compactMuteSpacing
+                TrailerMuteButton(card: card)
+                    .padding(.trailing, DetailSummaryView<DetailActionsView>.Metrics.compactPadding)
+                    .alignmentGuide(.top) { $0[.bottom] + spacing }
+            }
+        }
+        .padding(.bottom, bottomPadding)
         .padding(.top, topInset)
     }
 
+    /// Room under its details, beyond the page's own on a wide window: on a wide window, for the page
+    /// indicator under the actions, and on a narrow one, for the indicator under the overview, else a
+    /// little.
+    private var bottomPadding: CGFloat {
+        if isWide {
+            leavesRoomForPages ? Metrics.widePagesBand - DetailSummaryView<DetailActionsView>.Metrics.widePadding : 0
+        } else {
+            leavesRoomForPages ? Metrics.compactPagesBand : Metrics.compactBottomPadding
+        }
+    }
+
+    /// An item page's details and actions. The art opens the page.
     private func details(showsOverview: Bool) -> some View {
-        VStack(alignment: .leading, spacing: Metrics.detailSpacing) {
-            title
-            Text(card.expandedDetails)
-                .font(.app(.subheadline))
-                .foregroundStyle(.white.opacity(Metrics.secondaryOpacity))
-            if showsOverview, let overview = card.detailInfo.overview(hidingSpoilers: hidesSpoilers) {
-                Text(overview)
-                    .font(.app(.callout))
-                    .lineLimit(Metrics.overviewLines)
-            }
-            actions
-                .padding(.top, Metrics.actionsTopPadding)
+        DetailSummaryView(card: card, isCompact: !isWide, showsOverview: showsOverview, showsCredits: false) {
+            DetailActionsView(card: card)
         }
-    }
-
-    @ViewBuilder private var title: some View {
-        let width = logoWidth
-        Group {
-            if let logoURL = card.detailInfo.logoURL {
-                RemoteImageView(url: logoURL, alignment: .bottomLeading, priority: .high) { image in
-                    image
-                        .resizable()
-                        .scaledToFit()
-                } placeholder: {
-                    Color.clear
-                }
-                .frame(maxWidth: width, maxHeight: width * Metrics.logoHeightShare, alignment: .bottomLeading)
-                .accessibilityLabel(card.detailInfo.title)
-            } else {
-                Text(card.detailInfo.title)
-                    .font(.app(isWide ? .largeTitle : .title2))
-                    .bold()
-                    .lineLimit(2)
-            }
-        }
-        .shadow(color: .black.opacity(Metrics.shadowOpacity), radius: Metrics.shadowRadius)
-        .accessibilityAddTraits(.isHeader)
-    }
-
-    private var actions: some View {
-        HStack(spacing: Metrics.actionSpacing) {
-            if card.canPlay {
-                Button {
-                    playItem(card.item, from: card.playStart)
-                } label: {
-                    Label(playTitle, systemImage: "play.fill")
-                }
-                .buttonStyle(.glassProminent)
-                // What's left to watch is cut short last.
-                .layoutPriority(1)
-            }
-            Button {
-                openPage(card)
-            } label: {
-                Label("Info", systemImage: "info.circle")
-            }
-            .buttonStyle(.glass)
-            if card.canMarkWatched {
-                WatchedButton(card: card) {
-                    Task { await markWatched(!card.isWatched, card.item) }
-                }
-            }
-            if !isWide {
-                Spacer(minLength: 0)
-                TrailerMuteButton(card: card)
-            }
-        }
-        .controlSize(.actions)
-        .lineLimit(1)
-    }
-
-    /// Play, or where the user left off, Resume and how much is left.
-    private var playTitle: String {
-        guard card.canResume, let timeLeft = card.timeLeftLabel else { return card.playLabel }
-        return "\(card.playLabel) · \(timeLeft)"
-    }
-
-    /// The most its logo takes up across.
-    private var logoWidth: CGFloat {
-        isWide ? Metrics.logoWidth : viewSize.width * Metrics.compactLogoShare
     }
 
     /// Asks for the landscape art at the smallest 16:9 size that covers it, its width rounded up to a
-    /// step, so resizing a window doesn't fetch it again at every size, and the logo at the most it
-    /// takes up.
+    /// step, and never smaller than it has asked, so resizing a window doesn't fetch it again at every
+    /// size, and the logo at the most it ever takes up, whatever the window's size. A new size is a new
+    /// image, which cross-fades over the last as it comes, and the last keeps the layout it had: asked at
+    /// the logo's size for the window, it showed twice, apart, as the sidebar opened or closed (the owner
+    /// saw it on an iPhone on its side).
     private func sizeArtwork() {
-        guard viewSize.width > 0 else { return }
+        guard artWidth > 0 else { return }
         let step = Metrics.artworkWidthStep
-        let coverWidth = max(viewSize.width + trailingInset, height * Metrics.artAspectRatio)
-        let artWidth = (coverWidth / step).rounded(.up) * step * displayScale
-        card.landscapeArtworkSize = CGSize(width: artWidth, height: artWidth / Metrics.artAspectRatio)
-        let logoWidth = logoWidth * displayScale
-        card.logoArtworkSize = CGSize(width: logoWidth, height: logoWidth * Metrics.logoHeightShare)
+        let coverWidth = max(artWidth, height * Metrics.artAspectRatio)
+        let pixels = (coverWidth / step).rounded(.up) * step * displayScale
+        if pixels > card.landscapeArtworkSize?.width ?? 0 {
+            card.landscapeArtworkSize = CGSize(width: pixels, height: pixels / Metrics.artAspectRatio)
+        }
+        // At the page's logo's size, the same image as its page's.
+        let logo = DetailTitleView.Metrics.logoSize
+        card.logoArtworkSize = CGSize(width: logo.width * displayScale, height: logo.height * displayScale)
     }
 }
 
 extension HomeFeatureView {
     struct Metrics {
-        /// From how wide Home is the details are laid out for a wide window, over the art's leading side.
-        /// Mine.
-        static let wideLayoutWidth: CGFloat = 640
         static let artAspectRatio: CGFloat = 16 / 9
-        /// Its details' room above and below.
-        static let padding: CGFloat = 36
-        static let compactPadding: CGFloat = 20
-        static let detailSpacing: CGFloat = 8
-        static let actionSpacing: CGFloat = 12
-        static let actionsTopPadding: CGFloat = 6
-        /// How wide its details get over the art.
-        static let detailsWidth: CGFloat = 520
-        static let logoWidth: CGFloat = 360
-        static let compactLogoShare: CGFloat = 0.55
-        static let logoHeightShare: CGFloat = 0.4
-        static let overviewLines = 3
-        /// Where the scrim starts darkening, down its height, and how dark it is at the bottom.
-        static let scrimStart: CGFloat = 0.35
+        /// On a narrow window, room under its details, and between them and the mute button above them
+        /// (mine).
+        static let compactBottomPadding: CGFloat = 20
+        /// On a narrow window, room under its details for the banner's page indicator: 56, from 36, the
+        /// owner's ask ("They are too close now", of the indicator and the banner's bottom edge; the
+        /// amount mine).
+        static let compactPagesBand: CGFloat = 56
+        /// On a wide window, room under its actions for the banner's page indicator, centered in it: 64,
+        /// from the page's 32, the owner's ask ("move the banner buttons further up so that they have more
+        /// spacing to the page indicator", where the indicator's dots sat 3 points under the actions, on
+        /// an iPad on its side in the simulator; the amount mine), so the dots are as far from the
+        /// actions as from the banner's bottom edge. Its details sit that much higher than the item
+        /// page's then.
+        static let widePagesBand: CGFloat = 64
+        static let compactMuteSpacing: CGFloat = 12
+        /// Where the scrim starts darkening, down its height, and how dark it is at the bottom and at the
+        /// leading side: as an item page's top has it (`DetailHeaderView.Metrics`), so the art doesn't
+        /// change as its page comes in over it, from 0.35 and 0.5.
+        static let scrimStart: CGFloat = 0.3
         static let scrimOpacity = 0.85
-        static let leadingScrimOpacity = 0.5
-        static let secondaryOpacity = 0.75
-        static let shadowOpacity = 0.5
-        static let shadowRadius: CGFloat = 8
+        static let leadingScrimOpacity = 0.45
         static let spoilerBlur: CGFloat = 40
         static let artworkWidthStep: CGFloat = 480
         /// How much of it the rows leave uncovered while its trailer plays: its frame scrolls on as the
@@ -294,18 +263,29 @@ extension HomeFeatureView {
         /// How long after it shows its trailer starts, as the TV's banner's. Mine there.
         static let trailerDelay = Duration.seconds(2)
 
-        /// How tall it is on a view `viewHeight` tall and `width` wide: as tall as its art at that width,
-        /// but at least `minimumShare` of the view (the owner's ask), and short enough to leave `peek` for
-        /// the next row under it, which wins on a view too short for both.
+        /// How tall it is on a view `viewHeight` tall and `width` wide: as tall as its art cropped to
+        /// `tallestAspectRatio` at that width, but at least `minimumShare` of the view (the owner's ask),
+        /// and short enough to leave `peek` for the next row under it, which wins on a view too short for
+        /// both.
         static func height(forWidth width: CGFloat, viewHeight: CGFloat) -> CGFloat {
-            let natural = width / artAspectRatio
-            guard viewHeight > 0 else { return natural }
-            return max(min(max(natural, viewHeight * minimumShare), viewHeight - peek), 0)
+            let tallest = width / tallestAspectRatio
+            guard viewHeight > 0 else { return tallest }
+            return max(min(max(tallest, viewHeight * minimumShare), viewHeight - peek), 0)
         }
-        /// The least of the view it takes up, the owner's ask (65%, after half).
-        static let minimumShare: CGFloat = 0.65
+        /// The tallest shape its art is cropped to, from its 16:9: 4:3, as a stacked page's art is, so on a
+        /// screen on its side it reaches down to leave only the peek (the owner's ask, of an iPhone Duo
+        /// open on its side: "The spacing bellow the home banner and the bottom of the screen is still too
+        /// much"). At 16:9 there, 951 by 669 points, it left 134 under it, and on an iPad on its side,
+        /// shaped alike, 162 (the shape mine).
+        static let tallestAspectRatio: CGFloat = 4 / 3
+        /// The least of the view it takes up, the owner's ask: 70%, after half, then 65% (the owner: "I
+        /// think the hero and backdrop can be bigger in portrait modes so I think we can make them occupy
+        /// 70 percent of the view height"). Only a view taller than about 15:14 gets it: on any wider one,
+        /// the art at 4:3 is taller.
+        static let minimumShare: CGFloat = 0.7
         /// What it leaves of the view for the next row to peek in: its title and the very top of its
-        /// cards. Half the 120 it was, the owner's ask.
-        static let peek: CGFloat = 60
+        /// cards. Half the 120 it was, the owner's ask, then a quarter less again (the owner's ask: "take
+        /// off 1/4 of the minimum space between backdrop/banner bottom and the next section").
+        static let peek: CGFloat = 45
     }
 }

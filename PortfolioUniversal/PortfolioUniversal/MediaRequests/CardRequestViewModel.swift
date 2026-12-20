@@ -2,8 +2,8 @@ import Observation
 import PortfolioShared
 import PortfolioSharedUI
 
-/// Request from a card (#100): a poster's plus, or an expanded card's Request, which open Request's
-/// choices (`RequestOptionsView`) where they're pressed, without going to the title's page. It makes the
+/// Request from a card (#100): a poster's plus, widened or not, or its context menu's Request, which open
+/// Request's choices (`RequestOptionsView`) where they're pressed, without going to the title's page. It makes the
 /// card's Request (`MovieRequestViewModel`) as it's pressed, and holds it while its choices are open,
 /// while it asks, and while the alert says why it couldn't, then lets go of it, so a poster holds nothing
 /// of Seerr's while nobody's asking.

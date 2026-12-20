@@ -49,6 +49,8 @@ public struct Taste: Sendable {
     private let affinities: [Kind: [String: Double]]
     /// The movies it's made from, which are never among the best for it.
     private let watched: Set<MediaItem.ID>
+    /// The names of the people credited on them, by their identifiers.
+    private let names: [String: String]
 
     /// What `watched` says of the profile: the movies they've watched, each with its details.
     public init(watched: [(item: MediaItem, details: MediaItemDetails)]) {
@@ -69,6 +71,7 @@ public struct Taste: Sendable {
             return traits.mapValues { $0 / most }
         }
         self.watched = Set(watched.map { $0.item.id })
+        names = Dictionary(watched.flatMap { $0.details.credits.map { ($0.personID, $0.name) } }, uniquingKeysWith: { first, _ in first })
     }
 
     /// Whether it knows nothing of the profile: they haven't watched anything with a trait it weighs.
@@ -167,6 +170,22 @@ public struct Taste: Sendable {
             }
         }
         return Self.leading(people, count)
+    }
+
+    /// The people who count most with the profile, as `leadingPeople(_:)` finds them, each with their name
+    /// and what they count most for, directing (`.director`) or acting (`.actor`): up to `count`. Home has
+    /// a row of the movies of each.
+    public func leadingCredits(_ count: Int) -> [Credit] {
+        var people: [String: (affinity: Double, kind: Credit.Kind)] = [:]
+        for kind in [Kind.director, .actor] {
+            for (person, affinity) in affinities[kind] ?? [:] where affinity * kind.weight > people[person]?.affinity ?? 0 {
+                people[person] = (affinity * kind.weight, kind == .director ? .director : .actor)
+            }
+        }
+        return Self.leading(people.mapValues(\.affinity), count).compactMap { id in
+            guard let name = names[id], let kind = people[id]?.kind else { return nil }
+            return Credit(personID: id, name: name, kind: kind)
+        }
     }
 
     /// The genres that count most with the profile, by name, most first: up to `count`.

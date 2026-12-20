@@ -104,15 +104,6 @@ struct HomeViewModelRequestRowsTests {
         return (profile, home)
     }
 
-    /// Focus goes down Home's rows one by one to the last, each loaded by the time it gets there.
-    func goDownToTheLastRow(of home: HomeViewModel) async {
-        var row = 0
-        while row < home.groups.count {
-            await home.focusEntered(row: home.groups[row].id)
-            row += 1
-        }
-    }
-
     func row(_ title: String, in home: HomeViewModel) -> RelatedMediaGroup? {
         home.groups.first { $0.title == title }
     }
@@ -134,17 +125,15 @@ struct HomeViewModelRequestRowsTests {
         let (_, home) = try await home(jellyfin: jellyfin, seerr: server)
 
         await home.load()
-        await goDownToTheLastRow(of: home)
+        await home.goDownToTheLastRow()
 
-        // Anime has no movie genre on TMDb, so Crime follows Science Fiction.
-        #expect(requestRowTitles(in: home) == [
-            "Popular Movies to Request", "Popular Shows to Request",
-            "Popular Science Fiction Movies to Request", "Popular Crime Movies to Request",
+        // Anime has no movie genre on TMDb, so Crime's follows Science Fiction's. The genres' rows share
+        // all their movies with Popular Movies, Popular Shows going between; then, with nothing more to
+        // come, they go as they are, Crime's, sharing fewer, first.
+        #expect(home.groups.map(\.title) == [
+            "Latest Movies", "Latest TV Shows", "Popular Movies to Request", "Popular Shows to Request",
+            "Popular Crime Movies to Request", "Popular Science Fiction Movies to Request",
         ])
-        let titles = home.groups.map(\.title)
-        let latest = try #require(titles.firstIndex(of: "Latest Movies"))
-        let popular = try #require(titles.firstIndex(of: "Popular Movies to Request"))
-        #expect(latest < popular)
     }
 
     @Test func leavesOutOfPopularMoviesWhatsOnTheServerAndWhatIsntOutAtHome() async throws {
@@ -153,7 +142,7 @@ struct HomeViewModelRequestRowsTests {
         let (_, home) = try await home(jellyfin: jellyfin, seerr: server)
 
         await home.load()
-        await goDownToTheLastRow(of: home)
+        await home.goDownToTheLastRow()
 
         let popular = try #require(row("Popular Movies to Request", in: home))
         #expect(popular.id == HomeViewModel.popularMoviesToRequestID)
@@ -173,7 +162,7 @@ struct HomeViewModelRequestRowsTests {
         let (_, home) = try await home(jellyfin: jellyfin, seerr: server)
 
         await home.load()
-        await goDownToTheLastRow(of: home)
+        await home.goDownToTheLastRow()
 
         let popular = try #require(row("Popular Shows to Request", in: home))
         #expect(popular.id == HomeViewModel.popularShowsToRequestID)
@@ -189,7 +178,7 @@ struct HomeViewModelRequestRowsTests {
         let (_, home) = try await home(jellyfin: jellyfin, seerr: server)
 
         await home.load()
-        await goDownToTheLastRow(of: home)
+        await home.goDownToTheLastRow()
 
         #expect(row("Popular Shows to Request", in: home) == nil)
         #expect(row("Popular Crime Movies to Request", in: home) == nil)
@@ -209,7 +198,7 @@ struct HomeViewModelRequestRowsTests {
         profile.preferences?.usesSeerr = false
 
         await home.load()
-        await goDownToTheLastRow(of: home)
+        await home.goDownToTheLastRow()
 
         #expect(requestRowTitles(in: home).isEmpty)
         #expect(popularRequests(to: server) == 0)
@@ -230,23 +219,24 @@ struct HomeViewModelRequestRowsTests {
         return MockJellyfinServer(libraries: [movies], items: items)
     }
 
-    @Test func asksSeerrForTheSuggestionsOfEachChunkOfRecommendationsOnlyAsItLoads() async throws {
+    @Test func asksSeerrForTheSuggestionsOfEachChunkOfRecommendationsOnceAsItLoads() async throws {
         let jellyfin = makeJellyfinWithFiveRecommendations()
         let server = MockSeerrServer(jellyfin: jellyfin, movies: (11...15).map { MockSeerrServer.Movie(id: $0, title: "W\($0 - 10)") })
         let (_, home) = try await home(jellyfin: jellyfin, seerr: server)
-        func suggestionsAsked(forMovie id: Int) -> Bool {
-            server.requests.contains { $0.url?.path == "/api/v1/movie/\(id)/recommendations" }
+        func suggestionsAsked(forMovie id: Int) -> Int {
+            server.requests.count { $0.url?.path == "/api/v1/movie/\(id)/recommendations" }
         }
 
         await home.load()
 
-        #expect((11...14).allSatisfy(suggestionsAsked))
-        #expect(!suggestionsAsked(forMovie: 15))
+        // Every chunk loads ahead of the rows Home shows, to be ranked, each asking for its own rows.
+        #expect((11...15).allSatisfy { suggestionsAsked(forMovie: $0) == 1 })
+        #expect(row("Because You Watched W5", in: home) == nil)
 
-        await goDownToTheLastRow(of: home)
+        await home.goDownToTheLastRow()
 
         #expect(row("Because You Watched W5", in: home) != nil)
-        #expect(suggestionsAsked(forMovie: 15))
+        #expect((11...15).allSatisfy { suggestionsAsked(forMovie: $0) == 1 })
     }
 
     // MARK: Kept and asked again
@@ -256,7 +246,7 @@ struct HomeViewModelRequestRowsTests {
         let server = makeSeerr(jellyfin: jellyfin)
         let (_, home) = try await home(jellyfin: jellyfin, seerr: server)
         await home.load()
-        await goDownToTheLastRow(of: home)
+        await home.goDownToTheLastRow()
         let rows = home.groups
         let asked = popularRequests(to: server)
 
@@ -271,7 +261,7 @@ struct HomeViewModelRequestRowsTests {
         let server = makeSeerr(jellyfin: jellyfin)
         let (profile, home) = try await home(jellyfin: jellyfin, seerr: server)
         await home.load()
-        await goDownToTheLastRow(of: home)
+        await home.goDownToTheLastRow()
         let asked = popularRequests(to: server)
 
         profile.preferences?.hidesAdultContent = false
@@ -285,7 +275,7 @@ struct HomeViewModelRequestRowsTests {
         let server = makeSeerr(jellyfin: jellyfin)
         let (profile, home) = try await home(jellyfin: jellyfin, seerr: server)
         await home.load()
-        await goDownToTheLastRow(of: home)
+        await home.goDownToTheLastRow()
         #expect(requestRowTitles(in: home).count == 4)
         let asked = popularRequests(to: server)
 
@@ -304,12 +294,13 @@ struct HomeViewModelRequestRowsTests {
         let (_, home) = try await home(jellyfin: jellyfin, seerr: server, timeout: .milliseconds(500))
         server.responseDelay = .seconds(10)
         await home.load()
-        await goDownToTheLastRow(of: home)
+        await home.goDownToTheLastRow()
         #expect(requestRowTitles(in: home).isEmpty)
 
         server.responseDelay = .zero
         await home.load()
-        await goDownToTheLastRow(of: home)
+        await home.goDownToTheLastRow()
+        await home.goDownToTheLastRow()
 
         #expect(requestRowTitles(in: home).count == 4)
     }

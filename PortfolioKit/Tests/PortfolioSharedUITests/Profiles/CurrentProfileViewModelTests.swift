@@ -103,6 +103,63 @@ struct CurrentProfileViewModelTests {
         #expect(mock.requests.count == asked)
     }
 
+    func released(_ name: String, in collection: MockJellyfinServer.Item, year: Int, type: String = "Movie") -> MockJellyfinServer.Item {
+        var item = MockJellyfinServer.Item(name: name, type: type)
+        item.collectionIDs = [collection.id]
+        item.premiereDate = DateComponents(calendar: .current, timeZone: .gmt, year: year, month: 6, day: 1).date
+        item.productionYear = year
+        return item
+    }
+
+    @Test func aCollectionsPageListsItsMoviesInTheOrderTheyCameOut() async throws {
+        let trilogy = MockJellyfinServer.Item(name: "The Dark Knight Trilogy", type: "BoxSet")
+        let mock = MockJellyfinServer(items: [
+            trilogy,
+            released("The Dark Knight Rises", in: trilogy, year: 2012),
+            released("Batman Begins", in: trilogy, year: 2005),
+            released("The Dark Knight", in: trilogy, year: 2008),
+            MockJellyfinServer.Item(name: "Arrival"),
+        ])
+        let profile = try await signedIn(to: mock)
+
+        let page = profile.makeDetail(for: MediaCardViewModel(item: MediaItem(id: trilogy.id, name: "The Dark Knight Trilogy", kind: .boxSet)))
+        await page.load()
+
+        #expect(page.collectionItems.map(\.item.name) == ["Batman Begins", "The Dark Knight", "The Dark Knight Rises"])
+        #expect(page.collectionItemsTitle == "Movies in the Collection")
+        let information = try #require(page.columns.first)
+        #expect(information.facts.prefix(2).map(\.value) == ["3", "2005–2012"])
+    }
+
+    @Test func aCollectionHoldingShowsTooIsTitledForAll() async throws {
+        let marvel = MockJellyfinServer.Item(name: "Marvel", type: "BoxSet")
+        let mock = MockJellyfinServer(items: [
+            marvel,
+            released("Iron Man", in: marvel, year: 2008),
+            released("Loki", in: marvel, year: 2021, type: "Series"),
+        ])
+        let profile = try await signedIn(to: mock)
+
+        let page = profile.makeDetail(for: MediaCardViewModel(item: MediaItem(id: marvel.id, name: "Marvel", kind: .boxSet)))
+        await page.load()
+
+        #expect(page.collectionItems.map(\.item.name) == ["Iron Man", "Loki"])
+        #expect(page.collectionItemsTitle == "In the Collection")
+        #expect(page.columns.first?.facts.first?.label == "Titles")
+    }
+
+    @Test func anItemsPageAsksForNoCollection() async throws {
+        let arrival = MockJellyfinServer.Item(name: "Arrival")
+        let mock = MockJellyfinServer(items: [arrival])
+        let profile = try await signedIn(to: mock)
+
+        let page = profile.makeDetail(for: MediaCardViewModel(item: MediaItem(id: arrival.id, name: "Arrival", kind: .movie)))
+        await page.load()
+
+        #expect(page.collectionItems.isEmpty)
+        #expect(!mock.requests.contains { $0.url?.query?.contains("ParentId") == true })
+    }
+
     // MARK: Shows
 
     func episode(_ number: Int, of show: MockJellyfinServer.Item, watched: Int = 0, played: Bool = false, lastPlayed: TimeInterval? = nil) -> MockJellyfinServer.Item {

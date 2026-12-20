@@ -4,15 +4,23 @@ import SwiftUI
 /// What a page's top is titled by: "New Season" or "Recently Added" in a glass capsule, over the item's
 /// logo, else its title. An episode's own page is titled by the episode, under its show's name
 /// (`titlesEpisode`), as on the TV.
+///
+/// The logo covers as much of the window as any other logo here, whatever its shape (`LogoFit.details(on:)`,
+/// from the window's whole size, `pageSpace`; the owner's asks: "make sure all logos cover the same area
+/// on the screen", "the logo area should also be proportional to the available screen space"). It's laid
+/// out as big as it's drawn (`FittedLogoView`), so the capsule sits the same distance above
+/// whatever its shape (the owner's ask: "Badges in the banner seem to always be at the same height instead
+/// of maintaining the same distance to the logo so sometimes it lookes like they are super high"): fitted
+/// to the bottom of a box as big as any logo gets, a wide one left the box's room above it, under the
+/// capsule, as the TV's did once.
 struct DetailTitleView: View {
     let info: MediaDetailInfoViewModel
     let titlesEpisode: Bool
-    /// Where the logo sits in its box, and the text lines up: leading over the art on a wide window,
-    /// centered under it on an iPhone.
-    let alignment: HorizontalAlignment
+
+    @Environment(\.pageSpace) private var pageSpace
 
     var body: some View {
-        VStack(alignment: alignment, spacing: Metrics.eventSpacing) {
+        VStack(alignment: .leading, spacing: Metrics.eventSpacing) {
             if let event = info.event {
                 Text(event)
                     .font(.app(.caption).weight(.semibold))
@@ -26,7 +34,7 @@ struct DetailTitleView: View {
 
     @ViewBuilder private var title: some View {
         if titlesEpisode, let episode = info.episodeTitle {
-            VStack(alignment: alignment, spacing: Metrics.episodeTitleSpacing) {
+            VStack(alignment: .leading, spacing: Metrics.episodeTitleSpacing) {
                 Text(info.title)
                     .font(.app(.headline))
                     .foregroundStyle(.secondary)
@@ -34,17 +42,10 @@ struct DetailTitleView: View {
                     .font(.app(.largeTitle))
                     .bold()
             }
-            .multilineTextAlignment(textAlignment)
             .lineLimit(2)
         } else if let logoURL = info.logoURL {
-            RemoteImageView(url: logoURL, alignment: Alignment(horizontal: alignment, vertical: .bottom), priority: .high) { image in
-                image
-                    .resizable()
-                    .scaledToFit()
-            } placeholder: {
-                Color.clear
-            }
-            .frame(width: Metrics.logoSize.width, height: Metrics.logoSize.height)
+            let fit = logoFit
+            FittedLogoView(url: logoURL, fit: fit, maxSize: fit.maxSize, alignment: .bottomLeading, priority: .high)
             .accessibilityElement()
             .accessibilityLabel(info.title)
             .accessibilityAddTraits(.isHeader)
@@ -52,22 +53,29 @@ struct DetailTitleView: View {
             Text(info.title)
                 .font(.app(.largeTitle))
                 .bold()
-                .multilineTextAlignment(textAlignment)
                 .lineLimit(2)
                 .accessibilityAddTraits(.isHeader)
         }
     }
 
-    private var textAlignment: TextAlignment {
-        alignment == .center ? .center : .leading
+    /// As much of the window as the logos over every item's details, a share of its whole size; before
+    /// it's measured, of a middling window's.
+    private var logoFit: LogoFit {
+        let window = pageSpace.map { CGSize(width: $0.wholeWidth, height: $0.wholeHeight) } ?? Metrics.unmeasuredWindow
+        return LogoFit.details(on: window)
     }
 }
 
 extension DetailTitleView {
     struct Metrics {
-        /// The box a logo is fitted in, which it's fetched for too.
-        static let logoSize = CGSize(width: 340, height: 120)
-        static let eventSpacing: CGFloat = 10
+        /// The most a logo takes in the largest window it's laid out for, which it's fetched for: 815 by
+        /// 272 (from a box of 340 by 120 it was fitted in), so on a smaller screen it's drawn smaller.
+        static let logoSize = LogoFit.details(on: CGSize(width: 2560, height: 1440)).maxSize
+        /// A window's size before the page's is measured (mine): an iPad's on its side.
+        static let unmeasuredWindow = CGSize(width: 1180, height: 820)
+        /// Between the event's capsule and the logo or title: 12, from 10 (the owner's ask: "relax the
+        /// spacing on the backdrop and banner description blocks"; the amount mine).
+        static let eventSpacing: CGFloat = 12
         static let eventHorizontalPadding: CGFloat = 10
         static let eventVerticalPadding: CGFloat = 4
         static let episodeTitleSpacing: CGFloat = 2

@@ -166,14 +166,46 @@ public final class ImagePipeline: Sendable {
         }
     }
 
-    /// Decodes now, rather than when the image is first drawn on the main thread.
+    /// Decodes now, rather than when the image is first drawn on the main thread, and on iPhone, iPad
+    /// and Mac also sets it out as Core Animation draws it (`displayReady(_:)`).
     static func decode(_ data: Data) throws -> CGImage {
         let options = [kCGImageSourceShouldCacheImmediately: true] as CFDictionary
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
             let image = CGImageSourceCreateImageAtIndex(source, 0, options) else {
             throw LoadingError.undecodable
         }
+        #if os(iOS) || os(macOS)
+        return displayReady(image)
+        #else
         return image
+        #endif
+    }
+
+    /// `image` set out as Core Animation draws it, 8-bit BGRA with its alpha premultiplied, so drawing
+    /// it the first time copies it as it is. ImageIO sets a JPEG out as RGBX, which Core Animation
+    /// converted on the main thread as it was first drawn: 13 to 15 ms for a 4K backdrop in the iOS
+    /// simulator, against 0.6 ms redrawn here first (measured), so a collection's backdrop coming into
+    /// view held up Home's scrolling (the owner saw it freeze). Not on the TV, where it isn't measured.
+    static func displayReady(_ image: CGImage) -> CGImage {
+        let order = image.bitmapInfo.intersection(.byteOrderMask)
+        let isReady = image.bitsPerComponent == 8 && image.bitsPerPixel == 32 && order == .byteOrder32Little
+            && (image.alphaInfo == .premultipliedFirst || image.alphaInfo == .noneSkipFirst)
+        guard !isReady else { return image }
+        let space = image.colorSpace.flatMap { $0.model == .rgb ? $0 : nil } ?? CGColorSpace(name: CGColorSpace.sRGB)!
+        let hasAlpha = ![.none, .noneSkipFirst, .noneSkipLast].contains(image.alphaInfo)
+        let alpha: CGImageAlphaInfo = hasAlpha ? .premultipliedFirst : .noneSkipFirst
+        guard let context = CGContext(
+            data: nil,
+            width: image.width,
+            height: image.height,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: space,
+            bitmapInfo: alpha.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+        ) else { return image }
+        context.interpolationQuality = .none
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        return context.makeImage() ?? image
     }
 
     /// Decoded images take far more memory than their files: a 4K backdrop is about 33 MB.

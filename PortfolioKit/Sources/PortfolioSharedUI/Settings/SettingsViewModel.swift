@@ -142,6 +142,8 @@ public final class SettingsViewModel {
             Task { await loadGroupings(.playlists) }
         case .servers, .server:
             Task { await loadIcons() }
+        case .services, .seerr:
+            Task { await findSeerrThroughServer() }
         default:
             break
         }

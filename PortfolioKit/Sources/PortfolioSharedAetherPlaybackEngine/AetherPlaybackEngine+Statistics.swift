@@ -85,7 +85,7 @@ extension AetherPlaybackEngine {
     /// That a published value changed, whatever it is. Nonisolated, as a publisher calls it wherever it
     /// is: written as a closure here, it took the main actor's isolation, and a publisher handing its
     /// current value over as the async sequence first asked for it, off the main thread, trapped.
-    private nonisolated static func changed<Value>(_: Value) {}
+    nonisolated static func changed<Value>(_: Value) {}
 
     /// The statistics `readings` make after `previous`: the stream as the source open now says, and the
     /// rest as the engine's session does, with no picture for sound alone. While the session isn't ready,

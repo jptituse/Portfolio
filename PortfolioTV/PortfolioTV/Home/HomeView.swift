@@ -168,13 +168,14 @@ struct HomeView: View {
     /// session's server doesn't exist.
     private static let showsSampleRow = ProcessInfo.processInfo.environment["PORTFOLIO_SAMPLE_ROW"] != nil
 
-    /// The sample row, then, if UI tests ask for them, a sample ranking, drawn as the Top 10s are, and
-    /// a row of recommendations mixing sample movies with some beyond the server, for movies Seerr
-    /// suggests without a Seerr.
+    /// The sample row, then, if UI tests ask for them, a sample ranking, drawn as the Top 10s are, a
+    /// sample collection's row, and a row of recommendations mixing sample movies with some beyond the
+    /// server, for movies Seerr suggests without a Seerr.
     private static var sampleRows: [RelatedMediaGroup] {
         let environment = ProcessInfo.processInfo.environment
         return [.sample]
             + (environment["PORTFOLIO_SAMPLE_RANKED_ROW"] != nil ? [.sampleRanked] : [])
+            + (environment["PORTFOLIO_SAMPLE_COLLECTION_ROW"] != nil ? [.sampleCollection] : [])
             + (environment["PORTFOLIO_SAMPLE_REQUESTS"] != nil ? [.sampleWithSuggestions] : [])
     }
     #endif

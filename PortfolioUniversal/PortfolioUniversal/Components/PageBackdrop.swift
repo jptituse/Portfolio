@@ -8,9 +8,30 @@ extension View {
     /// (`visualEffect`). Pulled down past the page's top, it moves with the page. The art must start at
     /// the page's top: there, in a scroll view reaching under the toolbar, its top rests at the scroll
     /// view's (measured on a Mac), and it must come before what slides over it, which is drawn above it.
-    func staysInPlaceWhileScrolling() -> some View {
+    ///
+    /// With `growsWhenPulledDown`, for the art at the page's top, pulling the page down past its top grows
+    /// it about its bottom, which moves with the page, up to the scroll view's top, so the window's
+    /// background never shows above it as the page bounces back (the owner's ask: "the backdrop shouldn't
+    /// bounce because it exposes the window background"). Only for what rests at the page's top: what
+    /// rests below it would grow at rest.
+    func staysInPlaceWhileScrolling(growsWhenPulledDown: Bool = false) -> some View {
         visualEffect { content, proxy in
-            content.offset(y: max(0, -proxy.frame(in: .scrollView(axis: .vertical)).minY))
+            let top = proxy.frame(in: .scrollView(axis: .vertical)).minY
+            let height = proxy.size.height
+            let growth = growsWhenPulledDown && top > 0 && height > 0 ? (height + top) / height : 1
+            return content
+                .offset(y: max(0, -top))
+                .scaleEffect(growth, anchor: .bottom)
+        }
+    }
+
+    /// Keeps what's drawn at the scroll view's top, wherever it is on the page, as the page scrolls either
+    /// way: offset by as far as its top is from the scroll view's, on every frame, without building
+    /// anything again (`visualEffect`). What clips it shows it only as it passes, as a collection's
+    /// section on Home shows its backdrop.
+    func staysAtScrollViewTop(isEnabled: Bool = true) -> some View {
+        visualEffect { content, proxy in
+            content.offset(y: isEnabled ? -proxy.frame(in: .scrollView(axis: .vertical)).minY : 0)
         }
     }
 
@@ -34,6 +55,13 @@ extension View {
 /// only the page's background over it, never the material itself, which masked, or faded, has nothing
 /// behind it to blur and shows opaque (seen on a Mac).
 ///
+/// **It stops once its top reaches the top of the scroll view** (`staysInPlaceWhileScrolling()`, the
+/// owner's ask: "let's not make it possible to scroll until the background is the material. Instead you
+/// should scroll until the top is the transparent blur and the bottom is the dark material"), and what
+/// follows scrolls on over it: from then on the screen's top is the art blurred and its bottom the page's
+/// background, however far the page goes. Scrolled with what follows, its fade went up off the screen,
+/// leaving the page's background alone.
+///
 /// The page's background comes in late and gently (`backgroundStops`), so the art's colors come through
 /// the blur for longer (the owner's ask: "make the blur a bit less dense so more of the color comes
 /// through"; the amounts mine). It reaches across the window, into the safe areas at its sides, as the
@@ -52,10 +80,18 @@ struct FrostedPageBackground: View {
                             LinearGradient(stops: Metrics.backgroundStops, startPoint: .top, endPoint: .bottom)
                         }
                 }
-                .frame(height: max(fadeLength * Metrics.fadeScale, Metrics.minimumFadeLength))
+                // Never longer than the scroll view is tall, so once it stops, the screen's bottom is the
+                // page's background: on an iPhone on its side, the art 460 points tall, its 575-point fade
+                // ended below the screen.
+                .containerRelativeFrame(.vertical) { length, _ in
+                    min(max(fadeLength * Metrics.fadeScale, Metrics.minimumFadeLength), length)
+                }
             Rectangle()
                 .fill(.background)
         }
+        // Offset by as far as its top has gone above the scroll view's, which takes its background down with
+        // it: what that leaves above it has scrolled off the screen.
+        .staysInPlaceWhileScrolling()
         .ignoresSafeArea(.container, edges: .horizontal)
         .allowsHitTesting(false)
         .accessibilityHidden(true)

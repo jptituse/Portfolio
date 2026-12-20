@@ -46,25 +46,39 @@ extension MovieRequests {
     /// aren't out. One whose details can't be found out is left out this time, and asked again next time.
     /// While the profile hides adult content, TMDb's keywords for each are asked along with them
     /// (`checkKeywords(of:)`), and one they mark adult content is left out too, as is one whose words are.
+    ///
+    /// Where the profile's server checks titles (`checksTitlesOnServer()`), it's asked instead, about each
+    /// batch's keywords and releases in one ask (`checkOnServer(_:)`).
     func released(_ movies: [MediaItem], limit: Int = .max, now: Date = .now) async -> [MediaItem] {
         var candidates = movies.filter { !hidesWithoutAsking($0) && Self.releaseCheck(premiering: $0.premiereDate, now: now) != .notOut }[...]
         var kept: [MediaItem] = []
+        let checksOnServer = await checksTitlesOnServer()
         while kept.count < limit, !candidates.isEmpty, !Task.isCancelled {
             let batch = candidates.prefix(limit - kept.count)
             candidates = candidates.dropFirst(batch.count)
-            async let keywordsChecked: Void = checkKeywords(of: Array(batch))
             let recent = batch.filter { Self.releaseCheck(premiering: $0.premiereDate, now: now) == .recent }
-            let outAtHome = await withTaskGroup(of: (MediaItem.ID, Bool).self) { group in
-                for movie in recent {
-                    group.addTask { await (movie.id, self.isOutAtHome(movie, now: now)) }
+            let outAtHome: Set<MediaItem.ID>
+            if checksOnServer {
+                let recentIDs = Set(recent.map(\.id))
+                await checkOnServer(batch.filter { (hidesAdultContent && !WeightedRating.isTrusted($0)) || recentIDs.contains($0.id) })
+                outAtHome = Set(recent.filter { movie in
+                    guard case let released?? = serverHomeReleases[movie.id] else { return false }
+                    return released <= now
+                }.map(\.id))
+            } else {
+                async let keywordsChecked: Void = checkKeywords(of: Array(batch))
+                outAtHome = await withTaskGroup(of: (MediaItem.ID, Bool).self) { group in
+                    for movie in recent {
+                        group.addTask { await (movie.id, self.isOutAtHome(movie, now: now)) }
+                    }
+                    var out = Set<MediaItem.ID>()
+                    for await (id, isOut) in group where isOut {
+                        out.insert(id)
+                    }
+                    return out
                 }
-                var out = Set<MediaItem.ID>()
-                for await (id, isOut) in group where isOut {
-                    out.insert(id)
-                }
-                return out
+                await keywordsChecked
             }
-            await keywordsChecked
             kept += batch.filter { movie in
                 !hides(movie) && (Self.releaseCheck(premiering: movie.premiereDate, now: now) == .out || outAtHome.contains(movie.id))
             }

@@ -31,6 +31,9 @@ struct MediaBrowsingView<Header: View>: View {
     /// Goes up each time focus comes down into the first row from the header, which scrolls the row up
     /// to `firstRowTop`: a request each time, as `scrollToTopRequests`.
     @State private var firstRowRequests = 0
+    /// Asks the page to scroll a collection's row to fill the screen, as focus comes into it: a request
+    /// each time, as `firstRowRequests`.
+    @State private var collectionRowRequest = CollectionRowRequest()
     /// The row focus is in, or was in last.
     @State private var focusedRow = 0
     @Environment(\.displayScale) private var displayScale
@@ -146,7 +149,13 @@ struct MediaBrowsingView<Header: View>: View {
         .onChange(of: focus) { oldValue, newValue in
             // Down from the header into the first row, the page scrolls on, past where tvOS's own focus
             // scroll stops, until the row is at `firstRowTop`; up from the next row, it stops there too.
-            if firstRowTop != nil, viewModel.scrollsToFirstRow(from: oldValue, to: newValue) { firstRowRequests += 1 }
+            let scrollsToFirstRow = firstRowTop != nil && viewModel.scrollsToFirstRow(from: oldValue, to: newValue)
+            // Into a collection's row, the page scrolls on until its section fills the screen.
+            if let row = viewModel.collectionRowEntered(from: oldValue, to: newValue) {
+                collectionRowRequest = CollectionRowRequest(row: row, number: collectionRowRequest.number + 1)
+            } else if scrollsToFirstRow {
+                firstRowRequests += 1
+            }
             viewModel.focusMoved(to: newValue)
             // The backdrop follows the card focus is on, once it rests there: its art, which it has
             // loaded to grow into.
@@ -206,6 +215,11 @@ struct MediaBrowsingView<Header: View>: View {
                 .onChange(of: firstRowRequests) {
                     withAnimation(Metrics.scrollToFirstRow) { scroller.scrollTo(Metrics.firstRowID, anchor: .top) }
                 }
+                // As tall as the screen, a collection's section fills it centered, whatever the safe area.
+                .onChange(of: collectionRowRequest) { _, request in
+                    guard let row = request.row else { return }
+                    withAnimation(Metrics.scrollToFirstRow) { scroller.scrollTo(Metrics.rowID(row), anchor: .center) }
+                }
         }
     }
 
@@ -228,6 +242,7 @@ struct MediaBrowsingView<Header: View>: View {
                         drawsPosters: drawsPosters(inRow: index)
                     )
                     .equatable()
+                    .id(Metrics.rowID(group.id))
                     // Coming back from the next row, or from above, lands on the poster focus left.
                     .defaultFocus($focus, viewModel.posterToComeBack(to: group), priority: .userInitiated)
                     .opacity(showsRows ? 1 : 0)
@@ -257,6 +272,12 @@ struct MediaBrowsingView<Header: View>: View {
 }
 
 extension MediaBrowsingView {
+    /// A request to scroll a collection's row to fill the screen.
+    struct CollectionRowRequest: Equatable {
+        var row: RelatedMediaGroup.ID?
+        var number = 0
+    }
+
     struct Metrics {
         static var rowSpacing: CGFloat { 56 }
         static var verticalPadding: CGFloat { 40 }
@@ -267,6 +288,7 @@ extension MediaBrowsingView {
         static var scrollToFirstRow: Animation { .smooth(duration: 0.5) }
         static var topID: String { "browsing.top" }
         static var firstRowID: String { "browsing.firstRow" }
+        static func rowID(_ row: RelatedMediaGroup.ID) -> String { "browsing.row.\(row)" }
         /// How many rows each side of the one focus is in have posters that lift with focus.
         static var liftingRowReach: Int { 1 }
         /// How many rows each side of the one focus is in draw their posters.
