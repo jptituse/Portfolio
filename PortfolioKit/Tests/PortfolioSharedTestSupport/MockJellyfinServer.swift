@@ -19,6 +19,9 @@ public final class MockJellyfinServer: Sendable {
         /// The languages it prefers to play audio and subtitles in, by ISO 639-2 code.
         public var audioLanguage: String?
         public var subtitleLanguage: String?
+        /// Whether it may have the server find and download subtitles (`Policy.EnableSubtitleManagement`),
+        /// which Jellyfin's dashboard leaves off unless an admin turns it on.
+        public var managesSubtitles = false
         public var id = UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
 
         public init(name: String, password: String, isHidden: Bool = false, imageTag: String? = nil) {
@@ -322,8 +325,10 @@ public final class MockJellyfinServer: Sendable {
         public var isExternal: Bool
         /// Subtitles drawn as text, rather than pictures.
         public var isText: Bool
+        /// Where a file of its own is, on the server.
+        public var path: String?
 
-        public init(index: Int, kind: Kind, title: String, language: String? = nil, codec: String, isDefault: Bool = false, isExternal: Bool = false, isText: Bool = true) {
+        public init(index: Int, kind: Kind, title: String, language: String? = nil, codec: String, isDefault: Bool = false, isExternal: Bool = false, isText: Bool = true, path: String? = nil) {
             self.index = index
             self.kind = kind
             self.title = title
@@ -332,13 +337,14 @@ public final class MockJellyfinServer: Sendable {
             self.isDefault = isDefault
             self.isExternal = isExternal
             self.isText = isText
+            self.path = path
         }
 
         /// A film's streams: subtitles in files of their own (as text, and as pictures), then the file's
         /// own video, two audio tracks and two subtitle tracks (as text, and as pictures).
         public static let samples = [
-            Stream(index: 0, kind: .subtitle, title: "English - SDH - SRT - External", language: "eng", codec: "srt", isExternal: true),
-            Stream(index: 1, kind: .subtitle, title: "French - PGSSUB - External", language: "fre", codec: "PGSSUB", isExternal: true, isText: false),
+            Stream(index: 0, kind: .subtitle, title: "English - SDH - SRT - External", language: "eng", codec: "srt", isExternal: true, path: "/media/Film/Film.eng.sdh.srt"),
+            Stream(index: 1, kind: .subtitle, title: "French - PGSSUB - External", language: "fre", codec: "PGSSUB", isExternal: true, isText: false, path: "/media/Film/Film.fre.sup"),
             Stream(index: 2, kind: .video, title: "4K HEVC Dolby Vision", codec: "hevc"),
             Stream(index: 3, kind: .audio, title: "English - Dolby Digital+ - 5.1 - Default", language: "eng", codec: "eac3", isDefault: true),
             Stream(index: 4, kind: .audio, title: "Spanish - AAC - Stereo", language: "spa", codec: "aac"),
@@ -418,6 +424,8 @@ public final class MockJellyfinServer: Sendable {
     private let trailerPreparations = Mutex<[String]>([])
     private let titleCheckAsks = Mutex<[[PortfolioPlugin.CheckedTitle]]>([])
     private let itemStore: Mutex<[Item]>
+    /// What the server's subtitle providers find, and what's been downloaded (`MockJellyfinServer+Subtitles.swift`).
+    let subtitleStore = Mutex(SubtitleStore())
     /// Names and picture tags accounts were given, by account ID: a removed picture's tag is nil.
     private let renamed = Mutex<[String: String]>([:])
     private let pictures = Mutex<[String: String?]>([:])
@@ -764,9 +772,15 @@ public final class MockJellyfinServer: Sendable {
                 stoppedSessions.withLock { $0.append(session) }
             }
             return Response(status: 204)
+        case ("GET", "/Libraries/AvailableOptions"):
+            guard account(for: request) != nil else { return Response(status: 401) }
+            return Response(status: 200, json: availableOptionsJSON())
+        case (let method, let path) where path.hasPrefix("/Items/") && path.contains("/RemoteSearch/Subtitles/"):
+            return remoteSubtitlesResponse(method, path, request)
         case ("GET", let path) where path.hasPrefix("/Items/") && path.split(separator: "/").count == 2:
             guard account(for: request) != nil else { return Response(status: 401) }
             let id = path.split(separator: "/")[1]
+            listDownloadedSubtitles(of: String(id))
             // A person is an item of their own too.
             if let person = items.lazy.flatMap(\.people).first(where: { $0.id == id }) { return Response(status: 200, json: personJSON(person)) }
             guard let item = items.first(where: { $0.id == id }) else { return Response(status: 404) }
@@ -898,6 +912,7 @@ public final class MockJellyfinServer: Sendable {
                 "IsDefault": stream.isDefault, "IsExternal": stream.isExternal, "IsForced": false,
             ]
             json["Language"] = stream.language
+            json["Path"] = stream.path
             guard stream.kind == .subtitle else { return json }
             json["IsTextSubtitleStream"] = stream.isText
             if directPlay && !stream.isExternal {
@@ -1194,6 +1209,7 @@ public final class MockJellyfinServer: Sendable {
                     "IsDefault": stream.isDefault, "IsExternal": stream.isExternal,
                 ]
                 json["Language"] = stream.language
+                json["Path"] = stream.path
                 if stream.kind == .subtitle { json["IsTextSubtitleStream"] = stream.isText }
                 return json
             },
@@ -1318,6 +1334,11 @@ public final class MockJellyfinServer: Sendable {
         configuration["AudioLanguagePreference"] = account.audioLanguage
         configuration["SubtitleLanguagePreference"] = account.subtitleLanguage
         json["Configuration"] = configuration
+        json["Policy"] = [
+            "EnableSubtitleManagement": account.managesSubtitles,
+            "AuthenticationProviderId": "Jellyfin.Server.Implementations.Users.DefaultAuthenticationProvider",
+            "PasswordResetProviderId": "Jellyfin.Server.Implementations.Users.DefaultPasswordResetProvider",
+        ] as [String: Any]
         return json
     }
 
@@ -1333,7 +1354,7 @@ public final class MockJellyfinServer: Sendable {
     }
 
     /// The account behind the request's access token, if the server still accepts it.
-    private func account(for request: URLRequest) -> Account? {
+    func account(for request: URLRequest) -> Account? {
         guard let token = token(in: request) else { return nil }
         return sessions.withLock { $0[token] }
     }

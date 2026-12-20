@@ -11,6 +11,8 @@ extension EnvironmentValues {
     @Entry var profilePreferences: ProfilePreferences?
     /// Marks an item watched or not on the open profile's server.
     @Entry var markWatched = MarkWatchedAction()
+    /// Finds subtitles for what's on the open profile's server, or reports them through Seerr (#75).
+    @Entry var subtitleFinding: SubtitleFinding?
 }
 
 /// Marks an item watched or not on the open profile's server (#84), showing it everywhere at once. It's

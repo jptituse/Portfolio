@@ -72,6 +72,12 @@ public final class PlayerViewModel: Identifiable {
     @ObservationIgnored private var hidingControls: Task<Void, Never>?
     /// What the info panel shows of what's playing, if the player has it.
     public let info: PlayerInfoViewModel?
+    /// Finding subtitles for what's playing on its server, or reporting them through Seerr, from
+    /// Subtitles › Language, where the profile may (#75): nil for what neither could be for.
+    public let subtitleSearch: SubtitleSearchViewModel?
+    /// Whether Find Subtitles shows as a sheet of its own, as it does on an iPhone, iPad or Mac, whose
+    /// menus can't fill in as the server answers.
+    public private(set) var showsSubtitleSearch = false
     /// Whether the info panel is open, over the controls, which have gone. It closes by itself after
     /// `infoTimeout` without a press, playing or paused.
     public private(set) var showsInfo = false
@@ -242,6 +248,7 @@ public final class PlayerViewModel: Identifiable {
     ///   - segments: finds the parts of what a source plays that its server has marked, such as its
     ///     intro, to skip as `playbackDefaults` says, once it plays.
     ///   - upNext: how it moves on to the next episode as this one ends, for an episode.
+    ///   - subtitleSearch: finding subtitles for it, which play once the server lists them.
     init(
         title: String,
         subtitle: String? = nil,
@@ -266,10 +273,12 @@ public final class PlayerViewModel: Identifiable {
         infoTimeout: Duration = PlayerViewModel.infoTimeout,
         skipButtonTimeout: Duration = PlayerViewModel.skipButtonTimeout,
         segments: ((PlaybackSource) async -> [MediaSegment])? = nil,
-        upNext: UpNext? = nil
+        upNext: UpNext? = nil,
+        subtitleSearch: SubtitleSearchViewModel? = nil
     ) {
         upNextSource = upNext
         self.info = info
+        self.subtitleSearch = subtitleSearch
         self.infoTimeout = infoTimeout
         self.skipButtonTimeout = skipButtonTimeout
         self.findSegments = segments
@@ -304,6 +313,7 @@ public final class PlayerViewModel: Identifiable {
         engine?.setReducesLoudSounds(reducesLoudSounds)
         engine?.volume = volume
         if let engine { info?.follow(engine) }
+        subtitleSearch?.onAdded = { [weak self] in self?.subtitlesAdded($0) }
     }
 
     /// Where it remembers whether to reduce loud sounds.
@@ -442,6 +452,10 @@ public final class PlayerViewModel: Identifiable {
                 upNextCursor = position
                 findNextEpisode()
                 info?.load()
+                if let subtitleSearch {
+                    subtitleSearch.versionID = found.versionID
+                    Task { await subtitleSearch.prepare() }
+                }
                 if let findTrickplay {
                     trickplay = await findTrickplay(found)
                     showPreview()
@@ -1630,8 +1644,9 @@ public final class PlayerViewModel: Identifiable {
     /// Asks for a stream like the one playing, but at `quality` and as `change` says, then plays it from
     /// where playback has got to, paused if it was, and has the server stop making the one it left. A
     /// newer change takes the place of one still on its way. If the server can't send it, the stream
-    /// playing plays on, and if it's the file playing already, that plays on without opening it again.
-    private func changeStream(to quality: PlaybackQuality? = nil, _ change: (inout PlaybackRequest) -> Void) {
+    /// playing plays on, and if it's the file playing already, that plays on without opening it again,
+    /// unless it `reopensSameFile`, as for subtitles the server has just added beside it.
+    private func changeStream(to quality: PlaybackQuality? = nil, reopensSameFile: Bool = false, _ change: (inout PlaybackRequest) -> Void) {
         guard let playing, let engine else { return }
         let quality = quality ?? self.quality
         var request = PlaybackRequest(
@@ -1652,7 +1667,7 @@ public final class PlayerViewModel: Identifiable {
                 await stopTranscoding?(next)
                 return
             }
-            if next.isSameFile(as: playing) {
+            if next.isSameFile(as: playing), !reopensSameFile {
                 self.quality = quality
                 return
             }
@@ -1675,6 +1690,27 @@ public final class PlayerViewModel: Identifiable {
             sendProgress()
             await stopTranscoding?(playing)
         }
+    }
+
+    /// Plays subtitles the server has just downloaded beside the version playing, from where playback
+    /// is: the server numbers its streams anew with them (files beside the media first), so the stream's
+    /// asked for again, on the audio track playing as it's numbered now, and the file opened again with
+    /// them, paused if it was.
+    private func subtitlesAdded(_ added: SubtitleSearchViewModel.Added) {
+        guard !isClosed, let playing, added.versionID == nil || added.versionID == playing.versionID else { return }
+        let audio = playing.audioTrack.flatMap { added.after.index(of: $0, in: added.before) }
+        lastSubtitleTrack = added.stream.index
+        heldPictureTrack = nil
+        changeStream(reopensSameFile: true) { request in
+            request.audioTrack = audio
+            request.subtitles = .track(added.stream.index)
+        }
+    }
+
+    /// Shows Find Subtitles as a sheet of its own, or closes it.
+    public func showSubtitleSearch(_ shows: Bool) {
+        wasPressed = true
+        showsSubtitleSearch = shows && subtitleSearch?.isOffered == true
     }
 
     /// Narrows the audio's range, or stops, and remembers it for the next player.
@@ -1766,6 +1802,8 @@ public final class PlayerViewModel: Identifiable {
     public func choose(_ item: PlayerMenu.Item) {
         switch item.kind {
         case .submenu(let submenu):
+            // Such as a search starting.
+            item.action()
             openMenuIDs.append(submenu.id)
             menuFocus = submenu.firstFocus(asSubmenu: true)
         case .toggle:
@@ -1776,6 +1814,17 @@ public final class PlayerViewModel: Identifiable {
         case .button:
             // The player's menus have none.
             item.action()
+        }
+    }
+
+    /// A choice made in one of the system's menus, as on an iPhone, iPad or Mac, which open submenus
+    /// themselves: a search opens its sheet (`showsSubtitleSearch`), and anything else is as `choose(_:)`
+    /// has it.
+    public func chooseFromSystemMenu(_ item: PlayerMenu.Item) {
+        if item.isSearch {
+            showSubtitleSearch(true)
+        } else {
+            choose(item)
         }
     }
 
@@ -1798,18 +1847,33 @@ public final class PlayerViewModel: Identifiable {
         if openMenuRoot != openMenuIDs.first { openMenuRoot = openMenuIDs.first }
     }
 
-    /// On or Off, and which under Language, and how they look under Style: Original, then the system's
-    /// caption styles. Nil without any.
+    /// On or Off, and which under Language, with Find Subtitles… or Report Subtitles… where the profile
+    /// may, and how they look under Style: Original, then the system's caption styles. Without any, Find
+    /// Subtitles… alone, else nil.
     private var subtitlesMenu: PlayerMenu? {
-        guard !subtitleTracks.isEmpty else { return nil }
+        let search = subtitleSearch.flatMap { search in
+            search.menu(inPlayer: true).map { menu in
+                PlayerMenu.Item(id: "find", title: "\(menu.title)…", kind: .submenu(menu), isSearch: true) { [weak self] in
+                    self?.wasPressed = true
+                }
+            }
+        }
+        guard !subtitleTracks.isEmpty else {
+            guard let search else { return nil }
+            return PlayerMenu(id: "subtitles", title: "Subtitles", sections: [
+                PlayerMenu.Section(id: "find", header: "Subtitles", items: [search]),
+            ])
+        }
         let styles = captionStyleOptions
-        let language = PlayerMenu(id: "subtitles.language", title: "Language", sections: [
+        var languageSections = [
             PlayerMenu.Section(id: "tracks", header: "Language", items: subtitleTracks.map { track in
                 PlayerMenu.Item(id: "\(track.id)", title: track.title, kind: .choice(isChosen: track.id == subtitleTrack)) { [weak self] in
                     self?.selectSubtitleTrack(track.id)
                 }
             }),
-        ])
+        ]
+        if let search { languageSections.append(PlayerMenu.Section(id: "find", header: nil, items: [search])) }
+        let language = PlayerMenu(id: "subtitles.language", title: "Language", sections: languageSections)
         let style = PlayerMenu(id: "subtitles.style", title: "Style", sections: [
             PlayerMenu.Section(id: "styles", header: "Style", items: [
                 PlayerMenu.Item(id: Self.originalStyleID, title: "Original", kind: .choice(isChosen: showsOriginalSubtitles), captionStyle: .original) { [weak self] in

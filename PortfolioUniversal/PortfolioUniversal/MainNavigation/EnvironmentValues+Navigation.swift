@@ -19,6 +19,8 @@ extension EnvironmentValues {
     @Entry var makeRequest = MakeRequestAction()
     /// The profile's server's name, which Request names ("Request for Living Room").
     @Entry var requestsServerName = ""
+    /// Finds subtitles for what's on the profile's server, or reports them through Seerr (#75).
+    @Entry var subtitleFinding: SubtitleFinding?
 }
 
 /// Opens pages in the section showing (`MainNavigationViewModel.open`).
@@ -128,6 +130,7 @@ extension View {
         .environment(\.prepareDetails, PrepareDetailsAction { profile.prepareDetails(for: $0) })
         .environment(\.makeRequest, MakeRequestAction { profile.makeMovieRequest(for: $0) })
         .environment(\.requestsServerName, profile.serverName)
+        .environment(\.subtitleFinding, profile.subtitles)
         .environment(\.trailerPreviews, profile.trailers)
         .environment(\.hidesSpoilers, profile.preferences?.hidesSpoilers ?? false)
         .environment(\.profilePreferences, profile.preferences)

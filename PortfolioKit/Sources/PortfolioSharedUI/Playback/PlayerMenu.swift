@@ -42,6 +42,11 @@ public struct PlayerMenu: Identifiable {
         /// Whether it can be chosen and take focus: a season of a show asked for already can't, nor
         /// Request with no season chosen.
         public let isEnabled: Bool
+        /// A search, such as Find Subtitles: a submenu like any other on a TV, which opens in its menu's
+        /// place, but a sheet of its own where one suits it better, on an iPhone, iPad or Mac
+        /// (`PlayerViewModel.subtitleSearch`).
+        public let isSearch: Bool
+        /// What choosing it does. A submenu's runs as it opens, such as a search starting.
         let action: @MainActor () -> Void
 
         init(
@@ -51,6 +56,7 @@ public struct PlayerMenu: Identifiable {
             kind: Kind,
             captionStyle: CaptionStyle? = nil,
             isEnabled: Bool = true,
+            isSearch: Bool = false,
             action: @escaping @MainActor () -> Void = {}
         ) {
             self.id = id
@@ -59,6 +65,7 @@ public struct PlayerMenu: Identifiable {
             self.kind = kind
             self.captionStyle = captionStyle
             self.isEnabled = isEnabled
+            self.isSearch = isSearch
             self.action = action
         }
 

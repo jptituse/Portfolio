@@ -179,6 +179,7 @@ struct MainNavigationView: View {
         .environment(\.prepareDetails, PrepareDetailsAction(currentProfile))
         .environment(\.profilePreferences, currentProfile.preferences)
         .environment(\.markWatched, MarkWatchedAction(currentProfile))
+        .environment(\.subtitleFinding, currentProfile.subtitles)
         .environment(\.trailerPreviews, currentProfile.trailers)
         // No trailer plays under the player, nor while the app is away, and the trailers' engine is let go
         // of meanwhile.

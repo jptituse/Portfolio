@@ -4,12 +4,17 @@ public struct Language: Hashable, Sendable, Identifiable {
     public let code: String
     /// Its name, such as "English".
     public let name: String
+    /// Its ISO 639-1 code, such as "en", where it has one and the server says: to find the device's own
+    /// language among the server's, which names some by ISO 639-2's older codes ("fre", where the system
+    /// says "fra").
+    public let twoLetterCode: String?
 
     public var id: String { code }
 
-    public init(code: String, name: String) {
+    public init(code: String, name: String, twoLetterCode: String? = nil) {
         self.code = code
         self.name = name
+        self.twoLetterCode = twoLetterCode
     }
 }
 

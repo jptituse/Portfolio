@@ -19,7 +19,7 @@ extension JellyfinServerClient {
                     seen.insert(code).inserted else {
                     return nil
                 }
-                return Language(code: code, name: name)
+                return Language(code: code, name: name, twoLetterCode: culture.twoLetterISOLanguageName.flatMap { $0.isEmpty ? nil : $0 })
             }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }

@@ -25,11 +25,11 @@ struct PlayerMenusView: View {
                 Button(menu.title, systemImage: Self.symbol(for: menu.id)) {}
                     .hidden()
                     .overlay {
-                        PlayerMenuButton(menu: menu, symbol: Self.symbol(for: menu.id), choose: player.choose(_:), isOpen: controls.menuOpened(_:))
+                        PlayerMenuButton(menu: menu, symbol: Self.symbol(for: menu.id), choose: player.chooseFromSystemMenu(_:), isOpen: controls.menuOpened(_:))
                     }
                 #else
                 Menu {
-                    PlayerMenuContentView(menu: menu, choose: player.choose(_:))
+                    PlayerMenuContentView(menu: menu, choose: player.chooseFromSystemMenu(_:))
                 } label: {
                     Label(menu.title, systemImage: Self.symbol(for: menu.id))
                 }

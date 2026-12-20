@@ -212,6 +212,8 @@ public final class MockSeerrServer: Sendable {
     let showStore = Mutex<[Show]>([])
     /// TMDb's collections: see `MockSeerrServer+Collections.swift`.
     let collectionStore = Mutex<[Collection]>([])
+    /// The issues reported (`MockSeerrServer+Issues.swift`).
+    let issueStore = Mutex<[MockSeerrServer.Issue]>([])
     /// Sessions Seerr keeps, by cookie: whose each is.
     private let sessions = Mutex<[String: String]>([:])
     /// CSRF tokens handed out, by the secret behind each.
@@ -459,6 +461,8 @@ public final class MockSeerrServer: Sendable {
             return decide(parts[1], parts[2], by: user)
         case ("PUT", "request", 2):
             return editRequest(parts[1], request, by: user)
+        case ("POST", "issue", 1):
+            return reportIssue(request, by: user)
         case ("GET", "tv", 2):
             return showDetails(parts[1])
         case ("GET", "tv", 3) where ["recommendations", "similar"].contains(parts[2]):
@@ -609,7 +613,7 @@ public final class MockSeerrServer: Sendable {
     /// loads the record (empty while nothing is), and its requests where they're given, as on its details.
     private func mediaInfoJSON(_ movie: Movie, requests: [MovieRequest]? = nil) -> [String: Any] {
         var json: [String: Any] = [
-            "id": movie.id,
+            "id": Self.recordID(ofMovie: movie.id),
             "tmdbId": movie.id,
             "status": movie.mediaStatus ?? 1,
             "status4k": movie.mediaStatus4k ?? 1,

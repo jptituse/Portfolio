@@ -19,6 +19,8 @@ public struct SeerrPermissions: OptionSet, Hashable, Sendable {
     public static let requestAdvanced = SeerrPermissions(rawValue: 8192)
     public static let requestMovie = SeerrPermissions(rawValue: 262_144)
     public static let requestTV = SeerrPermissions(rawValue: 524_288)
+    public static let manageIssues = SeerrPermissions(rawValue: 1_048_576)
+    public static let createIssues = SeerrPermissions(rawValue: 4_194_304)
 
     /// Whether they have any of `permissions`, or are an admin, as Seerr's `hasPermission` checks a list
     /// with `type: 'or'`.
@@ -41,6 +43,12 @@ public struct SeerrPermissions: OptionSet, Hashable, Sendable {
     /// Whether they may ask for shows at all: with Request or Request Series (`MediaRequest.request`).
     public var canRequestShows: Bool {
         hasAny(of: [.request, .requestTV])
+    }
+
+    /// Whether they may report a problem with a title, such as its subtitles, as an issue: with Create
+    /// Issues or Manage Issues (`POST /issue`'s `isAuthenticated`, `type: 'or'`).
+    public var canReportIssues: Bool {
+        hasAny(of: [.createIssues, .manageIssues])
     }
 
     /// Whether Seerr takes the server, quality profile and root folder they choose for a request, and a

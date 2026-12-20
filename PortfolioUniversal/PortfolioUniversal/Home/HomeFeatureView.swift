@@ -207,7 +207,7 @@ struct HomeFeatureView: View {
     /// An item page's details and actions. The art opens the page.
     private func details(showsOverview: Bool) -> some View {
         DetailSummaryView(card: card, isCompact: !isWide, showsOverview: showsOverview, showsCredits: false) {
-            DetailActionsView(card: card)
+            DetailActionsView(card: card, offersSubtitles: false)
         }
     }
 

@@ -5,8 +5,9 @@ import SwiftUI
 /// An item's actions at the top of its page, as the TV's full-screen card has them: Play, or where the
 /// user left off, how far along they are and the time left (`PlayLabelView`), then, as round glass
 /// buttons, Start from the Beginning while there's somewhere to resume from, Mark as Watched or
-/// Unwatched, the profile's own rating and Add to My Watchlist. As they come into use, they ask where the
-/// item plays from, so Play starts sooner.
+/// Unwatched, the profile's own rating, on its page where the profile may, Find Subtitles or Report
+/// Subtitles (#75), which opens its sheet (`FindSubtitlesView`), and Add to My Watchlist. As they come
+/// into use, they ask where the item plays from, so Play starts sooner.
 ///
 /// Play is glass in the accent color, as Home's featured item's is (the owner's ask: "make the buttons in
 /// the detail and home hero banner the same", liking the banner's: "a different shade of pink … and
@@ -31,11 +32,18 @@ import SwiftUI
 /// app"): its art opens the page.
 struct DetailActionsView: View {
     let card: MediaCardViewModel
+    /// Whether to offer finding its subtitles: on its page, not Home's featured item, as on the TV.
+    var offersSubtitles = true
+
+    /// Finding its subtitles, once the profile may.
+    @State private var subtitleSearch: SubtitleSearchViewModel?
+    @State private var showsSubtitles = false
 
     @Environment(\.playItem) private var play
     @Environment(\.markWatched) private var markWatched
     @Environment(\.preparePlayback) private var preparePlayback
     @Environment(\.profilePreferences) private var preferences
+    @Environment(\.subtitleFinding) private var subtitleFinding
 
     var body: some View {
         let actions = roundActions
@@ -49,6 +57,18 @@ struct DetailActionsView: View {
         }
         .controlSize(.actions)
         .onAppear { preparePlayback(card.item) }
+        // Offered once the profile may, which is asked once and kept.
+        .task(id: card.item.id) {
+            guard offersSubtitles, let search = subtitleFinding?.makeSearch(for: card.item) else { return }
+            await search.prepare()
+            guard !Task.isCancelled else { return }
+            subtitleSearch = search.isOffered ? search : nil
+        }
+        .sheet(isPresented: $showsSubtitles) {
+            if let subtitleSearch {
+                FindSubtitlesView(search: subtitleSearch)
+            }
+        }
     }
 
     /// Play, then `actions` as round buttons, the last `folded` of them in More.
@@ -88,6 +108,7 @@ struct DetailActionsView: View {
         if card.canResume { actions.append(.startOver) }
         if card.canMarkWatched { actions.append(.watched) }
         if preferences != nil { actions.append(.rating) }
+        if subtitleSearch != nil { actions.append(.subtitles) }
         actions.append(.watchlist)
         return actions
     }
@@ -104,6 +125,11 @@ struct DetailActionsView: View {
                 MediaDetailRatingView(viewModel: MediaDetailRatingViewModel(item: card.item, preferences: preferences))
                     .menuStyle(.button)
             }
+        case .subtitles:
+            let title = subtitleSearch?.title ?? ""
+            Button(title, systemImage: "captions.bubble") { showsSubtitles = true }
+                .help(title)
+                .accessibilityIdentifier("detail.subtitles")
         case .watchlist:
             // FIXME: Add the item to the user's "My Watchlist" playlist, and show it's there (#39).
             Button("Add to My Watchlist", systemImage: "plus") {}
@@ -125,6 +151,8 @@ struct DetailActionsView: View {
                     if let preferences {
                         MediaDetailRatingMenu(viewModel: MediaDetailRatingViewModel(item: card.item, preferences: preferences))
                     }
+                case .subtitles:
+                    Button(subtitleSearch?.title ?? "", systemImage: "captions.bubble") { showsSubtitles = true }
                 case .watchlist:
                     Button("Add to My Watchlist", systemImage: "plus") {}
                         .disabled(true)
@@ -147,7 +175,7 @@ struct DetailActionsView: View {
     }
 
     private enum RoundAction: Hashable {
-        case startOver, watched, rating, watchlist
+        case startOver, watched, rating, subtitles, watchlist
     }
 }
 

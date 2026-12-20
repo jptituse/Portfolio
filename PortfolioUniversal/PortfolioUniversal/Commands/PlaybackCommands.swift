@@ -21,7 +21,7 @@ struct PlaybackCommands: Commands {
                 ForEach(["subtitles", "audio"], id: \.self) { id in
                     if let player, let menu = player.menu(id) {
                         Menu(menu.title) {
-                            PlayerMenuContentView(menu: menu, choose: player.choose(_:))
+                            PlayerMenuContentView(menu: menu, choose: player.chooseFromSystemMenu(_:))
                         }
                     }
                 }
