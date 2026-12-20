@@ -27,6 +27,9 @@ struct MainNavigationView: View {
     let app: AppViewModel
 
     @Environment(\.scenePhase) private var scenePhase
+    #if os(macOS)
+    @Environment(\.openSettings) private var openSettings
+    #endif
 
     /// - Parameters:
     ///   - playbackEngine: the engine's name and version, for Settings' About.
@@ -113,7 +116,10 @@ struct MainNavigationView: View {
         }
         #endif
         .focusedSceneValue(\.mainNavigation, navigation)
-        .onAppear { app.opened(navigation) }
+        .onAppear {
+            app.opened(navigation)
+            openSettingsIfAsked()
+        }
         .onDisappear { app.closed(navigation) }
         .task { await start() }
         .onChange(of: navigation.listsDiscover) { navigation.listingChanged() }
@@ -277,6 +283,18 @@ struct MainNavigationView: View {
     private var remoteControlMessage: some View {
         RemoteControlMessageView(viewModel: navigation.currentProfile.remoteControl)
             .padding()
+    }
+
+    /// Opens Settings › Profile & Accounts, as the profile picker's Profile Settings asks: in its own
+    /// window on a Mac, else over the main UI.
+    private func openSettingsIfAsked() {
+        guard navigation.currentProfile.takeOpensOnSettings() else { return }
+        navigation.settings.open(.accounts)
+        #if os(macOS)
+        openSettings()
+        #else
+        navigation.isShowingSettings = true
+        #endif
     }
 
     private func start() async {

@@ -23,13 +23,16 @@ struct MediaItemDetailsMappingTests {
     @Test func mapsTheCastAndCrewInTheServersOrder() throws {
         let details = try details()
 
+        // Each on the item's server, which a credit doesn't name.
+        let server = "f2a4c1d3e5b64a7f9c8d0e1f2a3b4c5d"
         #expect(details.credits == [
-            Credit(personID: "p1", name: "Amy Adams", kind: .actor, role: "Louise Banks", imageTag: "i-amy"),
-            Credit(personID: "p2", name: "Jeremy Renner", kind: .actor, role: "Ian Donnelly"),
+            Credit(personID: "p1", name: "Amy Adams", kind: .actor, role: "Louise Banks", imageTag: "i-amy", serverID: server),
+            Credit(personID: "p2", name: "Jeremy Renner", kind: .actor, role: "Ian Donnelly", serverID: server),
             // An empty role is no role.
-            Credit(personID: "p3", name: "Denis Villeneuve", kind: .director, imageTag: "i-denis"),
-            Credit(personID: "p4", name: "Eric Heisserer", kind: .writer, role: "Screenplay"),
+            Credit(personID: "p3", name: "Denis Villeneuve", kind: .director, imageTag: "i-denis", serverID: server),
+            Credit(personID: "p4", name: "Eric Heisserer", kind: .writer, role: "Screenplay", serverID: server),
         ])
+        #expect(details.credits[0].person.serverID == server)
     }
 
     @Test func mapsTheFirstVersionsFile() throws {

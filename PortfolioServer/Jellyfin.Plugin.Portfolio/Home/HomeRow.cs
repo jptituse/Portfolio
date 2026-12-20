@@ -87,6 +87,12 @@ internal sealed record HomeTitle
     /// weighs, where a movie's is weighed by their taste in movies.</summary>
     public bool IsShow { get; init; }
 
+    /// <summary>Gets a value indicating whether it's a movie or a show (a season, an episode or a collection of
+    /// movies counting as one), which the profile's taste speaks for: a music video, or anything else on the
+    /// server, isn't, and ranks as such (<see cref="HomeRowRanking.OtherKindWeight"/>). Seerr's titles always
+    /// are.</summary>
+    public bool IsMovieOrShow { get; init; } = true;
+
     /// <summary>Gets its genres' names, as the server or Seerr names them.</summary>
     public IReadOnlyList<string> Genres { get; init; } = [];
 
@@ -142,6 +148,10 @@ internal sealed record HomeRow
     /// <summary>Gets a value indicating whether it's a special section, which other rows must come between: a Top
     /// 10, or a collection's row (<c>RelatedMediaGroup.Style.isSpecialSection</c>).</summary>
     public bool IsSpecialSection => Kind is HomeRowKind.TopMovies or HomeRowKind.TopShows or HomeRowKind.Collection;
+
+    /// <summary>Gets a value indicating whether it's a Top 10, which Home places by
+    /// <see cref="HomeRowPlacement.TopTenLatestPlace"/> at the latest.</summary>
+    public bool IsTopTen => Kind is HomeRowKind.TopMovies or HomeRowKind.TopShows;
 
     /// <summary>Gets how few titles it shows with at all, so how far it can be cut down to leave out the titles it
     /// shares with the rows just before it (<c>RowSource.fewestToShow</c>): one for a Latest row and Your

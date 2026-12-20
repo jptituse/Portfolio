@@ -114,7 +114,9 @@ extension MediaItem {
             premiereDate: dto.premiereDate,
             hasNewSeason: hasNewSeason,
             version: dto.mediaSources?.first.map(MediaVersion.init),
-            tmdbID: tmdbProviderID(in: dto.providerIDs)
+            tmdbID: tmdbProviderID(in: dto.providerIDs),
+            imdbID: imdbProviderID(in: dto.providerIDs),
+            serverID: dto.serverID
         )
     }
 }
@@ -123,6 +125,15 @@ extension MediaItem {
 /// name, `Tmdb`.
 func tmdbProviderID(in providerIDs: [String: String]?) -> Int? {
     providerIDs?.first { $0.key.caseInsensitiveCompare("Tmdb") == .orderedSame }.flatMap { Int($0.value) }
+}
+
+/// IMDb's ID among an item's provider IDs, which Jellyfin keys `Imdb`, or nil if it has none that looks
+/// like one (`tt` and digits).
+func imdbProviderID(in providerIDs: [String: String]?) -> String? {
+    guard let value = providerIDs?.first(where: { $0.key.caseInsensitiveCompare("Imdb") == .orderedSame })?.value
+        .trimmingCharacters(in: .whitespaces).lowercased(),
+        value.hasPrefix("tt"), value.count > 2, value.dropFirst(2).allSatisfy(\.isNumber) else { return nil }
+    return value
 }
 
 extension Library.Kind {
@@ -149,7 +160,8 @@ extension Library {
             id: id,
             name: name,
             kind: Kind(dto.collectionType),
-            images: mediaImages(tags: dto.imageTags, backdrops: dto.backdropImageTags)
+            images: mediaImages(tags: dto.imageTags, backdrops: dto.backdropImageTags),
+            serverID: dto.serverID
         )
     }
 }

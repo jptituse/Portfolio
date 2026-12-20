@@ -43,6 +43,17 @@ struct MediaServerStoreTests {
         #expect(storage.contents.isEmpty)
     }
 
+    @Test func loadsServersSavedBeforeProfilesCouldBeDeleted() throws {
+        try store.save([living])
+        let data = try #require(storage.contents[MediaServerStore.key])
+        var saved = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let servers = try #require(saved["servers"] as? [[String: Any]])
+        saved["servers"] = servers.map { server in server.filter { $0.key != "forgottenUserIDs" } }
+        storage.setRaw(try JSONSerialization.data(withJSONObject: saved), forKey: MediaServerStore.key)
+
+        #expect(try store.load() == [living])
+    }
+
     @Test func savesAndLoadsTheProfileOpenedLast() throws {
         #expect(try store.loadLastOpenedProfile() == nil)
 
@@ -56,15 +67,50 @@ struct MediaServerStoreTests {
         #expect(try store.loadLastOpenedProfile() == nil)
     }
 
+    @Test func savesAndLoadsCombinedProfilesApartFromTheServers() throws {
+        let profile = CombinedProfile(id: ProfileID(serverID: "server-1", userID: "user-1"),
+                                      accounts: [ProfileID(serverID: "server-1", userID: "user-1"), ProfileID(serverID: "server-2", userID: "sam")])
+        try store.save([living, office])
+
+        try store.saveProfiles([profile])
+
+        #expect(try store.loadProfiles() == [profile])
+        #expect(try store.load() == [living, office])
+        #expect(storage.contents.keys.sorted() == [MediaServerStore.profilesKey, MediaServerStore.key].sorted())
+    }
+
+    @Test func removesTheProfilesSavedOnceThereAreNone() throws {
+        try store.saveProfiles([CombinedProfile(id: ProfileID(serverID: "server-1", userID: "user-1"), accounts: [])])
+        try store.saveProfiles([])
+
+        #expect(storage.contents[MediaServerStore.profilesKey] == nil)
+        #expect(try store.loadProfiles().isEmpty)
+    }
+
+    @Test(arguments: [
+        Data("not json".utf8),
+        Data(#"{"version": 2, "profiles": []}"#.utf8),
+    ])
+    func leavesTheServersAloneWhenItCannotReadTheProfiles(_ data: Data) throws {
+        try store.save([living, office])
+        storage.setRaw(data, forKey: MediaServerStore.profilesKey)
+
+        #expect(try store.loadProfiles().isEmpty)
+        #expect(try store.load() == [living, office])
+    }
+
     @Test func removesEverythingSaved() throws {
         try store.save([living, office])
         try store.saveLastOpenedProfile(ProfileID(serverID: "server-1", userID: "user-1"))
+        try store.saveProfiles([CombinedProfile(id: ProfileID(serverID: "server-1", userID: "user-1"),
+                                                accounts: [ProfileID(serverID: "server-1", userID: "user-1"), ProfileID(serverID: "server-2", userID: "sam")])])
 
         try store.removeAll()
 
         #expect(storage.contents.isEmpty)
         #expect(try store.load().isEmpty)
         #expect(try store.loadLastOpenedProfile() == nil)
+        #expect(try store.loadProfiles().isEmpty)
     }
 
     @Test func passesStorageFailuresOn() {

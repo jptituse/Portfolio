@@ -69,6 +69,9 @@ public final class HomeViewModel {
 
     @ObservationIgnored private let client: JellyfinServerClient
     @ObservationIgnored private let session: UserSession?
+    /// The open profile's sessions on its other servers (#29), whose banner's items, Continue Watching and
+    /// Latest rows join the lead server's; the rows past those are the lead's alone, for now.
+    @ObservationIgnored private let otherSessions: [UserSession]
     @ObservationIgnored private let preferences: ProfilePreferences?
     /// Movies beyond the server that Seerr suggests, which the rows of the server's recommendations add
     /// after the server's own.
@@ -167,6 +170,7 @@ public final class HomeViewModel {
     init(
         client: JellyfinServerClient,
         session: UserSession?,
+        otherSessions: [UserSession] = [],
         userDataUpdates: UserDataUpdates? = nil,
         preferences: ProfilePreferences? = nil,
         movieRequests: MovieRequests? = nil,
@@ -176,6 +180,7 @@ public final class HomeViewModel {
     ) {
         self.client = client
         self.session = session
+        self.otherSessions = otherSessions
         self.userDataUpdates = userDataUpdates
         self.preferences = preferences
         self.movieRequests = movieRequests
@@ -184,7 +189,7 @@ public final class HomeViewModel {
         self.rowRefreshAfter = rowRefreshAfter
         wantedRowCount = Self.rowsAhead + 1
         images = session.map { session in
-            let server = JellyfinImageResolver(server: session.server)
+            let server = JellyfinImageResolver(servers: [session.server] + otherSessions.map(\.server)) ?? JellyfinImageResolver(server: session.server)
             return movieRequests?.images(alongside: server) ?? server
         }
     }
@@ -452,23 +457,103 @@ public final class HomeViewModel {
         let latestLibraries: [Library]
     }
 
+    /// What one server gives Home's head.
+    private struct HeadParts: Sendable {
+        let resume: [MediaItem]
+        let nextUp: [MediaItem]
+        let latestLibraries: [Library]
+        /// What the banner's items are chosen from, with when each was added, for Recently Added.
+        let newest: [(item: MediaItem, added: Date?)]
+    }
+
+    /// Home's head from the lead server, with the profile's other servers' (#29): every server's newest,
+    /// in the order they were added, Continue Watching from every server, and each server's Latest rows
+    /// after the lead's. A title on two servers shows once, as the copy the profile is furthest along in
+    /// (`TitleMerge`). A server that can't answer adds nothing, and the head fails only if none can.
     private func loadHead(session: UserSession) async throws -> Head {
+        let hero = preferences?.hero ?? .recentlyAdded
+        guard !otherSessions.isEmpty else {
+            let parts = try await headParts(on: session, hero: hero, isLead: true)
+            return Head(
+                bannerItems: Self.bannerItems(from: parts.newest.map(\.item), hero: hero),
+                hero: hero,
+                continueWatching: Self.continueWatching(resume: parts.resume, nextUp: parts.nextUp),
+                latestLibraries: parts.latestLibraries
+            )
+        }
+        let sessions = [session] + otherSessions
+        let answers = await withTaskGroup(of: (Int, Result<HeadParts, any Error>).self) { group in
+            for (index, server) in sessions.enumerated() {
+                group.addTask {
+                    do {
+                        return (index, .success(try await self.headParts(on: server, hero: hero, isLead: index == 0)))
+                    } catch {
+                        return (index, .failure(error))
+                    }
+                }
+            }
+            var answers = [Result<HeadParts, any Error>?](repeating: nil, count: sessions.count)
+            for await (index, answer) in group { answers[index] = answer }
+            return answers.compactMap(\.self)
+        }
+        let parts = answers.compactMap { try? $0.get() }
+        if parts.isEmpty, case .failure(let error)? = answers.first { throw error }
+        // Newest first, a stable sort: the lead's first among equals.
+        let newest = parts.flatMap(\.newest).sorted { ($0.added ?? .distantPast) > ($1.added ?? .distantPast) }.map(\.item)
+        let resume = TitleMerge.merged(parts.flatMap(\.resume).sorted { ($0.userData.lastPlayed ?? .distantPast) > ($1.userData.lastPlayed ?? .distantPast) })
+        // Not the next episode of a show partway through on another server.
+        let resumedShows = Set(resume.compactMap { $0.episode?.seriesName?.lowercased() })
+        let nextUp = Self.nextUpInTurn(parts.map(\.nextUp)).filter { !resumedShows.contains($0.episode?.seriesName?.lowercased() ?? "") }
+        return Head(
+            bannerItems: Self.bannerItems(from: TitleMerge.merged(newest), hero: hero),
+            hero: hero,
+            continueWatching: Self.continueWatching(resume: resume, nextUp: nextUp),
+            latestLibraries: parts.flatMap(\.latestLibraries)
+        )
+    }
+
+    /// What `session`'s server gives Home's head. A collection or playlist as Hero is the lead's, as
+    /// Settings lists the lead server's, so the other servers give the banner nothing then.
+    private func headParts(on session: UserSession, hero: ProfilePreferences.Hero, isLead: Bool) async throws -> HeadParts {
         async let resume = client.resumeItems(for: session)
         async let nextUp = client.nextUp(for: session)
         async let latestLibraries = latestLibraries(session: session)
-        let bannerItems: [MediaItem]
-        let hero = preferences?.hero ?? .recentlyAdded
+        let newest: [(item: MediaItem, added: Date?)]
         switch hero {
         case .recentlyAdded:
             // From the libraries with a Latest row, so not those the user leaves out of their latest items.
             let libraries = try await latestLibraries.filter { Self.holdsMoviesOrShows($0.kind) }
-            let newest = try await client.recentlyAdded(for: session, inEach: libraries.map(\.id), limit: Self.bannerCount)
-            bannerItems = Self.recentlyAddedBanner(from: newest)
+            newest = try await client.datedRecentlyAdded(for: session, inEach: libraries.map(\.id), limit: Self.bannerCount)
         case .collection(let id, _), .playlist(let id, _):
-            bannerItems = try await client.items(in: id, for: session, limit: Self.bannerCount)
+            newest = isLead ? try await client.items(in: id, for: session, limit: Self.bannerCount).map { ($0, nil) } : []
         }
-        let continueWatching = Self.continueWatching(resume: try await resume, nextUp: try await nextUp)
-        return Head(bannerItems: bannerItems, hero: hero, continueWatching: continueWatching, latestLibraries: try await latestLibraries)
+        return HeadParts(resume: try await resume, nextUp: try await nextUp, latestLibraries: try await latestLibraries, newest: newest)
+    }
+
+    /// The banner's items, from what `hero` chose them from.
+    private static func bannerItems(from newest: [MediaItem], hero: ProfilePreferences.Hero) -> [MediaItem] {
+        switch hero {
+        case .recentlyAdded: recentlyAddedBanner(from: newest)
+        case .collection, .playlist: newest
+        }
+    }
+
+    /// Each server's next episodes in turn, the lead's first, each show once by its name: a show's ID is
+    /// its server's own.
+    static func nextUpInTurn(_ lists: [[MediaItem]]) -> [MediaItem] {
+        var shows: Set<String> = []
+        var taken: [MediaItem] = []
+        for index in 0..<(lists.map(\.count).max() ?? 0) {
+            for list in lists where index < list.count {
+                let episode = list[index]
+                guard let name = episode.episode?.seriesName?.lowercased() else {
+                    taken.append(episode)
+                    continue
+                }
+                if shows.insert(name).inserted { taken.append(episode) }
+            }
+        }
+        return taken
     }
 
     /// The title of the banner's items chosen by `hero`.
@@ -650,11 +735,27 @@ public final class HomeViewModel {
         libraries.filter { !leftOut.contains($0.id) && hasLatestItems($0.kind) }
     }
 
-    /// A library's row of its latest items. None if it has none, or they can't be loaded.
+    /// A library's row of its latest items, from its server. None if it has none, or they can't be loaded.
+    /// One on another of the profile's servers than the lead's says which (mine), as two servers can each
+    /// have their own Movies.
     private func latestRow(of library: Library, session: UserSession) async -> RelatedMediaGroup? {
-        let items = (try? await client.recentlyAdded(for: session, in: library.id, limit: Self.latestCount)) ?? []
+        let other = otherSession(for: library)
+        let items = (try? await client.recentlyAdded(for: other ?? session, in: library.id, limit: Self.latestCount)) ?? []
         guard !items.isEmpty else { return nil }
-        return RelatedMediaGroup(id: "latest-\(library.id)", title: String(localized: "Latest \(library.name)"), items: items)
+        guard let other else {
+            return RelatedMediaGroup(id: "latest-\(library.id)", title: String(localized: "Latest \(library.name)"), items: items)
+        }
+        return RelatedMediaGroup(
+            id: "latest-\(other.server.id)-\(library.id)",
+            title: String(localized: "Latest \(library.name) on \(other.server.name)"),
+            items: items
+        )
+    }
+
+    /// The session of the other server `library` is on, if it's on one of the profile's other servers.
+    private func otherSession(for library: Library) -> UserSession? {
+        guard let serverID = library.serverID, !(session?.server.hasID(serverID) ?? false) else { return nil }
+        return otherSessions.first { $0.server.hasID(serverID) }
     }
 
     /// Tailored for You's movies, the names of the genres the profile watches movies in most, most first,
@@ -951,8 +1052,16 @@ public final class HomeViewModel {
     /// Continue Watching (`serverSources`): Portfolio's plugin says it does (`/Portfolio/Info`, asked at most
     /// every `serverRowsCheckLifetime`, what it last said standing while it can't be reached), and the
     /// profile doesn't use a Seerr they signed in to here (`MovieRequests.usesSeerrOfTheirOwn`), which may
-    /// be another than the server's: they keep Home's own rows, so its titles stay in them (mine).
+    /// be another than the server's: they keep Home's own rows, so its titles stay in them (mine). With a
+    /// Seerr of their own, it first waits for the server to say whether it reaches Seerr for them, as
+    /// that wins, at most `suggestionsTimeout`.
     private func ranksRowsOnServer(session: UserSession) async -> Bool {
+        // A profile with accounts on several servers keeps Home's own rows, so each server's Latest rows
+        // are among them (mine).
+        guard otherSessions.isEmpty else { return false }
+        if let movieRequests, movieRequests.hasSeerrOfTheirOwn {
+            await movieRequests.findSeerrThroughServer(waitingAtMost: suggestionsTimeout)
+        }
         guard movieRequests?.usesSeerrOfTheirOwn != true else { return false }
         return await serverRanksRows(session: session)
     }

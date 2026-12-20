@@ -1,9 +1,10 @@
 import PortfolioSharedUI
 import SwiftUI
 
-/// Signing in to Seerr with a password, laid out as signing in to a server: who's signing in and their
-/// password on the leading half, Seerr's icon and address on the trailing half. An account picked from
-/// the server only types its password; another account types its username or email address too.
+/// Signing an account in to Seerr, laid out as signing in to a server: the account, then Seerr's
+/// address, a username and a password, on the leading half, and Seerr's icon and where it's connected on
+/// the trailing half. Left empty, the username and password are the account's own, which their
+/// placeholders name: it signs in with no password. Menu goes back out without signing in.
 struct SeerrSignInView: View {
     @Bindable var viewModel: SeerrSignInViewModel
 
@@ -22,15 +23,20 @@ struct SeerrSignInView: View {
                         .foregroundStyle(.secondary)
                 }
                 .multilineTextAlignment(.center)
-                if viewModel.asksForUsername {
-                    TextField(viewModel.usernamePrompt, text: $viewModel.username)
+                VStack(spacing: Metrics.fieldSpacing) {
+                    // The address in one field, a port after a colon, as the TV types Seerr's address.
+                    TextField("Address", text: $viewModel.addressText, prompt: Text(verbatim: Metrics.addressPrompt))
+                        .keyboardType(.URL)
+                        .textContentType(.URL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .accessibilityIdentifier("seerrSignIn.address")
+                    TextField("Username", text: $viewModel.username, prompt: Text(viewModel.usernamePlaceholder))
                         .textContentType(.username)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .accessibilityIdentifier("seerrSignIn.username")
-                }
-                if viewModel.asksForPassword {
-                    SecureField("Password", text: $viewModel.password)
+                    SecureField("Password", text: $viewModel.password, prompt: Text(viewModel.passwordPlaceholder))
                         .textContentType(.password)
                         .onSubmit(signIn)
                         .accessibilityIdentifier("seerrSignIn.password")
@@ -55,7 +61,7 @@ struct SeerrSignInView: View {
         }
     }
 
-    /// Seerr's icon, as its web app offers it for home screens, and where it is.
+    /// Seerr's icon, as its web app offers it for home screens, and where it's connected, once it is.
     private var seerrIdentity: some View {
         VStack(spacing: Metrics.identitySpacing) {
             RemoteImageView(url: viewModel.seerrIconURL) { image in
@@ -70,10 +76,10 @@ struct SeerrSignInView: View {
             }
             .frame(height: Metrics.logoHeight)
             VStack(spacing: Metrics.headerSpacing) {
-                Text(viewModel.seerrName)
+                Text("Seerr")
                     .font(.title2)
                     .bold()
-                Text(viewModel.seerrDetails)
+                Text(viewModel.seerrDetails ?? viewModel.addressDescription)
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -92,9 +98,11 @@ extension SeerrSignInView {
     struct Metrics {
         static let spacing: CGFloat = 32
         static let headerSpacing: CGFloat = 12
+        static let fieldSpacing: CGFloat = 16
         static let avatarSize: CGFloat = 180
         static let identitySpacing: CGFloat = 40
         static let identityPadding: CGFloat = 80
         static let logoHeight: CGFloat = 200
+        static var addressPrompt: String { "192.168.1.10:\(SeerrAddressFields.defaultPort)" }
     }
 }

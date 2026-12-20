@@ -1,76 +1,76 @@
 import XCTest
 
-/// Picking the account the open profile signs in to Seerr with, in Settings › Services › Seerr, with the
-/// Siri Remote. The sample session has no Seerr, so a debug launch value
-/// (`PORTFOLIO_SAMPLE_SEERR_SIGN_IN`) makes one believe: an address connects without asking it, an
-/// account signed in here signs in at once, and any password signs in another. Its address is one where
-/// nothing listens, so signing out, which tells Seerr best effort, gives up at once.
+/// Signing the open profile's account in to Seerr, in Settings › Profile & Accounts › the account ›
+/// Seerr, with the Siri Remote. The sample session has no Seerr, so a debug launch value
+/// (`PORTFOLIO_SAMPLE_SEERR_SIGN_IN`) makes one believe: an address connects without asking it, the
+/// account signs in at once with no password, and any password signs in another. Its address is one
+/// where nothing listens, so signing out, which tells Seerr best effort, gives up at once.
 final class SeerrSignInUITests: PortfolioUITestCase {
     override var launchEnvironment: [String: String] {
         ["PORTFOLIO_SAMPLE_SEERR_SIGN_IN": "1"]
     }
 
-    var pickerTitle: XCUIElement { app.staticTexts["Sign In to Seerr As"] }
+    var formTitle: XCUIElement { app.staticTexts["Sign In to Seerr"] }
 
-    /// Opens Settings › Services › Seerr and types its address, then waits for the account picker.
-    func connectSeerr() {
+    /// Opens Settings › Profile & Accounts › the sample profile's server › Seerr, then its form to sign in
+    /// with, and types Seerr's address there.
+    func openSignIn() {
         signInWithSampleSession()
         goToTab("Settings")
-        openSettings("Services")
-        openSettings("Seerr")
-        XCTAssertTrue(waitForFocus(settingsRow("Address")), "Focus didn't land on Seerr's address")
+        openSettings("Profile & Accounts")
+        // The profile's server, under Servers.
+        focus(settingsRow("Preview Server"), moving: .down)
         press(.select)
+        focus(settingsRow("Seerr"), moving: .down)
+        press(.select)
+        XCTAssertTrue(waitForFocus(settingsRow("Sign In")), "Focus didn't land on Seerr's Sign In")
+        press(.select)
+        XCTAssertTrue(formTitle.waitForExistence(timeout: 5), "Sign In should open the form. Hierarchy:\n\(app.debugDescription)")
 
-        let alert = app.alerts["Seerr’s Address"]
-        XCTAssertTrue(alert.waitForExistence(timeout: 5), "Selecting the address should ask for it")
-        let field = alert.textFields.firstMatch
-        focus(field, moving: .up)
+        let address = app.textFields["seerrSignIn.address"]
+        focus(address, moving: .up)
         press(.select)
         // Nothing listens on port 9 of this machine.
         app.typeText("127.0.0.1:9")
         press(.menu)
-        // Beside Cancel, under the field.
-        let save = alert.buttons["Save"].firstMatch
-        focus(save, moving: .down, orElse: .right)
-        press(.select)
+    }
 
-        XCTAssertTrue(pickerTitle.waitForExistence(timeout: 10), "Connecting Seerr should ask who signs in to it. Hierarchy:\n\(app.debugDescription)")
+    func pressSignIn() {
+        focus(app.buttons["seerrSignIn.signIn"], moving: .down)
+        press(.select)
+        XCTAssertTrue(formTitle.waitForNonExistence(timeout: 5), "Signing in should close the form")
+        XCTAssertTrue(waitForFocus(settingsRow("Sign Out"), timeout: 5), "Focus should go back to the row it opened from")
     }
 
     @MainActor
-    func testConnectingSeerrAsksWhoSignsInStartingOnTheProfile() throws {
-        connectSeerr()
+    func testSigningInConnectsSeerrAndSignsInAsTheAccountWithNoPassword() throws {
+        openSignIn()
+        XCTAssertEqual(app.textFields["seerrSignIn.username"].placeholderValue, "Preview User", "The username's placeholder should name the account")
 
-        XCTAssertTrue(waitForFocus(sampleProfile), "The picker should start on the open profile")
-        XCTAssertTrue(app.buttons["Other Account"].exists, "The picker should offer another account")
-        press(.select)
-
-        XCTAssertTrue(pickerTitle.waitForNonExistence(timeout: 5), "Signing in should close the picker")
-        XCTAssertTrue(waitForFocus(settingsRow("Address"), timeout: 5), "Focus should go back to the address")
+        pressSignIn()
         XCTAssertTrue(settingsRow("Sign Out", shows: "Preview User"), "Settings should say who's signed in: \(settingsRow("Sign Out").label)")
+        XCTAssertTrue(settingsRow("Address").exists, "Seerr's address should show once it's connected")
 
-        // Signing in again asks who, as connecting did; Menu goes back out of it, signing no one in.
-        focus(settingsRow("Sign Out"), moving: .down)
+        // Signing in again opens the form on the Seerr connected; Menu goes back out of it, signing no one in.
         press(.select)
         XCTAssertTrue(waitForFocus(settingsRow("Sign In"), timeout: 5), "Signing out should leave focus on the same row")
         press(.select)
-        XCTAssertTrue(pickerTitle.waitForExistence(timeout: 5), "Sign In should ask who signs in")
+        XCTAssertTrue(formTitle.waitForExistence(timeout: 5), "Sign In should open the form")
+        XCTAssertEqual(app.textFields["seerrSignIn.address"].value as? String, "127.0.0.1:9", "The form should start on the Seerr connected")
         press(.menu)
-        XCTAssertTrue(pickerTitle.waitForNonExistence(timeout: 5), "Menu should close the picker")
+        XCTAssertTrue(formTitle.waitForNonExistence(timeout: 5), "Menu should close the form")
         XCTAssertTrue(waitForFocus(settingsRow("Sign In"), timeout: 5), "Focus should go back to Sign In")
+
+        press(.menu)
+        XCTAssertTrue(waitForFocus(settingsRow("Seerr")), "Menu didn't go back to the row the menu opened from")
     }
 
     @MainActor
     func testAnotherAccountSignsInByItsEmailAddressAndPassword() throws {
-        connectSeerr()
-
-        focus(app.buttons["Other Account"], moving: .right)
-        press(.select)
+        openSignIn()
 
         let username = app.textFields["seerrSignIn.username"]
-        XCTAssertTrue(username.waitForExistence(timeout: 5), "Another account should ask for its username or email address")
-        XCTAssertTrue(app.staticTexts["Other Account"].exists)
-        focus(username, moving: .up)
+        focus(username, moving: .down)
         press(.select)
         app.typeText("kim@example.com")
         press(.menu)
@@ -81,11 +81,7 @@ final class SeerrSignInUITests: PortfolioUITestCase {
         app.typeText("letmein")
         press(.menu)
 
-        focus(app.buttons["seerrSignIn.signIn"], moving: .down)
-        press(.select)
-
-        XCTAssertTrue(pickerTitle.waitForNonExistence(timeout: 5), "Signing in should close the picker")
-        XCTAssertTrue(waitForFocus(settingsRow("Address"), timeout: 5), "Focus should go back to the address")
+        pressSignIn()
         XCTAssertTrue(settingsRow("Sign Out", shows: "kim@example.com"), "Settings should say who's signed in: \(settingsRow("Sign Out").label)")
     }
 }

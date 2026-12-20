@@ -9,7 +9,7 @@ struct RootViewModelTests {
     @Test(arguments: [
         (SessionState.restoring, RootViewModel.Destination.launch),
         (.choosingProfile, .profiles),
-        (.signedIn(.sample()), .main),
+        (.signedIn(OpenProfile(.sample())), .main),
     ])
     func showsTheRightViewForEachSessionState(_ state: SessionState, _ destination: RootViewModel.Destination) {
         #expect(RootViewModel.destination(for: state) == destination)

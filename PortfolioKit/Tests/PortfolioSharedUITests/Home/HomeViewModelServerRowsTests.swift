@@ -278,6 +278,35 @@ struct HomeViewModelServerRowsTests {
         #expect(home.groups.contains { $0.title == "Latest Movies" })
     }
 
+    /// The owner's call: "Server's plugin wins".
+    @Test func ranksRowsOnTheServerWhereItReachesSeerrForAProfileSignedInToOneOfTheirOwn() async throws {
+        let mock = makeJellyfin()
+        let seerr = MockSeerrServer(jellyfin: mock, movies: [.init(id: 77, title: "Solaris")])
+        mock.portfolioPlugin = .init(seerr: seerr, homeRows: [
+            .init(id: "popular-movies-to-request", kind: "PopularMoviesToRequest",
+                  titles: [.item(id("Contact", on: mock)), .seerrMovie(tmdbID: 77, title: "Solaris")]),
+        ])
+        let accounts = SeerrAccounts.mocked()
+        let info = try await client.validateServer(at: mock.url)
+        let session = try await client.signIn(to: info, username: "alex", password: "hunter2")
+        try sessionManager.signIn(session)
+        try accounts.connect(try await accounts.client.validateServer(at: seerr.url), to: info.id)
+        try await accounts.signIn(as: session, jellyfin: client)
+        let profile = CurrentProfileViewModel(
+            client: client,
+            sessionManager: sessionManager,
+            seerr: accounts,
+            devicePreferences: DevicePreferences(defaults: .forTesting()),
+            defaults: .forTesting()
+        )
+        let home = HomeViewModel(client: client, session: session, preferences: profile.preferences, movieRequests: profile.movieRequests)
+
+        await home.load()
+
+        #expect(home.groups.last?.items.map(\.name) == ["Contact", "Solaris"])
+        #expect(rowAsks(to: mock).first?.contains(URLQueryItem(name: "seerr", value: "true")) == true)
+    }
+
     /// `makeJellyfin()`, its plugin ranking `rows` for Home.
     func makeJellyfinWithRows(_ rows: (MockJellyfinServer) -> [MockJellyfinServer.PortfolioPlugin.HomeRow]) -> MockJellyfinServer {
         let mock = makeJellyfin()

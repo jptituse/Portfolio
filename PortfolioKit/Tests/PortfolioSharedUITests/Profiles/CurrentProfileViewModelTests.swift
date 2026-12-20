@@ -213,6 +213,49 @@ struct CurrentProfileViewModelTests {
         #expect(card.detailInfo.episodeLead == "S1, E2 · Episode 2")
     }
 
+    @Test func aShowsCardSaysItsFindingItsNextEpisodeUntilItsDescribed() async throws {
+        let stick = MockJellyfinServer.Item(name: "Stick", type: "Series")
+        let mock = MockJellyfinServer(items: [
+            stick,
+            episode(1, of: stick, played: true, lastPlayed: 100),
+            episode(2, of: stick),
+        ])
+        let profile = try await signedIn(to: mock)
+        let card = MediaCardViewModel(item: MediaItem(id: stick.id, name: "Stick", kind: .series))
+        let episodes = "/Shows/\(stick.id)/Episodes"
+        mock.hold(episodes)
+
+        profile.prepareDetails(for: card)
+
+        // While the server is asked, what describes the card can wait.
+        #expect(card.isFindingNextEpisode)
+        await waitUntil { mock.heldRequests(for: episodes) == 1 }
+        #expect(card.isFindingNextEpisode)
+        #expect(card.detailInfo.episodeLead == nil)
+        mock.release(episodes)
+        await waitUntil { !card.isFindingNextEpisode }
+        // Described in the same update as it stops finding it, so nothing shows the show's own first.
+        #expect(card.detailInfo.episodeLead == "S1, E2 · Episode 2")
+
+        // Known already, asking again doesn't wait.
+        profile.prepareDetails(for: card)
+        #expect(!card.isFindingNextEpisode)
+    }
+
+    @Test func aShowsCardStopsFindingItsNextEpisodeWhereItHasNone() async throws {
+        let stick = MockJellyfinServer.Item(name: "Stick", type: "Series")
+        let mock = MockJellyfinServer(items: [stick])
+        let profile = try await signedIn(to: mock)
+        let card = MediaCardViewModel(item: MediaItem(id: stick.id, name: "Stick", kind: .series))
+
+        profile.prepareDetails(for: card)
+
+        #expect(card.isFindingNextEpisode)
+        await waitUntil { !card.isFindingNextEpisode }
+        #expect(card.nextEpisode == nil)
+        #expect(card.detailInfo.episodeLead == nil)
+    }
+
     @Test func aShowsCardFollowsAnEpisodePlayedAtOnceAsThePlayerStops() async throws {
         let stick = MockJellyfinServer.Item(name: "Stick", type: "Series")
         let second = episode(2, of: stick)

@@ -66,27 +66,37 @@ public final class ProfilesViewModel {
 
     /// Called once an account added from Settings is saved.
     @ObservationIgnored public var onAdded: () -> Void = {}
+    /// Called as a profile on the picker starts opening, with whether it opens onto its settings.
+    @ObservationIgnored var onOpening: (_ onSettings: Bool) -> Void = { _ in }
+    /// Called with each account of a profile deleted from the picker.
+    @ObservationIgnored var onDeleted: (ProfileID) -> Void = { _ in }
     @ObservationIgnored private let client: JellyfinServerClient
     @ObservationIgnored private let sessionManager: SessionManager
     /// Whether signing in opens the profile, as it does before anyone is signed in, or only saves it.
     @ObservationIgnored private let opensProfile: Bool
+    /// The profile an account saved without opening it joins, if any.
+    @ObservationIgnored private let joining: ProfileID?
 
     init(client: JellyfinServerClient, sessionManager: SessionManager) {
         self.client = client
         self.sessionManager = sessionManager
         opensProfile = true
+        joining = nil
         if !sessionManager.servers.isEmpty {
             let picker = ProfilePickerViewModel(client: client, sessionManager: sessionManager)
             picker.onSomeoneElse = { [weak self] in self?.pickServer() }
             picker.onSignIn = { [weak self] server, user in self?.signIn(to: server, as: user) }
+            picker.onOpening = { [weak self] onSettings in self?.onOpening(onSettings) }
+            picker.onDeleted = { [weak self] profile in self?.onDeleted(profile) }
             first = .picker(picker)
         }
     }
 
-    private init(adding addition: Addition, client: JellyfinServerClient, sessionManager: SessionManager) {
+    private init(adding addition: Addition, client: JellyfinServerClient, sessionManager: SessionManager, joining: ProfileID?) {
         self.client = client
         self.sessionManager = sessionManager
         opensProfile = false
+        self.joining = joining
         if addition == .account {
             first = .servers(makeServerPicker())
         }
@@ -94,8 +104,12 @@ public final class ProfilesViewModel {
 
     /// The steps for adding a server or an account from Settings. The account is saved without opening
     /// it, then `onAdded` is called.
-    public static func adding(_ addition: Addition, client: JellyfinServerClient, sessionManager: SessionManager) -> ProfilesViewModel {
-        ProfilesViewModel(adding: addition, client: client, sessionManager: sessionManager)
+    ///
+    /// - Parameter profile: the profile the account joins, as a server added in the open profile's
+    ///   settings does (`SessionManager.add(_:joining:)`), or nil for a profile of its own.
+    public static func adding(_ addition: Addition, joining profile: ProfileID? = nil, client: JellyfinServerClient,
+                              sessionManager: SessionManager) -> ProfilesViewModel {
+        ProfilesViewModel(adding: addition, client: client, sessionManager: sessionManager, joining: profile)
     }
 
     /// The profile picker, once a server has been added. Without one, the welcome screen comes first.
@@ -135,7 +149,8 @@ public final class ProfilesViewModel {
     }
 
     private func signIn(to server: ServerInfo, as user: User?) {
-        let step = SignInViewModel(server: server, user: user, client: client, sessionManager: sessionManager, opensProfile: opensProfile)
+        let step = SignInViewModel(server: server, user: user, client: client, sessionManager: sessionManager, opensProfile: opensProfile,
+                                   joining: joining)
         step.onSignedIn = { [weak self] in self?.onAdded() }
         path.append(.signIn(step))
     }

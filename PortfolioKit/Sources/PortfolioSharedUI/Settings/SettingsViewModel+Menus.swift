@@ -28,15 +28,11 @@ extension SettingsViewModel {
         case .skipBack: skip(isForward: false)
         case .segment(let kind): segment(kind)
         case .credits: credits
-        case .servers: servers
-        case .server(let serverID): server(serverID)
         case .accounts: accounts
-        case .profile(let id): profile(id)
-        case .account(let id): account(id)
+        case .server(let serverID): server(serverID)
         case .picture(let id): picture(id)
-        case .services: services
-        case .seerr: seerrMenu
-        case .seerrAddress: SettingsMenu(id: .seerrAddress, title: "Address", tile: .symbol(Self.symbol(of: .seerr)), sections: [])
+        case .seerr(let account): seerrMenu(account)
+        case .seerrAddress(let account): SettingsMenu(id: id, title: "Address", tile: .symbol(Self.symbol(of: .seerr(account))), sections: [])
         case .developer: developer
         case .about: about
         }
@@ -52,8 +48,9 @@ extension SettingsViewModel {
         ])
     }
 
-    /// The menus the first one lists.
-    static let topLevel: [SettingsMenu.ID] = [.appearance, .video, .audio, .playback, .servers, .accounts, .services, .developer, .about]
+    /// The menus the first one lists, by name (the owner's ask: "re-order the settings menus by
+    /// alphabetical ordering").
+    static let topLevel: [SettingsMenu.ID] = [.about, .appearance, .audio, .developer, .playback, .accounts, .video]
 
     static func title(of menu: SettingsMenu.ID) -> String {
         switch menu {
@@ -61,9 +58,7 @@ extension SettingsViewModel {
         case .video: "Video"
         case .audio: "Audio"
         case .playback: "Playback"
-        case .servers: "Servers"
-        case .accounts: "Accounts & Profiles"
-        case .services: "Services"
+        case .accounts: "Profile & Accounts"
         case .developer: "Developer"
         case .about: "About"
         default: "Settings"
@@ -77,9 +72,8 @@ extension SettingsViewModel {
         case .audio, .objectAudio, .losslessAudio, .audioDelay: "hifispeaker.2"
         case .playback, .minimumQuality, .maximumQuality, .audioLanguage, .subtitleLanguage, .skipForward, .skipBack, .segment, .credits:
             "play.rectangle"
-        case .servers, .server: "server.rack"
-        case .accounts, .profile, .account, .picture: "person.2"
-        case .services: "puzzlepiece.extension"
+        case .server: "server.rack"
+        case .accounts, .picture: "person.2"
         case .seerr, .seerrAddress: "film.stack"
         case .developer: "hammer"
         case .about: "info.circle"
@@ -93,9 +87,7 @@ extension SettingsViewModel {
         case .video: "How Portfolio plays Dolby Vision and lower resolutions."
         case .audio: "How Portfolio plays sound, for your speakers and your room."
         case .playback: "Streaming quality, languages, and skipping, for this profile."
-        case .servers: "The servers added to this \(Self.device), and how fast they are."
-        case .accounts: "The accounts signed in on this \(Self.device)."
-        case .services: "Services that work with your server, such as Seerr."
+        case .accounts: "Your profile and its servers, and switching to another profile."
         case .developer: "What Portfolio shows to help work on it."
         case .about: "Portfolio, its playback engine, and your servers."
         default: nil
@@ -428,34 +420,22 @@ extension SettingsViewModel {
         }
     }
 
-    // MARK: Servers
+    // MARK: A server
 
-    private var servers: SettingsMenu {
-        let rows = sessionManager.servers.map { saved in
-            submenu(.server(saved.id), row: saved.id, title: saved.server.name, value: Self.address(of: saved.server.url),
-                    description: "Jellyfin \(saved.server.version).")
-        }
-        return SettingsMenu(id: .servers, title: "Servers", tile: .symbol(Self.symbol(of: .servers)), summary: Self.summary(of: .servers), sections: [
-            SettingsMenu.Section(id: "servers", rows: rows),
-            SettingsMenu.Section(id: "add", rows: [
-                SettingsMenu.Row(id: "addServer", title: "Add Server", description: "Adds a server by its address, and signs in to it.") { [weak self] in
-                    self?.add(.server)
-                },
-                SettingsMenu.Row(id: "removeAll", title: "Remove All Servers", description: "Signs everyone out and removes every server, so Portfolio starts over as if just installed.",
-                                 kind: .destructive) { [weak self] in self?.confirmRemovingAll() },
-            ]),
-        ])
-    }
-
+    /// One of the open profile's servers, as the Servers menu had it, then its services (the owner's ask:
+    /// "Clicking in one of them would then open it's equivalent page and settings as the server's tab
+    /// right now plus a row inside for services which holds this server's seer information"): its name,
+    /// address and port, Speed Test, Seerr under Services, then signing the profile's account on it out,
+    /// and removing it.
     private func server(_ serverID: MediaServer.ID) -> SettingsMenu {
         guard let saved = sessionManager.servers.first(where: { $0.id == serverID }) else {
-            return SettingsMenu(id: .server(serverID), title: "Server", tile: .symbol(Self.symbol(of: .servers)), sections: [])
+            return SettingsMenu(id: .server(serverID), title: "Server", tile: .symbol(Self.symbol(of: .server(serverID))), sections: [])
         }
         let isMoving = movingServer == serverID
         let host = saved.server.url.host() ?? ""
         let port = Self.port(of: saved.server.url).map(String.init) ?? ""
-        return SettingsMenu(id: .server(serverID), title: saved.server.name, tile: .image(iconURLs[serverID], placeholder: Self.symbol(of: .servers)),
-                            summary: "Jellyfin \(saved.server.version)", sections: [
+        let account = openAccount(on: serverID)
+        var sections = [
             SettingsMenu.Section(id: "server", rows: [
                 info("name", "Name", value: saved.server.name),
                 SettingsMenu.Row(id: "address", title: "Address", value: isMoving ? "Checking…" : host,
@@ -475,10 +455,48 @@ extension SettingsViewModel {
                                  description: speedReport(serverID)) { [weak self] in
                     Task { await self?.testSpeed(of: serverID) }
                 },
-                SettingsMenu.Row(id: "delete", title: "Remove Server", description: "Signs its accounts out and takes them off the profile picker.",
-                                 kind: .destructive) { [weak self] in self?.confirmRemoving(serverID) },
             ]),
-        ])
+        ]
+        var removing = [SettingsMenu.Row]()
+        if let account, let (_, user) = person(account) {
+            sections.append(SettingsMenu.Section(id: "services", header: "Services", rows: [
+                submenu(.seerr(account), row: "seerr", title: "Seerr", value: seerrState(for: account),
+                        description: "Suggests movies that aren’t on \(saved.server.name), and requests them for \(user.name)."),
+            ]))
+            let staysOn = openProfileAccounts.count > 1
+                ? "The profile stays open on its other servers, and \(saved.server.name) signs in with its password again."
+                : "The profile stays on the profile picker, and signs in with its password next time."
+            removing.append(SettingsMenu.Row(
+                id: "signOut", title: "Sign Out",
+                description: "Signs \(user.name) out of \(saved.server.name) on this \(Self.device). \(staysOn)",
+                kind: .destructive
+            ) { [weak self] in self?.confirmSigningOut(account) })
+        }
+        if let open = sessionManager.state.profile, let account = openProfileAccounts.first(where: { $0.serverID == serverID }),
+            account != open.id, let (_, user) = person(account) {
+            removing.append(SettingsMenu.Row(
+                id: "separate", title: "Remove from Profile",
+                description: "Takes \(user.name)’s account on \(saved.server.name) off this profile, to be a profile of its own on the profile picker. It stays signed in.",
+                kind: .destructive
+            ) { [weak self] in self?.separate(account) })
+        }
+        removing.append(SettingsMenu.Row(id: "delete", title: "Remove Server", description: "Signs its accounts out and takes them off the profile picker.",
+                                         kind: .destructive) { [weak self] in self?.confirmRemoving(serverID) })
+        sections.append(SettingsMenu.Section(id: "remove", rows: removing))
+        return SettingsMenu(id: .server(serverID), title: saved.server.name,
+                            tile: .image(iconURLs[serverID], placeholder: Self.symbol(of: .server(serverID))),
+                            summary: "Jellyfin \(saved.server.version)", sections: sections)
+    }
+
+    /// The open profile's account on a server, if it has one signed in there.
+    func openAccount(on serverID: MediaServer.ID) -> ProfileID? {
+        sessionManager.state.profile?.session(on: serverID).map(ProfileID.init)
+    }
+
+    /// The open profile's accounts, signed in or not, its primary's first.
+    var openProfileAccounts: [ProfileID] {
+        guard let open = sessionManager.state.profile else { return [] }
+        return sessionManager.profile(withID: open.id).accounts
     }
 
     private static var addressDescription: String { "Where this \(Self.device) reaches the server, such as 192.168.1.10. Its accounts stay signed in." }
@@ -505,75 +523,78 @@ extension SettingsViewModel {
         }
     }
 
-    // MARK: Accounts & Profiles
+    // MARK: Profile & Accounts
 
+    /// The open profile, drawn large, and its servers (the owner's ask: "inside there you'll see the
+    /// currently loged in profile in big and an option to switch profiles to manage other profiles. So
+    /// it's your profile picture with an edit overlay, profile name, a section with title servers that
+    /// lists all the connected servers to this profile"). At its top, its picture, which opens the pictures
+    /// to choose; its name under it, typed in place (the owner's ask: "Editing the profile name should be
+    /// able to be done in-line bellow the picture"); and Switch Profile under that, in place of its
+    /// server's name (the owner's ask: "a profile doesn't belong to a server"), which closes it for the
+    /// profile picker (the owner's call). Then Servers, each opening its settings and services, with Add
+    /// Server at its header's end (the owner's ask: "a trailing aligned button in the header section"),
+    /// and last, Delete Profile (the owner's ask: "there should be a Delete Profile button. Maybe in a
+    /// addition to actually") and Remove All Servers (the owner's call). Until a profile holds several accounts (#29), its
+    /// servers are its account's one.
     private var accounts: SettingsMenu {
-        let everyone = sessionManager.servers.flatMap { saved in saved.users.map { (saved, $0) } }
-        let profiles = everyone.map { saved, user in
-            submenu(.profile(Self.profile(user, on: saved)), row: "profile/\(saved.id)/\(user.id)", title: user.name, value: saved.server.name,
-                    description: "On the profile picker, from \(saved.server.name).")
-        }
-        let accounts = everyone.filter { saved, user in saved.isSignedIn(user.id) }.map { saved, user in
-            submenu(.account(Self.profile(user, on: saved)), row: "account/\(saved.id)/\(user.id)", title: user.name, value: saved.server.name,
-                    description: "Signed in to \(saved.server.name).")
-        }
-        return SettingsMenu(id: .accounts, title: "Accounts & Profiles", tile: .symbol(Self.symbol(of: .accounts)),
-                            summary: Self.summary(of: .accounts), sections: [
-            SettingsMenu.Section(id: "profiles", header: "Profiles", rows: profiles),
-            SettingsMenu.Section(id: "accounts", header: "Accounts", rows: accounts),
-            SettingsMenu.Section(id: "add", rows: [
-                SettingsMenu.Row(id: "addAccount", title: "Add Account", description: "Signs in to a server added to this \(Self.device), or a new one.") { [weak self] in
-                    self?.add(.account)
-                },
-            ]),
-        ])
-    }
-
-    /// A profile on the profile picker: its picture and name, and the account it's of.
-    private func profile(_ profile: ProfileID) -> SettingsMenu {
-        guard let (saved, user) = person(profile) else {
-            return SettingsMenu(id: .profile(profile), title: "Profile", tile: .symbol(Self.symbol(of: .accounts)), sections: [])
-        }
-        // FIXME: Combine one person's accounts across servers into the profile, and delete it (#29).
-        return SettingsMenu(id: .profile(profile), title: user.name, tile: picture(of: user, on: saved),
-                            summary: "On the profile picker, from \(saved.server.name).", sections: [
-            SettingsMenu.Section(id: "profile", rows: identityRows(profile, user, on: saved) + [
-                info("accounts", "Accounts", value: "\(user.name) on \(saved.server.name)"),
-            ]),
-        ])
-    }
-
-    /// An account signed in on this device: its picture and name, and signing it out.
-    private func account(_ profile: ProfileID) -> SettingsMenu {
-        guard let (saved, user) = person(profile) else {
-            return SettingsMenu(id: .account(profile), title: "Account", tile: .symbol(Self.symbol(of: .accounts)), sections: [])
-        }
-        return SettingsMenu(id: .account(profile), title: user.name, tile: picture(of: user, on: saved),
-                            summary: "Signed in to \(saved.server.name).", sections: [
-            SettingsMenu.Section(id: "account", rows: identityRows(profile, user, on: saved) + [
-                info("server", "Server", value: saved.server.name),
-                SettingsMenu.Row(id: "signOut", title: "Sign Out", description: "Signs out on this \(Self.device). The profile stays on the profile picker, and signs in with its password next time.",
-                                 kind: .destructive) { [weak self] in self?.confirmSigningOut(profile) },
-            ]),
-        ])
-    }
-
-    /// Someone's name and picture: changed on their server while they're signed in here, else only shown.
-    private func identityRows(_ profile: ProfileID, _ user: User, on saved: MediaServer) -> [SettingsMenu.Row] {
-        let isSaving = savingProfile == profile
-        guard saved.isSignedIn(user.id) else {
-            return [info("name", "Name", value: user.name)]
-        }
-        return [
-            SettingsMenu.Row(id: "name", title: "Name", value: isSaving ? "Saving…" : user.name,
-                             description: "Their name on \(saved.server.name), where every Jellyfin app shows it.", kind: .text) { [weak self] in
-                self?.edit("Name", message: "Their name on \(saved.server.name).", text: user.name) { name in
-                    Task { await self?.rename(profile, to: name) }
+        let tile = SettingsMenu.Tile.symbol(Self.symbol(of: .accounts))
+        var sections = [SettingsMenu.Section]()
+        var servers = [SettingsMenu.Row]()
+        if let session, let (saved, user) = person(ProfileID(serverID: session.server.id, userID: session.user.id)) {
+            let profile = ProfileID(serverID: saved.id, userID: user.id)
+            let isSaving = savingProfile == profile
+            let canChange = saved.isSignedIn(user.id)
+            var rows = [
+                SettingsMenu.Row(
+                    id: "profile", title: user.name,
+                    description: canChange ? "Choose a picture for \(user.name) on \(saved.server.name), where every Jellyfin app shows it." : nil,
+                    kind: .profile(pictureURL: client.pictureURL(for: user, on: saved.server), initials: ProfileTile.initials(of: user.name)),
+                    opens: canChange ? .picture(profile) : nil,
+                    select: canChange ? { [weak self] in self?.open(.picture(profile)) } : nil
+                ),
+            ]
+            if canChange {
+                rows.append(SettingsMenu.Row(
+                    id: "name", title: "Name", value: user.name,
+                    description: isSaving ? "Saving…" : "Their name on \(saved.server.name), where every Jellyfin app shows it.",
+                    kind: .name { [weak self] name in
+                        guard name != user.name else { return }
+                        Task { await self?.rename(profile, to: name) }
+                    }
+                ))
+            }
+            rows.append(SettingsMenu.Row(id: "switchProfile", title: "Switch Profile",
+                                         description: "Goes back to “Who’s watching?” to open another profile. \(user.name) stays signed in.") { [weak self] in
+                self?.switchProfile()
+            })
+            sections.append(SettingsMenu.Section(id: "profile", rows: rows))
+            servers = openProfileAccounts.compactMap { account in
+                sessionManager.servers.first { $0.id == account.serverID }.map { saved in
+                    let isSignedIn = saved.isSignedIn(account.userID)
+                    return submenu(.server(saved.id), row: saved.id, title: saved.server.name,
+                                   value: isSignedIn ? Self.address(of: saved.server.url) : "Signed Out",
+                                   description: isSignedIn ? "Jellyfin \(saved.server.version)." : "Signed out on this \(Self.device). Add it again to sign in.")
                 }
-            },
-            submenu(.picture(profile), row: "picture", title: "Picture", value: isSaving ? "Saving…" : nil,
-                    description: "Their picture on \(saved.server.name), where every Jellyfin app shows it."),
-        ]
+            }
+        }
+        let addServer = SettingsMenu.Row(id: "addServer", title: "Add Server",
+                                         description: "Adds a server to this profile by its address, signing in to it with its account there, which can have another name and password.") { [weak self] in
+            self?.add(.server, joining: self?.sessionManager.state.profile?.id)
+        }
+        sections.append(SettingsMenu.Section(id: "servers", header: "Servers", accessory: addServer, rows: servers))
+        var removals = [SettingsMenu.Row]()
+        if let open = sessionManager.state.profile {
+            removals.append(SettingsMenu.Row(
+                id: "deleteProfile", title: "Delete Profile",
+                description: "Signs \(open.session.user.name) out and takes them off the profile picker on this \(Self.device). \(accountsStay(of: open.id)).",
+                kind: .destructive
+            ) { [weak self] in self?.confirmDeleting(open.id) })
+        }
+        removals.append(SettingsMenu.Row(id: "removeAll", title: "Remove All Servers", description: "Signs everyone out and removes every server, so Portfolio starts over as if just installed.",
+                                         kind: .destructive) { [weak self] in self?.confirmRemovingAll() })
+        sections.append(SettingsMenu.Section(id: "remove", rows: removals))
+        return SettingsMenu(id: .accounts, title: Self.title(of: .accounts), tile: tile, summary: Self.summary(of: .accounts), sections: sections)
     }
 
     /// The pictures someone can choose, each shown beside the menu while it has focus.
@@ -636,130 +657,123 @@ extension SettingsViewModel {
         .image(client.pictureURL(for: user, on: saved.server), placeholder: Self.noPicture)
     }
 
-    private static func profile(_ user: User, on saved: MediaServer) -> ProfileID {
-        ProfileID(serverID: saved.id, userID: user.id)
-    }
-
     /// Someone without a picture.
     static let noPicture = "person.crop.circle"
 
-    // MARK: Services and About
+    // MARK: An account's Seerr
 
-    private var services: SettingsMenu {
-        let rows = session.map { session in
-            [submenu(.seerr, title: "Seerr", value: seerrState,
-                     description: "Suggests movies that aren’t on \(session.server.name), and requests them for you.")]
-        } ?? [info("none", "No Services Yet")]
-        return SettingsMenu(id: .services, title: "Services", tile: .symbol(Self.symbol(of: .services)), summary: Self.summary(of: .services), sections: [
-            SettingsMenu.Section(id: "services", rows: rows),
-        ])
+    /// An account's Seerr, in a word: off until it's connected for its server and signed in, here or by
+    /// its server, and while it's turned off.
+    private func seerrState(for account: ProfileID) -> String {
+        let fromServer = seerrComesFromServer(for: account)
+        guard isSeerrConnected(for: account) || fromServer else { return "Off" }
+        guard fromServer || seerr.session(for: account) != nil else { return "Not Signed In" }
+        return (preferences(of: account)?.usesSeerr ?? true) ? "On" : "Off"
     }
 
-    /// Seerr for the open profile, in a word: off until it's connected and they're signed in, and while
-    /// they've turned it off.
-    private var seerrState: String {
-        guard let profile else { return "Off" }
-        let throughServer = seerr.seerrThroughServer(for: profile)?.account != nil
-        guard seerr.server(for: profile.serverID) != nil || throughServer else { return "Off" }
-        guard seerr.session(for: profile) != nil || throughServer else { return "Not Signed In" }
-        return (profilePreferences?.usesSeerr ?? true) ? "On" : "Off"
-    }
-
-    /// Seerr for the open profile: its address, shared by everyone on their server, and their own
-    /// sign-in. Each row keeps its place as Seerr is connected and signed in to and out of, so the row
-    /// with focus is never taken away; disconnecting goes back out of the menu first.
+    /// An account's Seerr: the Seerr its server goes with, shared by everyone on it, and the account's own
+    /// sign-in. Each row keeps its place as the account signs in and out, so the row with focus is never
+    /// taken away; disconnecting goes back out of the menu first.
     ///
-    /// Where their server reaches Seerr for them and they have no sign-in of their own here, it's the
-    /// same menu, as though they'd signed in (the owner's ask: "look like you've already loged into
-    /// seerr if it's setup in the plugin"): Seerr and Hide Adult Content, theirs to change, then their
-    /// account, with Sign Out and Disconnect Seerr there but not to be chosen, as the server signs them
-    /// in and its admin set Seerr up (`seerrThroughServerSections`), and no Address (the owner's call:
-    /// "the address menu shouldn't exist in this case"), the tile Seerr's icon from where Seerr says it's
-    /// reached. Where the server's Seerr has no account for them, Address stays, to connect one of their
-    /// own (mine).
-    private var seerrMenu: SettingsMenu {
-        let tile = SettingsMenu.Tile.symbol(Self.symbol(of: .seerr))
-        guard let session, let profile else {
-            return SettingsMenu(id: .seerr, title: "Seerr", tile: tile, sections: [])
+    /// Signed in by its server (`seerrComesFromServer(for:)`), which wins over a sign-in of its own here,
+    /// it's the same menu, as though it had signed in here (the owner's ask: "look like you've already
+    /// loged into seerr if it's setup in the plugin"): Seerr and Hide Adult Content, its to change, then
+    /// its account, with Sign Out and Disconnect Seerr there but not to be chosen, as the server signs it
+    /// in and its admin set Seerr up (`seerrThroughServerSections`), and no Address (the owner's call: "the
+    /// address menu shouldn't exist in this case"), the tile Seerr's icon from where Seerr says it's
+    /// reached.
+    ///
+    /// Not signed in, it's Sign In, which on the TV opens the form to sign in with
+    /// (`SeerrSignInViewModel`), with what the server says where its Seerr has no account for it, and
+    /// Disconnect Seerr while one is connected; iPhone, iPad and Mac show the form in its place
+    /// (`showsSeerrMenu(for:)`).
+    private func seerrMenu(_ account: ProfileID) -> SettingsMenu {
+        let id = SettingsMenu.ID.seerr(account)
+        let tile = SettingsMenu.Tile.symbol(Self.symbol(of: id))
+        guard let (saved, user, _) = signedIn(account) else {
+            return SettingsMenu(id: id, title: "Seerr", tile: tile, sections: [])
         }
-        let signedIn = seerr.session(for: profile)
-        let throughServer = seerr.seerrThroughServer(for: profile)
-        // A sign-in of their own here wins; a Seerr connected here without one isn't used, so it isn't shown.
-        let fromServer = seerrComesFromServer
-        let connected = fromServer ? nil : seerr.server(for: session.server.id)
-        let serversAddress = fromServer ? throughServer?.account?.address : nil
-        let address = connected.map { Self.address(of: $0.url) } ?? ""
-        let addressDescription = fromServer
-            ? Self.seerrNoAccountAddressDescription(server: session.server.name)
-            : throughServer?.account == nil
-            ? Self.seerrAddressDescription(server: session.server.name)
-            : Self.seerrOwnAddressDescription(server: session.server.name)
-        let addressValue = isConnectingSeerr ? "Connecting…" : connected != nil ? address : "Not Set"
-        // Signed in by the server, there's no address of theirs to set.
-        let addressRows = fromServer && throughServer?.account != nil ? [] : [
-            SettingsMenu.Row(id: "address", title: "Address", value: addressValue,
-                             description: addressDescription, kind: .text) { [weak self] in
-                self?.edit("Seerr’s Address", message: addressDescription, text: address) { typed in
-                    Task { await self?.connectSeerr(at: typed) }
-                }
-            },
+        let serverName = saved.server.name
+        let preferences = self.preferences(of: account)
+        let ownSignIn = seerr.session(for: account)
+        let throughServer = seerr.seerrThroughServer(for: account)
+        let fromServer = seerrComesFromServer(for: account)
+        let connected = seerr.server(for: account.serverID)
+        let toggles = [
+            setting(
+                "usesSeerr", "Seerr", isOn: preferences?.usesSeerr ?? true,
+                description: "Suggests movies that aren’t on \(serverName), in Home’s rows, and lets you request them. Off, you stay signed in."
+            ) { preferences?.usesSeerr = $0 },
+            setting(
+                "hidesAdultContent", "Hide Adult Content", isOn: preferences?.hidesAdultContent ?? true,
+                description: Self.adultContentDescription(server: serverName)
+            ) { preferences?.hidesAdultContent = $0 },
         ]
-        var sections = [
-            SettingsMenu.Section(id: "seerr", rows: addressRows + (signedIn == nil && throughServer?.account == nil ? [] : [
-                setting(
-                    "usesSeerr", "Seerr", isOn: profilePreferences?.usesSeerr ?? true,
-                    description: "Suggests movies that aren’t on \(session.server.name), in Home’s rows, and lets you request them. Off, you stay signed in."
-                ) { [profilePreferences] in profilePreferences?.usesSeerr = $0 },
-                setting(
-                    "hidesAdultContent", "Hide Adult Content", isOn: profilePreferences?.hidesAdultContent ?? true,
-                    description: Self.adultContentDescription(server: session.server.name)
-                ) { [profilePreferences] in profilePreferences?.hidesAdultContent = $0 },
-            ])),
-        ]
+        let disconnectRow = SettingsMenu.Row(id: "disconnect", title: "Disconnect Seerr",
+                                             description: "Forgets Seerr for \(serverName), and signs everyone on it out of Seerr on this \(Self.device).",
+                                             kind: .destructive) { [weak self] in self?.confirmDisconnectingSeerr(account) }
+        let disconnect = SettingsMenu.Section(id: "disconnect", rows: [disconnectRow])
+        var sections: [SettingsMenu.Section]
         if fromServer, let throughServer {
-            sections += seerrThroughServerSections(throughServer, server: session.server.name)
-        } else if signedIn == nil, let throughServer, throughServer != .none {
-            // Connected here but not signed in: through the server meanwhile, until they are.
-            sections.insert(SettingsMenu.Section(id: "throughServer", header: "Through \(session.server.name)", rows: [
-                SettingsMenu.Row(id: "throughServer", title: "Account", value: throughServer.account?.user.name ?? "None",
-                                 description: Self.seerrThroughServerDescription(throughServer, server: session.server.name), kind: .info),
-            ]), at: 1)
-        }
-        if let connected {
-            // Its title changes as the profile signs in and out, so focus stays on it.
-            let account = signedIn.map { signedIn in
-                SettingsMenu.Row(id: "account", title: "Sign Out", value: signedIn.user.name,
-                                 description: seerrAccountDescription(of: signedIn, on: session.server.id),
-                                 kind: .destructive) { [weak self] in
-                    Task { await self?.signOutOfSeerr() }
-                }
-            } ?? SettingsMenu.Row(id: "account", title: "Sign In",
-                                  description: "Picks the account to sign in to Seerr with: yours on \(session.server.name), with no password, or another.") { [weak self] in
-                self?.signInToSeerr()
-            }
-            sections.append(SettingsMenu.Section(id: "account", header: "Account", rows: [account]))
-            sections.append(SettingsMenu.Section(id: "disconnect", rows: [
-                SettingsMenu.Row(id: "disconnect", title: "Disconnect Seerr",
-                                 description: "Forgets Seerr for \(session.server.name), and signs everyone on it out of Seerr on this \(Self.device).",
-                                 kind: .destructive) { [weak self] in self?.confirmDisconnectingSeerr() },
-            ]))
-        }
-        let summary = if let connected {
-            "Seerr \(connected.version), for everyone on \(session.server.name), each with a sign-in of their own."
-        } else if let account = throughServer?.account {
-            "Seerr \(account.version), which \(session.server.name) reaches for you as your own Seerr account."
-        } else if throughServer == .noAccount {
-            "\(session.server.name) reaches a Seerr, which has no account for you yet."
+            sections = [SettingsMenu.Section(id: "seerr", rows: toggles)] + seerrThroughServerSections(throughServer, server: serverName)
+        } else if let ownSignIn, let connected {
+            let address = Self.address(of: connected.url)
+            let addressDescription = Self.seerrAddressDescription(server: serverName)
+            sections = [
+                SettingsMenu.Section(id: "seerr", rows: [
+                    SettingsMenu.Row(id: "address", title: "Address", value: isConnectingSeerr ? "Connecting…" : address,
+                                     description: addressDescription, kind: .text) { [weak self] in
+                        self?.edit("Seerr’s Address", message: addressDescription, text: address) { typed in
+                            Task { await self?.connectSeerr(at: typed, for: account) }
+                        }
+                    },
+                ] + toggles),
+                // Sign Out beside Disconnect Seerr, with no header (the owner's ask: "Account shoulnd't
+                // need a section header and the log out should be next to disconnect seerr"). Its title
+                // changes as the account signs in and out, in a section of the same ID, so focus stays on it.
+                SettingsMenu.Section(id: "account", rows: [
+                    SettingsMenu.Row(id: "account", title: "Sign Out", value: ownSignIn.user.name,
+                                     description: seerrAccountDescription(of: ownSignIn, for: account),
+                                     kind: .destructive) { [weak self] in
+                        Task { await self?.signOutOfSeerr(account) }
+                    },
+                    disconnectRow,
+                ]),
+            ]
         } else {
-            "Seerr suggests movies that aren’t on \(session.server.name), and requests them for you. Connect it by its address."
+            sections = [
+                SettingsMenu.Section(id: "account", rows: [
+                    SettingsMenu.Row(id: "account", title: "Sign In",
+                                     description: "Connects Seerr by its address and signs in to it, as \(user.name) with no password, or as another account.") { [weak self] in
+                        self?.signInToSeerr(account)
+                    },
+                ]),
+            ]
+            if let throughServer, throughServer == .noAccount {
+                sections.append(SettingsMenu.Section(id: "throughServer", header: "Through \(serverName)", rows: [
+                    SettingsMenu.Row(id: "throughServer", title: "Account", value: "None",
+                                     description: Self.seerrThroughServerDescription(throughServer, server: serverName), kind: .info),
+                ]))
+            }
+            if connected != nil { sections.append(disconnect) }
         }
+        let summary = if fromServer, let account = throughServer?.account {
+            "Seerr \(account.version), which \(serverName) reaches for you as your own Seerr account."
+        } else if let connected {
+            "Seerr \(connected.version), for everyone on \(serverName), each with a sign-in of their own."
+        } else if throughServer == .noAccount {
+            "\(serverName) reaches a Seerr, which has no account for you yet. Sign in to a Seerr of your own by its address."
+        } else {
+            "Seerr suggests movies that aren’t on \(serverName), and requests them for you. Sign in to it by its address."
+        }
+        let serversAddress = fromServer ? throughServer?.account?.address : nil
         return SettingsMenu(
-            id: .seerr,
+            id: id,
             title: "Seerr",
-            // The server's Seerr's icon from where Seerr says it is, else Seerr's symbol, as when it can't
-            // be reached there.
-            tile: (connected?.iconURL ?? serversAddress.map { SeerrServer(url: $0, version: "").iconURL })
-                .map { .image($0, placeholder: Self.symbol(of: .seerr)) } ?? tile,
+            // The server's Seerr's icon from where Seerr says it is, else the one connected here's, else
+            // Seerr's symbol, as when it can't be reached there.
+            tile: (serversAddress.map { SeerrServer(url: $0, version: "").iconURL } ?? connected?.iconURL)
+                .map { .image($0, placeholder: Self.symbol(of: id)) } ?? tile,
             summary: summary,
             sections: sections
         )
@@ -772,8 +786,8 @@ extension SettingsViewModel {
     }
 
     /// Seerr's Account and Disconnect Seerr while it comes from the profile's server: where they'd be
-    /// with a Seerr of this device's, with nothing to choose, each saying why. The same rows as signed
-    /// in, so focus keeps its place as they connect a Seerr of their own.
+    /// with a Seerr of this device's, side by side with no header, with nothing to choose, each saying
+    /// why. The same rows as signed in, so focus keeps its place as they connect a Seerr of their own.
     private func seerrThroughServerSections(_ throughServer: SeerrThroughServer, server: String) -> [SettingsMenu.Section] {
         let account = SettingsMenu.Row(
             id: "account",
@@ -787,10 +801,7 @@ extension SettingsViewModel {
             description: "\(server) reaches this Seerr for everyone on it, set up by whoever runs \(server) in Portfolio’s plugin, so it can’t be disconnected here.",
             kind: .destructive
         )
-        return [
-            SettingsMenu.Section(id: "account", header: "Account", rows: [account]),
-            SettingsMenu.Section(id: "disconnect", rows: [disconnect]),
-        ]
+        return [SettingsMenu.Section(id: "account", rows: [account, disconnect])]
     }
 
     /// What reaching Seerr through the server means for the profile: Seerr's account for them, or that it
@@ -799,17 +810,6 @@ extension SettingsViewModel {
         throughServer.account == nil
             ? "\(server) reaches a Seerr, which has no account for you. Someone who runs it can import you from Jellyfin, in Seerr’s Users, or have Portfolio’s plugin give everyone one."
             : "\(server) signs you in to Seerr as your own Seerr account, set up by whoever runs \(server), so there’s nothing to sign in to or out of here."
-    }
-
-    /// Seerr's address while the server's Seerr has no account for the profile: one of their own, to
-    /// sign in to with an account they have.
-    static func seerrNoAccountAddressDescription(server: String) -> String {
-        "\(server)’s Seerr has no account for you. To use a Seerr with a sign-in of your own, connect it here, such as 192.168.1.10:\(SeerrClient.defaultHTTPPort)."
-    }
-
-    /// Seerr's address while the server reaches Seerr for the profile: one of their own, in its place.
-    static func seerrOwnAddressDescription(server: String) -> String {
-        "\(server) reaches Seerr for you. To use another Seerr, or the same one with a sign-in of your own, connect it here, such as 192.168.1.10:\(SeerrClient.defaultHTTPPort)."
     }
 
     static func seerrAddressDescription(server: String) -> String {

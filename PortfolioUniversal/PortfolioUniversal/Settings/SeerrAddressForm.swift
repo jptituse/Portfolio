@@ -1,36 +1,30 @@
+import PortfolioShared
 import PortfolioSharedUI
 import SwiftUI
 
 /// Seerr's address and port, typed in two fields, with a button at the bottom that connects Seerr there
-/// (the owner's ask, in place of a row whose button asked for the address in an alert). It's Seerr's own
-/// page while none is connected, headed as the page is, and then turns into Seerr's menu, its account
-/// picker over it; once one is, it's the page Seerr's Address row opens, which goes back once Seerr is
-/// connected at the address typed.
+/// (the owner's ask, in place of a row whose button asked for the address in an alert): the page an
+/// account's Seerr's Address row opens, which goes back once Seerr is connected at the address typed.
+/// Signing in to a Seerr not connected yet types its address in the form to sign in
+/// (`SeerrSignInView`).
 struct SeerrAddressForm: View {
     let viewModel: SettingsViewModel
-    /// What heads Seerr's own page, while none is connected.
-    let header: SettingsViewModel.PageHeader?
+    /// The account whose Seerr it is.
+    let account: ProfileID
 
     /// What's typed, starting on where Seerr is.
     @State private var fields: SeerrAddressFields
     @FocusState private var focus: Field?
     @Environment(\.dismiss) private var dismiss
 
-    init(viewModel: SettingsViewModel, header: SettingsViewModel.PageHeader?) {
+    init(viewModel: SettingsViewModel, account: ProfileID) {
         self.viewModel = viewModel
-        self.header = header
-        _fields = State(initialValue: viewModel.seerrAddressFields)
+        self.account = account
+        _fields = State(initialValue: viewModel.seerrAddressFields(for: account))
     }
 
     var body: some View {
         Form {
-            if let header {
-                Section {
-                    EmptyView()
-                } header: {
-                    SettingsPageHeaderView(header: header)
-                }
-            }
             Section {
                 TextField("Address", text: $fields.host, prompt: Text(verbatim: Metrics.hostPrompt))
                     .focused($focus, equals: .host)
@@ -76,13 +70,10 @@ struct SeerrAddressForm: View {
             #endif
         }
         .formStyle(.grouped)
-        .onAppear {
-            if header != nil, fields.host.isEmpty { focus = .host }
-        }
     }
 
     private var description: some View {
-        Text(viewModel.seerrAddressFieldsDescription)
+        Text(viewModel.seerrAddressFieldsDescription(for: account))
     }
 
     private var connectButton: some View {
@@ -105,15 +96,14 @@ struct SeerrAddressForm: View {
     /// connecting.
     private var canConnect: Bool {
         !viewModel.isConnectingSeerr && !fields.address.isEmpty
-            && (!viewModel.isSeerrConnected || fields.address != viewModel.seerrAddressFields.address)
+            && (!viewModel.isSeerrConnected(for: account) || fields.address != viewModel.seerrAddressFields(for: account).address)
     }
 
     private func connect() {
         guard canConnect else { return }
         focus = nil
-        let isChanging = header == nil
         Task {
-            if await viewModel.connectSeerr(fields), isChanging { dismiss() }
+            if await viewModel.connectSeerr(fields, for: account) { dismiss() }
         }
     }
 }

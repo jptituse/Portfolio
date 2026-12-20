@@ -21,19 +21,22 @@ public struct Credit: Hashable, Sendable, Identifiable {
     public let role: String?
     /// The tag of the person's picture, opaque like `MediaItem.images`, or nil without one.
     public let imageTag: String?
+    /// The server the person is on, as `MediaItem.serverID`: their `personID` is only that server's.
+    public let serverID: String?
 
     public var id: String { "\(personID)/\(kind)/\(role ?? "")" }
 
     /// Who's credited.
     public var person: Person {
-        Person(id: personID, name: name, imageTag: imageTag)
+        Person(id: personID, name: name, imageTag: imageTag, serverID: serverID)
     }
 
-    public init(personID: String, name: String, kind: Kind, role: String? = nil, imageTag: String? = nil) {
+    public init(personID: String, name: String, kind: Kind, role: String? = nil, imageTag: String? = nil, serverID: String? = nil) {
         self.personID = personID
         self.name = name
         self.kind = kind
         self.role = role
         self.imageTag = imageTag
+        self.serverID = serverID
     }
 }

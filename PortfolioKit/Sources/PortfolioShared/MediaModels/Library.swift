@@ -20,11 +20,14 @@ public struct Library: Hashable, Sendable, Identifiable {
     public let kind: Kind
     /// The library's images by kind, opaque like `MediaItem.images`.
     public let images: [MediaImageKind: String]
+    /// The server it's on, as `MediaItem.serverID`.
+    public let serverID: String?
 
-    public init(id: String, name: String, kind: Kind, images: [MediaImageKind: String] = [:]) {
+    public init(id: String, name: String, kind: Kind, images: [MediaImageKind: String] = [:], serverID: String? = nil) {
         self.id = id
         self.name = name
         self.kind = kind
         self.images = images
+        self.serverID = serverID
     }
 }

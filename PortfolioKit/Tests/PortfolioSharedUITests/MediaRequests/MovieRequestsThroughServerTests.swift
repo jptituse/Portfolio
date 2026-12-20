@@ -164,7 +164,8 @@ struct MovieRequestsThroughServerTests {
         #expect(!requests.isAvailable)
     }
 
-    @Test func aSignInOfTheirOwnWins() async throws {
+    /// The owner's call: "Server's plugin wins".
+    @Test func theServersSeerrWinsOverASignInOfTheirOwn() async throws {
         jellyfin.portfolioPlugin = .init(seerr: seerr)
         let accounts = SeerrAccounts.mocked()
         let (profile, requests) = try await open(accounts)
@@ -175,8 +176,26 @@ struct MovieRequestsThroughServerTests {
         let suggested = await requests.suggestions(like: try await watched())
 
         #expect(suggested.map(\.name) == ["Contact"])
+        #expect(requests.seerrSession?.isThroughServer == true)
+        #expect(throughServer().contains { $0.url?.path == "/Portfolio/Seerr/api/v1/movie/1/recommendations" })
+        // Their own sign-in stays, should the server stop reaching Seerr for them.
+        #expect(accounts.session(for: profile) != nil)
+    }
+
+    @Test func aSignInOfTheirOwnStandsWhereTheServersSeerrHasNoAccountForThem() async throws {
+        jellyfin.portfolioPlugin = .init(seerr: seerr, usersWithoutSeerrAccounts: ["alex"])
+        let accounts = SeerrAccounts.mocked()
+        let (profile, requests) = try await open(accounts)
+        try accounts.connect(try await accounts.client.validateServer(at: seerr.url), to: profile.serverID)
+        try await accounts.signIn(as: try #require(sessionManager.state.session), jellyfin: client)
+
+        await requests.findSeerrThroughServer(waitingAtMost: .seconds(10))
+        let suggested = await requests.suggestions(like: try await watched())
+
+        #expect(accounts.seerrThroughServer(for: profile) == .noAccount)
+        #expect(suggested.map(\.name) == ["Contact"])
         #expect(requests.seerrSession?.isThroughServer == false)
-        #expect(throughServer().isEmpty)
+        #expect(!throughServer().contains { $0.url?.path == "/Portfolio/Seerr/api/v1/movie/1/recommendations" })
     }
 
     @Test func waitsNoLongerThanAskedForTheServersWord() async throws {

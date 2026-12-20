@@ -295,8 +295,12 @@ extension HomeViewModel {
     ///   appears in row 4 then we should avoid placing rows that display it in spot number 2,3,5, and 6",
     ///   and "for rows that repeat titles we should apply that to all rows"), Continue Watching and the
     ///   Top 10s included,
+    /// - a collection's row where it would keep a Top 10 still to place from its place by
+    ///   `topTenLatestPlace`,
     ///
-    /// the group's first row reading the rows before it, so both hold across groups. Where every row
+    /// the group's first row reading the rows before it, so both hold across groups. A Top 10 that reaches
+    /// its latest place goes there, whatever it shares with the rows before it (`topTenLatestPlace`), or as
+    /// soon after as it can keep its distance, where it loaded too late. Where every row
     /// that may go next shares titles with those before it, the first of them that still has as many as it
     /// shows with (`fewestToShow`, from its source) once those titles are left out goes, without them (the
     /// owner's ask: "removing the duplicated movies if we have no choice but to have rows that share
@@ -341,7 +345,20 @@ extension HomeViewModel {
     /// of those sharing fewest, as it is. None while only special sections too close to the last are left.
     static func nextToPlace(after placed: [RelatedMediaGroup], from candidates: [CandidateRow]) -> (index: Int, row: RelatedMediaGroup)? {
         let isSpaced = rowsSinceSpecialSection(in: placed) >= specialSectionSpacing
-        let ready = candidates.indices.filter { isSpaced || !candidates[$0].row.style.isSpecialSection }
+        // The place being filled, Continue Watching the first where it shows.
+        let place = placed.count + 1
+        let topTens = candidates.indices.filter { candidates[$0].row.style == .ranked }
+        let latestPlace = latestPlaceForTopTen(of: topTens.count)
+        if isSpaced, place >= latestPlace, let due = topTens.first {
+            return (due, candidates[due].row)
+        }
+        let ready = candidates.indices.filter { index in
+            let style = candidates[index].row.style
+            guard style.isSpecialSection else { return true }
+            // A collection's row waits where the next special section it allows would come after the Top
+            // 10's place.
+            return isSpaced && (style == .ranked || place + specialSectionSpacing < latestPlace)
+        }
         let nearby = placed.suffix(collisionReach).map(titles(of:))
         let shared = Dictionary(uniqueKeysWithValues: ready.map { index in
             let titles = titles(of: candidates[index].row)
@@ -357,6 +374,13 @@ extension HomeViewModel {
         // `min` keeps the first of those that compare equal, the first to have loaded.
         let fewest = ready.min { shared[$0, default: 0] < shared[$1, default: 0] }
         return fewest.map { ($0, candidates[$0].row) }
+    }
+
+    /// The place the next Top 10 takes at the latest, with `topTens` of them still to place:
+    /// `topTenLatestPlace` for the last, and `specialSectionSpacing` and one more sooner for each still to
+    /// come after it; as good as none with none.
+    static func latestPlaceForTopTen(of topTens: Int) -> Int {
+        topTens == 0 ? .max : topTenLatestPlace - (topTens - 1) * (specialSectionSpacing + 1)
     }
 
     /// `candidate`'s row without the items whose titles are among `titles`, if it can be cut down so and
@@ -392,6 +416,12 @@ extension HomeViewModel {
     static let specialSectionSpacing = 4
     /// How many rows before a row it shares no titles with (the owner's ask).
     static let collisionReach = 2
+    /// The place on Home a Top 10 takes at the latest, Continue Watching counting as the first where it
+    /// shows (the owner's ask: "a top 10s normally is within the top 5-7 sections and at most in the top
+    /// 15"), where its source loaded with the rows placed before it. With both Top 10s still to place, the
+    /// first goes `specialSectionSpacing` and one more rows sooner, so the second can still keep its
+    /// distance.
+    static let topTenLatestPlace = 15
     /// How many rows Home places together, a group at a time: the owner's ("groups of 20 home rows").
     static let rankingGroupSize = 20
     /// How few rows placed but not showing yet are left before Home gathers the next group, so it's

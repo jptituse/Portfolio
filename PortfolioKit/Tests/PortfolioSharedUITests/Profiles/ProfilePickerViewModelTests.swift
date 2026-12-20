@@ -43,6 +43,53 @@ struct ProfilePickerViewModelTests {
         #expect(viewModel.tiles[0].pictureURL?.query()?.contains("tag=avatar") == true)
     }
 
+    /// Signs Alex in to Living Room, then adds their account on another server to the same profile, as
+    /// Add Server in Profile & Accounts does, and goes back to the picker.
+    func addOfficeToAlex(on office: MockJellyfinServer) async throws {
+        try await addProfile("alex", password: "hunter2", on: livingRoom)
+        let client = JellyfinServerClient.mocked
+        let living = try #require(sessionManager.profiles.first?.id)
+        let session = try await client.signIn(to: try await client.validateServer(at: office.url), username: "alex", password: "work")
+        try sessionManager.add(session, joining: living)
+    }
+
+    @Test func showsAProfileWithAccountsOnTwoServersOnceWithBothServersNames() async throws {
+        let office = MockJellyfinServer(name: "Office", accounts: [.init(name: "alex", password: "work")])
+        try await addOfficeToAlex(on: office)
+
+        #expect(viewModel.tiles.map(\.name) == ["alex"])
+        #expect(viewModel.tiles.map(\.detail) == ["Living Room and Office"])
+        #expect(viewModel.deletion(of: try tile("alex").id)?.message.contains("Their accounts on Living Room and Office stay") == true)
+    }
+
+    @Test func opensAProfileOnEachOfItsServersAndWithOneOffline() async throws {
+        do {
+            let office = MockJellyfinServer(name: "Office", accounts: [.init(name: "alex", password: "work")])
+            try await addOfficeToAlex(on: office)
+            await viewModel.open(try tile("alex").id)
+            #expect(sessionManager.state.profile?.sessions.map(\.server.name) == ["Living Room", "Office"])
+            sessionManager.closeProfile()
+        }
+
+        // Office can't be reached now, and its saved session opens anyway.
+        await viewModel.open(try tile("alex").id)
+
+        #expect(sessionManager.state.profile?.sessions.map(\.server.name) == ["Living Room", "Office"])
+        #expect(sessionManager.state.session?.server.name == "Living Room")
+    }
+
+    @Test func deletingACombinedProfileLetsGoOfEachAccount() async throws {
+        let office = MockJellyfinServer(name: "Office", accounts: [.init(name: "alex", password: "work")])
+        try await addOfficeToAlex(on: office)
+        var deleted: [ProfileID] = []
+        viewModel.onDeleted = { deleted.append($0) }
+
+        await viewModel.delete(try tile("alex").id)
+
+        #expect(deleted.map(\.serverID) == [livingRoom.id, office.id])
+        #expect(viewModel.tiles.isEmpty)
+    }
+
     @Test func openingASignedInProfileSignsTheAppIn() async throws {
         try await addProfile("alex", password: "hunter2", on: livingRoom)
 

@@ -200,6 +200,12 @@ struct MainNavigationView: View {
         }
         .overlay { RemoteControlMessageView(viewModel: currentProfile.remoteControl) }
         .onAppear(perform: currentProfile.remoteControl.start)
+        // The profile picker's Profile Settings opens the profile onto Settings › Profile & Accounts.
+        .onAppear {
+            guard currentProfile.takeOpensOnSettings() else { return }
+            viewModel.selection = .settings
+            settings.open(.accounts)
+        }
         // Requests joins the sidebar while the profile can manage them in Seerr, and leaves it once they
         // can't.
         .onAppear { viewModel.requests?.start() }

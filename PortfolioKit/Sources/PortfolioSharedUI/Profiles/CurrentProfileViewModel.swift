@@ -14,24 +14,26 @@ public final class CurrentProfileViewModel {
     @ObservationIgnored private let sessionManager: SessionManager
     @ObservationIgnored private let seerr: SeerrAccounts
     @ObservationIgnored private let devicePreferences: DevicePreferences
+    // Each kept by item and its server (`MediaItem.key`): Jellyfin makes an item's ID from its file's
+    // path, so two of a profile's servers can share IDs.
     /// Where items play from, found ahead of Play, by item.
-    @ObservationIgnored private var preparedSources: [MediaItem.ID: PreparedSource] = [:]
+    @ObservationIgnored private var preparedSources: [MediaItem.Key: PreparedSource] = [:]
     /// Each item's details, asked once a full-screen card or page shows them, kept while the profile is
     /// open. A failed ask is forgotten, so the next asks again.
-    @ObservationIgnored private var details: [MediaItem.ID: Task<MediaItemDetails, any Error>] = [:]
+    @ObservationIgnored private var details: [MediaItem.Key: Task<MediaItemDetails, any Error>] = [:]
     /// Items like each item, asked along with its details, so its page opens with them.
-    @ObservationIgnored private var similarItems: [MediaItem.ID: Task<[MediaItem], any Error>] = [:]
+    @ObservationIgnored private var similarItems: [MediaItem.Key: Task<[MediaItem], any Error>] = [:]
     /// Each show's episodes, by show, asked along with a show's or an episode's details.
-    @ObservationIgnored private var episodes: [String: Task<[MediaItem], any Error>] = [:]
+    @ObservationIgnored private var episodes: [MediaItem.Key: Task<[MediaItem], any Error>] = [:]
     /// The answers so far, so a page opens on them rather than waiting a moment for the asks to end.
-    @ObservationIgnored private var knownDetails: [MediaItem.ID: MediaItemDetails] = [:]
-    @ObservationIgnored private var knownSimilarItems: [MediaItem.ID: [MediaItem]] = [:]
-    @ObservationIgnored private var knownEpisodes: [String: [MediaItem]] = [:]
+    @ObservationIgnored private var knownDetails: [MediaItem.Key: MediaItemDetails] = [:]
+    @ObservationIgnored private var knownSimilarItems: [MediaItem.Key: [MediaItem]] = [:]
+    @ObservationIgnored private var knownEpisodes: [MediaItem.Key: [MediaItem]] = [:]
     /// Each show's episodes as the server has them, asked ahead of Play on the show, by show.
-    @ObservationIgnored private var preparedEpisodes: [String: PreparedEpisodes] = [:]
+    @ObservationIgnored private var preparedEpisodes: [MediaItem.Key: PreparedEpisodes] = [:]
     /// The cards of shows whose details were asked for, by show, to show their next episode again
     /// once one has played.
-    @ObservationIgnored private var showCards: [String: NSHashTable<MediaCardViewModel>] = [:]
+    @ObservationIgnored private var showCards: [MediaItem.Key: NSHashTable<MediaCardViewModel>] = [:]
     /// Where the profile got to in what they've played here, for every card to show.
     public let userDataUpdates = UserDataUpdates()
     /// The profile's own settings.
@@ -50,6 +52,9 @@ public final class CurrentProfileViewModel {
     /// Finding subtitles for what's on the server, from the player and an item's page, or reporting
     /// them through Seerr for someone the server doesn't let find them (#75).
     public let subtitles: SubtitleFinding
+    /// Whether the main UI opens onto Settings › Profile & Accounts rather than Home, as the profile
+    /// picker's Profile Settings asks: read once, as the main UI first shows (`takeOpensOnSettings()`).
+    @ObservationIgnored var opensOnSettings = false
 
     init(
         client: JellyfinServerClient,
@@ -62,9 +67,8 @@ public final class CurrentProfileViewModel {
         self.sessionManager = sessionManager
         self.seerr = seerr
         self.devicePreferences = devicePreferences
-        let preferences = sessionManager.state.session.map { session in
-            ProfilePreferences(profile: ProfileID(serverID: session.server.id, userID: session.user.id), defaults: defaults)
-        }
+        // Kept by the profile's ID, the account it started from, whichever of its accounts are open.
+        let preferences = sessionManager.state.profile.map { ProfilePreferences(profile: $0.id, defaults: defaults) }
         self.preferences = preferences
         movieRequests = MovieRequests(accounts: seerr, client: client, sessionManager: sessionManager, preferences: preferences)
         subtitles = SubtitleFinding(client: client, sessionManager: sessionManager, movieRequests: movieRequests, preferences: preferences)
@@ -89,14 +93,14 @@ public final class CurrentProfileViewModel {
         )
     }
 
-    /// Who's signed in, with their picture and the server they're on.
+    /// Who's signed in, with the lead account's name and picture, and the servers they're on.
     public var tile: ProfileTile? {
-        sessionManager.state.session.map { session in
+        sessionManager.state.profile.map { profile in
             ProfileTile(
-                id: session.user.id,
-                name: session.user.name,
-                detail: session.server.name,
-                pictureURL: client.pictureURL(for: session.user, on: session.server)
+                id: profile.session.user.id,
+                name: profile.session.user.name,
+                detail: ProfileTile.serverNames(profile.sessions.map(\.server.name)),
+                pictureURL: client.pictureURL(for: profile.session.user, on: profile.session.server)
             )
         }
     }
@@ -106,11 +110,12 @@ public final class CurrentProfileViewModel {
     }
 
     /// The profile's Home, loading from their server, its rows of movies like one they watched going on
-    /// with Seerr's suggestions while Seerr is available for them.
+    /// with Seerr's suggestions while Seerr is available for them, its head from each of their servers.
     public func makeHomeViewModel() -> HomeViewModel {
         HomeViewModel(
             client: client,
             session: sessionManager.state.session,
+            otherSessions: Array(sessionManager.state.profile?.sessions.dropFirst() ?? []),
             userDataUpdates: userDataUpdates,
             preferences: preferences,
             movieRequests: movieRequests
@@ -120,6 +125,12 @@ public final class CurrentProfileViewModel {
     /// Settings, for this device and this profile.
     ///
     /// - Parameter engine: the playback engine's name and version, for About.
+    /// Whether the main UI opens onto Settings › Profile & Accounts, once: asked again, it's Home.
+    public func takeOpensOnSettings() -> Bool {
+        defer { opensOnSettings = false }
+        return opensOnSettings
+    }
+
     public func makeSettingsViewModel(engine: (name: String, version: String)) -> SettingsViewModel {
         SettingsViewModel(
             devicePreferences: devicePreferences,
@@ -168,7 +179,12 @@ public final class CurrentProfileViewModel {
 
     /// The profile's libraries, loading from their server.
     public func makeLibrariesViewModel() -> LibrariesViewModel {
-        LibrariesViewModel(client: client, session: sessionManager.state.session, userDataUpdates: userDataUpdates)
+        LibrariesViewModel(
+            client: client,
+            session: sessionManager.state.session,
+            otherSessions: Array(sessionManager.state.profile?.sessions.dropFirst() ?? []),
+            userDataUpdates: userDataUpdates
+        )
     }
 
     /// What Search shows before anything's typed: the profile's collections and genres, from their server.
@@ -207,14 +223,18 @@ public final class CurrentProfileViewModel {
             return
         }
         Task { [weak self] in _ = try? await self?.similarItems(to: card.item) }
-        if let show = MediaDetailViewModel.showID(of: card.item) {
-            // A show's card describes its next episode, which Play plays.
-            if card.item.kind == .series {
+        if let show = Self.showKey(of: card.item) {
+            // A show's card describes its next episode, which Play plays, saying meanwhile that it's being
+            // found, so what describes it can wait for it.
+            let findsNextEpisode = card.item.kind == .series
+            if findsNextEpisode {
                 let cards = showCards[show] ?? .weakObjects()
                 cards.add(card)
                 showCards[show] = cards
+                if card.nextEpisode == nil { card.isFindingNextEpisode = true }
             }
             Task { [weak self] in
+                defer { if findsNextEpisode { card.isFindingNextEpisode = false } }
                 guard let episodes = try? await self?.episodes(ofShow: show) else { return }
                 self?.showNextEpisode(on: card, of: episodes)
             }
@@ -230,9 +250,9 @@ public final class CurrentProfileViewModel {
     /// - Parameter listsEpisodes: whether a show's or an episode's page lists the show's episodes: not
     ///   an episode's own, opened from that list, which goes straight on to its cast.
     public func makeDetail(for card: MediaCardViewModel, listsEpisodes: Bool = true) -> MediaDetailViewModel {
-        let session = sessionManager.state.session
         let item = card.item
-        let show = listsEpisodes ? MediaDetailViewModel.showID(of: item) : nil
+        let session = session(for: item)
+        let show = listsEpisodes ? Self.showKey(of: item) : nil
         var loadEpisodes: (@MainActor () async throws -> [MediaItem])?
         if let show {
             loadEpisodes = { [weak self] in
@@ -240,7 +260,7 @@ public final class CurrentProfileViewModel {
                 return try await episodes(ofShow: show)
             }
         }
-        let serverImages = session.map { JellyfinImageResolver(server: $0.server) }
+        let serverImages = self.serverImages
         var loadSimilar: @MainActor () async throws -> [MediaItem] = { [weak self] in
             guard let self else { throw CancellationError() }
             return try await similarItems(to: item)
@@ -278,8 +298,8 @@ public final class CurrentProfileViewModel {
             images: images,
             userDataUpdates: userDataUpdates,
             requestUpdates: requestUpdates,
-            details: knownDetails[item.id],
-            similar: isCollection ? nil : knownSimilarItems[item.id],
+            details: knownDetails[item.key],
+            similar: isCollection ? nil : knownSimilarItems[item.key],
             episodes: show.flatMap { knownEpisodes[$0] }
         )
     }
@@ -287,7 +307,7 @@ public final class CurrentProfileViewModel {
     /// `person`'s page, from the profile's server: who they are, and every movie and show they're in
     /// there that the profile can see.
     public func makePersonDetail(for person: Person) -> PersonDetailViewModel {
-        let session = sessionManager.state.session
+        let session = sessionManager.state.profile?.session(for: person)
         return PersonDetailViewModel(
             person: person,
             loadDetails: { [client] in
@@ -302,7 +322,7 @@ public final class CurrentProfileViewModel {
                 guard let session else { throw JellyfinError.unauthorized }
                 return try await client.shows(featuring: person, session: session)
             },
-            images: session.map { JellyfinImageResolver(server: $0.server) },
+            images: serverImages,
             userDataUpdates: userDataUpdates
         )
     }
@@ -318,10 +338,10 @@ public final class CurrentProfileViewModel {
     /// the show's cards on to the episode Play plays now. If the server can't mark it, it goes back to
     /// as it was. Nothing beyond the server is marked.
     public func setWatched(_ isWatched: Bool, _ item: MediaItem) async {
-        guard item.isOnServer, let session = sessionManager.state.session else { return }
-        let show = item.kind == .series ? item.id : item.episode?.seriesID
+        guard item.isOnServer, let session = session(for: item) else { return }
+        let show = Self.showKey(of: item)
         // The item, and a show's episodes known here, as they'll be.
-        let marked = [item] + (item.kind == .series ? knownEpisodes[item.id] ?? [] : [])
+        let marked = [item] + (item.kind == .series ? knownEpisodes[item.key] ?? [] : [])
         let previous = marked.map { ($0.id, userDataUpdates.userData(for: $0)) }
         let asOf = Date.now
         for (id, before) in previous {
@@ -361,45 +381,60 @@ public final class CurrentProfileViewModel {
     }
 
     /// Once an episode of `show` has played, its show's cards describe the next one.
-    private func showNextEpisodes(ofShow show: String) {
+    private func showNextEpisodes(ofShow show: MediaItem.Key) {
         guard let episodes = knownEpisodes[show] else { return }
         for card in showCards[show]?.allObjects ?? [] {
             showNextEpisode(on: card, of: episodes)
         }
     }
 
-    /// The show `seriesID`'s episodes from the profile's server, asked once and shared.
-    private func episodes(ofShow seriesID: String) async throws -> [MediaItem] {
-        if let asked = episodes[seriesID] {
+    /// The show `show`'s episodes from its server, asked once and shared.
+    private func episodes(ofShow show: MediaItem.Key) async throws -> [MediaItem] {
+        if let asked = episodes[show] {
             return try await asked.value
         }
-        guard let session = sessionManager.state.session else { throw JellyfinError.unauthorized }
-        let asking = Task { [client] in try await client.episodes(ofShow: seriesID, session: session) }
-        episodes[seriesID] = asking
+        guard let session = sessionManager.state.profile?.session(onServerOf: show.serverID) else { throw JellyfinError.unauthorized }
+        let asking = Task { [client] in try await client.episodes(ofShow: show.id, session: session) }
+        episodes[show] = asking
         do {
             let found = try await asking.value
-            knownEpisodes[seriesID] = found
+            knownEpisodes[show] = found
             return found
         } catch {
-            if episodes[seriesID] == asking { episodes[seriesID] = nil }
+            if episodes[show] == asking { episodes[show] = nil }
             throw error
         }
     }
 
+    /// The show `item` is or belongs to, on its server, for what's kept of the show.
+    private static func showKey(of item: MediaItem) -> MediaItem.Key? {
+        MediaDetailViewModel.showID(of: item).map { MediaItem.Key(serverID: item.serverID, id: $0) }
+    }
+
+    /// The open profile's session on `item`'s server (`OpenProfile.session(for:)`).
+    private func session(for item: MediaItem) -> UserSession? {
+        sessionManager.state.profile?.session(for: item)
+    }
+
+    /// The open profile's images, each on its item's or person's server.
+    private var serverImages: JellyfinImageResolver? {
+        sessionManager.state.profile.flatMap { JellyfinImageResolver(servers: $0.sessions.map(\.server)) }
+    }
+
     /// Items like `item` from the profile's server, asked once and shared.
     private func similarItems(to item: MediaItem) async throws -> [MediaItem] {
-        if let asked = similarItems[item.id] {
+        if let asked = similarItems[item.key] {
             return try await asked.value
         }
-        guard let session = sessionManager.state.session else { throw JellyfinError.unauthorized }
+        guard let session = session(for: item) else { throw JellyfinError.unauthorized }
         let asking = Task { [client] in try await client.similarItems(to: item, session: session) }
-        similarItems[item.id] = asking
+        similarItems[item.key] = asking
         do {
             let found = try await asking.value
-            knownSimilarItems[item.id] = found
+            knownSimilarItems[item.key] = found
             return found
         } catch {
-            if similarItems[item.id] == asking { similarItems[item.id] = nil }
+            if similarItems[item.key] == asking { similarItems[item.key] = nil }
             throw error
         }
     }
@@ -433,18 +468,18 @@ public final class CurrentProfileViewModel {
 
     /// `item`'s details from the profile's server, asked once and shared.
     private func details(of item: MediaItem) async throws -> MediaItemDetails {
-        if let asked = details[item.id] {
+        if let asked = details[item.key] {
             return try await asked.value
         }
-        guard let session = sessionManager.state.session else { throw JellyfinError.unauthorized }
+        guard let session = session(for: item) else { throw JellyfinError.unauthorized }
         let asking = Task { [client] in try await client.details(of: item, session: session) }
-        details[item.id] = asking
+        details[item.key] = asking
         do {
             let found = try await asking.value
-            knownDetails[item.id] = found
+            knownDetails[item.key] = found
             return found
         } catch {
-            if details[item.id] == asking { details[item.id] = nil }
+            if details[item.key] == asking { details[item.key] = nil }
             throw error
         }
     }
@@ -463,13 +498,13 @@ public final class CurrentProfileViewModel {
             }
             return
         }
-        guard let session = sessionManager.state.session else { return }
+        guard let session = session(for: item) else { return }
         let now = ContinuousClock.now
         preparedSources = preparedSources.filter { now - $0.value.asked < Self.preparedSourceLifetime }
-        guard preparedSources[item.id] == nil else { return }
+        guard preparedSources[item.key] == nil else { return }
         let request = PlaybackDefaults(preferences, item: item).startingRequest
         let finding = Task { [client] in try await client.playbackSource(for: item, request, session: session) }
-        preparedSources[item.id] = PreparedSource(finding: finding, asked: now)
+        preparedSources[item.key] = PreparedSource(finding: finding, asked: now)
     }
 
     /// The episode Play on `show` plays, and where from: where the user is in it, as its page's row of
@@ -485,13 +520,13 @@ public final class CurrentProfileViewModel {
     private func nextEpisode(ofShow show: MediaItem, takingPrepared: Bool) async -> (episode: MediaItem, start: PlaybackStart)? {
         let now = ContinuousClock.now
         preparedEpisodes = preparedEpisodes.filter { now - $0.value.asked < Self.preparedSourceLifetime }
-        let prepared = preparedEpisodes[show.id] ?? PreparedEpisodes(finding: Task { [weak self] in
-            guard let self, let session = sessionManager.state.session else { return nil }
+        let prepared = preparedEpisodes[show.key] ?? PreparedEpisodes(finding: Task { [weak self] in
+            guard let self, let session = session(for: show) else { return nil }
             return try? await client.episodes(ofShow: show.id, session: session)
         }, asked: now)
-        preparedEpisodes[show.id] = takingPrepared ? nil : prepared
+        preparedEpisodes[show.key] = takingPrepared ? nil : prepared
         var episodes = await prepared.finding.value
-        if episodes == nil { episodes = knownEpisodes[show.id] }
+        if episodes == nil { episodes = knownEpisodes[show.key] }
         guard let episodes else { return nil }
         let next = MediaDetailViewModel.startingEpisode(of: show, in: episodes) { [userDataUpdates] in userDataUpdates.userData(for: $0) }
         return next.map { ($0, userDataUpdates.userData(for: $0).canResume ? .resuming : .beginning) }
@@ -541,8 +576,8 @@ public final class CurrentProfileViewModel {
         autoplays: Int = 0,
         makeEngine: () throws -> any PlaybackEngine
     ) -> PlayerViewModel {
-        let session = sessionManager.state.session
-        let prepared = takePreparedSource(for: item.id)
+        let session = session(for: item)
+        let prepared = takePreparedSource(for: item.key)
         let defaults = PlaybackDefaults(preferences, item: item)
         // Asked at once, while where it plays from is found, so resuming doesn't wait for it.
         let resumePosition = start == .resuming ? Task { [client, userDataUpdates] in
@@ -584,12 +619,12 @@ public final class CurrentProfileViewModel {
                 userDataUpdates.update(Self.userData(of: item, stoppedAt: position, after: userDataUpdates.userData(for: item)), for: item.id)
                 // Its show's cards describe the episode Play plays now, and how much of it is left, at
                 // once too.
-                if let show = item.episode?.seriesID { self?.showNextEpisodes(ofShow: show) }
+                if let show = Self.showKey(of: item) { self?.showNextEpisodes(ofShow: show) }
                 try? await client.reportPlaybackStopped(of: item, from: source, at: position, session: session)
                 // What the server made of it, such as whether it's watched now, for the cards to show.
                 if let userData = try? await client.userData(for: item, session: session) {
                     userDataUpdates.update(userData, for: item.id)
-                    if let show = item.episode?.seriesID { self?.showNextEpisodes(ofShow: show) }
+                    if let show = Self.showKey(of: item) { self?.showNextEpisodes(ofShow: show) }
                 }
             },
             devicePreferences: devicePreferences,
@@ -601,8 +636,8 @@ public final class CurrentProfileViewModel {
             },
             info: PlayerInfoViewModel(
                 item: item,
-                images: session.map { JellyfinImageResolver(server: $0.server) },
-                details: knownDetails[item.id],
+                images: serverImages,
+                details: knownDetails[item.key],
                 loadDetails: { [weak self] in try? await self?.details(of: item) }
             ),
             // Without them, nothing's skipped.
@@ -610,16 +645,16 @@ public final class CurrentProfileViewModel {
                 guard let session else { return [] }
                 return (try? await client.segments(of: item, session: session)) ?? []
             },
-            upNext: item.kind == .episode ? upNext(after: item, autoplays: autoplays, session: session) : nil,
+            upNext: item.kind == .episode ? upNext(after: item, autoplays: autoplays) : nil,
             subtitleSearch: subtitles.makeSearch(for: item)
         )
     }
 
     /// How a player of `episode` moves on to the next one, the `autoplays`th in a row.
-    private func upNext(after episode: MediaItem, autoplays: Int, session: UserSession?) -> PlayerViewModel.UpNext {
+    private func upNext(after episode: MediaItem, autoplays: Int) -> PlayerViewModel.UpNext {
         PlayerViewModel.UpNext(
             autoplays: autoplays,
-            images: session.map { JellyfinImageResolver(server: $0.server) },
+            images: serverImages,
             find: { [weak self] in await self?.episode(after: episode) },
             prepare: { [weak self] in self?.preparePlayback(of: $0) },
             makePlayer: { [weak self] next, start, engine, autoplays in
@@ -632,7 +667,7 @@ public final class CurrentProfileViewModel {
     /// order the server lists its show's episodes now, resuming it if the profile is partway through.
     /// Nil after the last, or if the server couldn't say.
     func episode(after episode: MediaItem) async -> (episode: MediaItem, start: PlaybackStart)? {
-        guard let show = episode.episode?.seriesID, let session = sessionManager.state.session,
+        guard let show = episode.episode?.seriesID, let session = session(for: episode),
               let episodes = try? await client.episodes(ofShow: show, session: session) else { return nil }
         return RemoteControlViewModel.episode(1, from: episode, in: episodes) { [userDataUpdates] in userDataUpdates.userData(for: $0) }
     }
@@ -643,7 +678,7 @@ public final class CurrentProfileViewModel {
 
     /// The source found ahead of time for an item, if it's still fresh: used once, since each playback
     /// is a play session of its own.
-    private func takePreparedSource(for item: MediaItem.ID) -> Task<PlaybackSource, any Error>? {
+    private func takePreparedSource(for item: MediaItem.Key) -> Task<PlaybackSource, any Error>? {
         guard let prepared = preparedSources.removeValue(forKey: item),
               ContinuousClock.now - prepared.asked < Self.preparedSourceLifetime else { return nil }
         return prepared.finding

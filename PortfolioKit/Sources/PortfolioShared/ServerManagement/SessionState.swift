@@ -5,9 +5,13 @@ public enum SessionState: Hashable, Sendable {
     /// No profile is open: someone picks one, or adds a server if there are none yet. Profiles signed
     /// in on this device stay signed in, ready to open.
     case choosingProfile
-    case signedIn(UserSession)
+    case signedIn(OpenProfile)
 
-    public var session: UserSession? {
-        if case .signedIn(let session) = self { session } else { nil }
+    /// The open profile, if one is.
+    public var profile: OpenProfile? {
+        if case .signedIn(let profile) = self { profile } else { nil }
     }
+
+    /// The open profile's lead session (`OpenProfile.session`), if one is open.
+    public var session: UserSession? { profile?.session }
 }

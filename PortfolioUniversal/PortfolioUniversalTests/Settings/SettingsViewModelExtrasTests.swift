@@ -1,4 +1,5 @@
 import Foundation
+import PortfolioShared
 @testable import PortfolioSharedUI
 @testable import PortfolioUniversal
 import Testing
@@ -26,8 +27,8 @@ struct SettingsViewModelExtrasTests {
         let root = settings.menu(.root)
 
         #expect(root.rows.map { settings.icon(of: $0, in: root) } == [
-            .symbol("paintbrush"), .symbol("tv"), .symbol("hifispeaker.2"), .symbol("play.rectangle"), .symbol("server.rack"),
-            .symbol("person.2"), .symbol("puzzlepiece.extension"), .symbol("hammer"), .symbol("info.circle"),
+            .symbol("info.circle"), .symbol("paintbrush"), .symbol("hifispeaker.2"), .symbol("hammer"), .symbol("play.rectangle"),
+            .symbol("person.2"), .symbol("tv"),
         ])
         #expect(settings.header(of: root) == nil)
     }
@@ -83,7 +84,7 @@ struct SettingsViewModelExtrasTests {
         let disconnect = SettingsMenu.Row(id: "disconnect", title: "Disconnect Seerr", description: "Signs everyone out of Seerr.",
                                           kind: .destructive) {}
         let section = SettingsMenu.Section(id: "disconnect", rows: [disconnect])
-        let seerr = SettingsMenu(id: .seerr, title: "Seerr", tile: .symbol("puzzlepiece.extension"), sections: [section])
+        let seerr = SettingsMenu(id: .seerr(ProfileID(serverID: "server", userID: "alex")), title: "Seerr", tile: .symbol("film.stack"), sections: [section])
 
         #if os(macOS)
         #expect(settings.subtitle(of: disconnect, in: section, of: seerr) == "Signs everyone out of Seerr.")
@@ -112,8 +113,9 @@ struct SettingsViewModelExtrasTests {
     // MARK: A Mac's sidebar
 
     @Test func aMacShowsTheFirstMenuUntilAnotherIsChosen() {
+        // The first by name.
         settings.showFirstTopLevelMenu()
-        #expect(settings.path == [.appearance])
+        #expect(settings.path == [.about])
 
         settings.shownTopLevelMenu = .audio
         settings.showFirstTopLevelMenu()
@@ -146,9 +148,9 @@ struct SettingsViewModelExtrasTests {
     // MARK: Closing
 
     @Test func closingStartsOverOnTheFirstMenuWithNothingLeftAsking() throws {
-        settings.path = [.servers]
-        let removeAll = try #require(settings.menu(.servers).row("removeAll")?.select)
-        let addServer = try #require(settings.menu(.servers).row("addServer")?.select)
+        settings.path = [.accounts]
+        let removeAll = try #require(settings.menu(.accounts).row("removeAll")?.select)
+        let addServer = try #require(settings.menu(.accounts).row("addServer")?.select)
         removeAll()
         addServer()
         #expect(settings.confirmation != nil)

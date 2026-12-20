@@ -94,16 +94,39 @@ public sealed class HomeRowRankingTests
     [Theory]
     [InlineData(HomeRowKind.TopMovies)]
     [InlineData(HomeRowKind.TopShows)]
-    public void CountsATop10AsFull(HomeRowKind kind)
+    public void ScoresATop10AsWhatsTrendingWhereverItsTitlesAre(HomeRowKind kind)
     {
-        var topTen = Row(Movies(10, ["Science Fiction"], isOnServer: false), kind);
-        var toRequest = Row(Movies(15, ["Science Fiction"], isOnServer: false), HomeRowKind.PopularMoviesToRequest);
+        var beyond = Row(Movies(10, ["Science Fiction"], isOnServer: false), kind);
+        var onServer = Row(Movies(10, ["Science Fiction"]), kind);
 
-        Assert.Equal(1, HomeRowRanking.SizeWeight(topTen));
+        Assert.Equal(1, HomeRowRanking.SizeWeight(beyond));
         Assert.Equal(1, HomeRowRanking.SizeWeight(Row(Movies(4, ["Science Fiction"]), kind)));
-        // Of the same taste, it scores as a full row of Seerr's titles to request, where it scored two thirds of one.
-        Assert.Equal(_ranking.Score(toRequest), _ranking.Score(topTen));
-        Assert.True(_ranking.Score(topTen) > _ranking.Score(Row(Movies(10, ["Science Fiction"], isOnServer: false))));
+        // Its floor and its titles' taste, Seerr's counting as the server's.
+        Assert.Equal(HomeRowRanking.TopTenFloor + ((1 - HomeRowRanking.TopTenFloor) * 0.5), _ranking.Score(beyond), 12);
+        Assert.Equal(_ranking.Score(onServer), _ranking.Score(beyond));
+        // Of no taste, exactly its floor, whatever how many: summed title by title, ten came to a hair more than one.
+        Assert.Equal(HomeRowRanking.TopTenFloor, _ranking.Score(Row(Movies(10, ["Musical"], isOnServer: false), kind)));
+        Assert.Equal(HomeRowRanking.TopTenFloor, _ranking.Score(Row(Movies(1, ["Musical"]), kind)));
+        // Above the fullest row to request of the same taste, which it scored as before, and a year-old collection's.
+        Assert.True(_ranking.Score(beyond) > _ranking.Score(Row(Movies(15, ["Science Fiction"], isOnServer: false), HomeRowKind.PopularMoviesToRequest)));
+        Assert.True(_ranking.Score(beyond) > _ranking.Score(Row(Movies(15, ["Science Fiction"]), HomeRowKind.Collection, Now.AddDays(-365))));
+        // Below a full row of the server's more to the profile's taste.
+        Assert.True(_ranking.Score(Row(Movies(15, ["Science Fiction", "Drama"]), HomeRowKind.TailoredForYou)) > _ranking.Score(beyond));
+    }
+
+    [Fact]
+    public void CountsAMusicVideoLessThanAnyMovieOrShowOnTheServerWhateverItsGenres()
+    {
+        var musicVideos = Enumerable.Range(0, 15)
+            .Select(index => new HomeTitle { Id = $"video-{index}", IsMovieOrShow = false, Genres = index % 2 == 0 ? ["Pop"] : ["Science Fiction"] });
+        var latest = Row(musicVideos, HomeRowKind.Latest);
+
+        Assert.Equal(HomeRowRanking.OtherKindWeight, _ranking.Score(latest), 12);
+        // Below a full row of movies on the server the profile likes nothing like, where it scored as much.
+        Assert.True(_ranking.Score(Row(Movies(15, ["Musical"]), HomeRowKind.Latest)) > _ranking.Score(latest));
+        // Above the fullest row to request that suits them best.
+        Assert.True(_ranking.Score(latest) > _ranking.Score(Row(Movies(15, ["Science Fiction", "Drama"], isOnServer: false), HomeRowKind.PopularMoviesToRequest)));
+        Assert.True(HomeRowRanking.OtherKindWeight > HomeRowRanking.BeyondServerCeiling);
     }
 
     [Fact]

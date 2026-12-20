@@ -273,15 +273,131 @@ public sealed class HomeRowPlacementScenarioTests
             From(HomeRowSource.GenreMovies(0), Row("genre-movies-science-fiction", HomeRowKind.GenreMovies, space)),
             From(HomeRowSource.PopularShowsToRequest, Row("popular-shows-to-request", HomeRowKind.PopularShowsToRequest, [pluribus, partly, .. extras])));
 
-        // At least two rows after the Top 10 Movies, and two after Latest TV Shows, which has Severance and The Bear
-        // too, and Popular Shows to Request, which has the shows of Seerr's it trends with.
+        // A Top 10 counts as what's trending, above the rows of six science fiction movies here, so the Top 10 Movies,
+        // the first to have loaded, goes first. The Top 10 Shows comes four rows after it at the least, and two after
+        // Latest TV Shows, which has Severance and The Bear too, and Popular Shows to Request, which has the shows of
+        // Seerr's it trends with.
         Assert.Equal(
             [
-                "continue-watching", "tailored-for-you", "latest-tv-shows", "top-movies", "latest-movies", "popular-shows-to-request",
-                "recommendation-watched-gravity", "genre-movies-science-fiction", "top-shows",
+                "continue-watching", "top-movies", "tailored-for-you", "latest-tv-shows", "popular-shows-to-request", "latest-movies",
+                "recommendation-watched-gravity", "top-shows", "genre-movies-science-fiction",
             ],
             Ids(home.Placed));
     }
+
+    /// <summary>The owner's case ("the top 10s are stil like past almost all collections", "music videos get ranked way
+    /// higher than they should"): a Home of franchise collections, a library of music videos, and the Top 10s, mostly
+    /// Seerr's titles trending today, of genres the profile mostly doesn't watch, which the server's own in them come
+    /// without. The profile watches action and adventure movies most, and crime dramas.</summary>
+    [Fact]
+    public void PlacesTheTopTensAmongTheFirstRowsAndTheMusicVideosBelowTheMoviesAndShows()
+    {
+        var ranking = Ranking(
+            movies: new() { ["Action"] = 1, ["Adventure"] = 0.8, ["Science Fiction"] = 0.7, ["Thriller"] = 0.6, ["Drama"] = 0.5, ["Comedy"] = 0.4 },
+            shows: new() { ["Drama"] = 1, ["Comedy"] = 0.8, ["Crime"] = 0.6 });
+        string[][] trendingMovies = [["Action", "Adventure"], ["Comedy"], ["Horror"], ["Drama"], ["Animation", "Family"], ["Thriller"], ["Science Fiction"], ["Romance"]];
+        string[][] trendingShows = [["Drama"], ["Comedy"], ["Crime"], ["Sci-Fi & Fantasy"], ["Reality"], ["Animation"], ["Documentary"]];
+        var collections = Enumerable.Range(0, 10).Select(number => From(
+            HomeRowSource.Collection(number),
+            new HomeRow
+            {
+                Id = $"collection-{number}",
+                Kind = HomeRowKind.Collection,
+                Titles = Movies($"franchise-{number}", 3 + (number % 4), "Action"),
+                // Two added this week, the rest over the last year.
+                CollectionAdded = Now.AddDays(number < 2 ? -2 - number : -30 * number),
+            })).ToArray();
+        var home = Place(
+            ranking,
+            ContinueWatching(Movie("heat", "Crime")),
+            [
+                From(HomeRowSource.TailoredForYou, Row("tailored-for-you", HomeRowKind.TailoredForYou, Titled("tailored", 15, "Action", "Adventure"))),
+                From(HomeRowSource.TopMovies, Row("top-movies", HomeRowKind.TopMovies, [Movie("trending-1"), Movie("trending-2"), .. trendingMovies.Select((genres, number) => Beyond($"seerr-movie-{number}", genres))])),
+                From(HomeRowSource.Latest("movies"), Row("latest-movies", HomeRowKind.Latest, [.. Titled("latest-drama", 8, "Drama"), .. Titled("latest-comedy", 8, "Comedy", "Romance")])),
+                From(HomeRowSource.TopShows, Row("top-shows", HomeRowKind.TopShows, [Show("trending-show-1"), Show("trending-show-2"), Show("trending-show-3"), .. trendingShows.Select((genres, number) => Beyond($"seerr-tv-{number}", genres) with { IsShow = true })])),
+                From(HomeRowSource.Latest("shows"), Row("latest-shows", HomeRowKind.Latest, [.. Enumerable.Range(1, 8).Select(number => Show($"crime-drama-{number}", "Drama", "Crime")), .. Enumerable.Range(1, 8).Select(number => Show($"reality-{number}", "Reality"))])),
+                From(HomeRowSource.Latest("music-videos"), Row("latest-music-videos", HomeRowKind.Latest, Enumerable.Range(1, 16).Select(number => new HomeTitle { Id = $"video-{number}", IsMovieOrShow = false, Genres = ["Pop"] }))),
+                From(HomeRowSource.Favorites, Row("favorites", HomeRowKind.Favorites, Titled("favorite", 8, "Action", "Science Fiction"))),
+                From(HomeRowSource.GenreMovies(0), Row("genre-movies-action", HomeRowKind.GenreMovies, Titled("action", 15, "Action", "Thriller"))),
+                From(HomeRowSource.GenreShows(0), Row("genre-shows-drama", HomeRowKind.GenreShows, Enumerable.Range(1, 15).Select(number => Show($"drama-{number}", "Drama", "Crime")))),
+                From(HomeRowSource.GenreMovies(1), Row("genre-movies-adventure", HomeRowKind.GenreMovies, Titled("adventure", 15, "Adventure", "Comedy"))),
+                .. collections,
+            ]);
+
+        var ids = Ids(home.Placed);
+        // Continue Watching is the first row: the Top 10 Movies, of the special sections the best suited, takes the
+        // first special section's place after the rows that suit the profile best, the Top 10 Shows the next, and
+        // the collections come after them. Every row of movies and shows on the server goes before the music videos.
+        Assert.Equal(
+            [
+                "continue-watching", "tailored-for-you", "genre-movies-action", "genre-shows-drama", "genre-movies-adventure",
+                "top-movies", "favorites", "latest-shows", "latest-movies", "latest-music-videos", "top-shows",
+            ],
+            ids);
+        Assert.Equal(Enumerable.Range(0, 10).Select(number => $"collection-{number}").Order(), home.Waiting.Order());
+    }
+
+    /// <summary>The owner's ask, "at most in the top 15": every row of the server's suits the profile better than
+    /// either Top 10, of titles they watch nothing like, and a collection added today better still.</summary>
+    [Fact]
+    public void PlacesTheTopTensByTheFifteenthRowAtTheLatest()
+    {
+        var home = Place(
+            Ranking(movies: new() { ["Action"] = 1, ["Adventure"] = 0.9 }),
+            ContinueWatching(Movie("heat")),
+            [
+                From(HomeRowSource.TopMovies, Row("top-movies", HomeRowKind.TopMovies, Titled("trending", 10, "Musical"))),
+                From(HomeRowSource.TopShows, Row("top-shows", HomeRowKind.TopShows, Enumerable.Range(1, 10).Select(number => Show($"trending-show-{number}", "Reality")))),
+                NewCollection("collection-new", 0),
+                .. WellSuitedRows(0, 17),
+            ]);
+
+        var ids = Ids(home.Placed);
+        // The collection goes first, as it still leaves the Top 10s their places: the first by the 10th, so the
+        // second, five rows on, can still be by the 15th.
+        Assert.Equal("collection-new", ids[1]);
+        Assert.Equal(10, ids.IndexOf("top-movies") + 1);
+        Assert.Equal(15, ids.IndexOf("top-shows") + 1);
+        Assert.Equal(21, ids.Count);
+    }
+
+    /// <summary>With both Top 10s still to place, a collection that would keep the first from its place, five rows
+    /// before the second's, waits until they've both gone, however well it suits the profile.</summary>
+    [Fact]
+    public void HoldsBackACollectionThatWouldKeepATopTenFromItsPlace()
+    {
+        var home = Place(
+            Ranking(movies: new() { ["Action"] = 1, ["Adventure"] = 0.9 }),
+            ContinueWatching(Movie("heat")),
+            [
+                NewCollection("collection-a", 0),
+                NewCollection("collection-b", 1),
+                From(HomeRowSource.TopMovies, Row("top-movies", HomeRowKind.TopMovies, Titled("trending", 10, "Musical"))),
+                From(HomeRowSource.TopShows, Row("top-shows", HomeRowKind.TopShows, Enumerable.Range(1, 10).Select(number => Show($"trending-show-{number}", "Reality")))),
+                .. WellSuitedRows(0, 17),
+            ]);
+
+        var ids = Ids(home.Placed);
+        // The second collection could go five rows after the first, at the 7th, but that would leave the Top 10s the
+        // 12th and the 17th at the soonest.
+        Assert.Equal("collection-a", ids[1]);
+        Assert.Equal(10, ids.IndexOf("top-movies") + 1);
+        Assert.Equal(15, ids.IndexOf("top-shows") + 1);
+        Assert.Equal(20, ids.IndexOf("collection-b") + 1);
+    }
+
+    /// <summary><paramref name="count"/> rows of the server's from <paramref name="first"/> on, each of 15 movies of the
+    /// profile's two strongest genres, as well suited as each other.</summary>
+    private static (HomeRowSource Source, HomeRow[] Rows)[] WellSuitedRows(int first, int count) =>
+        [.. Enumerable.Range(first, count).Select(number => From(
+            HomeRowSource.GenreMovies(number),
+            Row($"row-{number}", HomeRowKind.GenreMovies, Titled($"row-{number}", 15, "Action", "Adventure"))))];
+
+    /// <summary>A collection's row of 15 movies of the profile's two strongest genres, added now: better suited than
+    /// any other row of them.</summary>
+    private static (HomeRowSource Source, HomeRow[] Rows) NewCollection(string id, int rank) => From(
+        HomeRowSource.Collection(rank),
+        new HomeRow { Id = id, Kind = HomeRowKind.Collection, Titles = Titled(id, 15, "Action", "Adventure"), CollectionAdded = Now });
 
     private static HomeRowRanking Ranking(Dictionary<string, double>? movies = null, Dictionary<string, double>? shows = null) =>
         new(Now, movies, shows);
@@ -289,6 +405,11 @@ public sealed class HomeRowPlacementScenarioTests
     private static HomeTitle Movie(string id, params string[] genres) => new() { Id = id, Genres = genres };
 
     private static HomeTitle Show(string id, params string[] genres) => new() { Id = id, IsShow = true, Genres = genres };
+
+    /// <summary><paramref name="count"/> movies on the server, "<paramref name="name"/>-1" on, in
+    /// <paramref name="genres"/>.</summary>
+    private static List<HomeTitle> Titled(string name, int count, params string[] genres) =>
+        [.. Enumerable.Range(1, count).Select(number => Movie($"{name}-{number}", genres))];
 
     /// <summary>A movie beyond the server, Seerr's.</summary>
     private static HomeTitle Beyond(string id, params string[] genres) => new() { Id = id, IsOnServer = false, Genres = genres };

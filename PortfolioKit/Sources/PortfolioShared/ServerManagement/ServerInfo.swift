@@ -11,6 +11,17 @@ public struct ServerInfo: Hashable, Sendable, Codable {
     /// The address the app reached the server at.
     public let url: URL
 
+    /// Whether `other` is this server's ID, as an item, a library or a person from it names its server
+    /// (Jellyfin's `ServerId`): whatever its case, and with or without a GUID's dashes, in case one of
+    /// Jellyfin's answers writes it otherwise than its system info does.
+    public func hasID(_ other: String) -> Bool {
+        Self.normalized(id) == Self.normalized(other)
+    }
+
+    private static func normalized(_ id: String) -> String {
+        id.lowercased().filter { $0 != "-" }
+    }
+
     public init(id: String, name: String, version: String, url: URL) {
         self.id = id
         self.name = name

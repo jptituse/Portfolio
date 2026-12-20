@@ -178,7 +178,7 @@ struct ProfilesViewModelTests {
     #if DEBUG
     @Test func theSampleSessionSignsInWithoutAServer() {
         makeViewModel().continueWithSampleSession()
-        #expect(sessionManager.state == .signedIn(.preview))
+        #expect(sessionManager.state == .signedIn(OpenProfile(.preview)))
     }
     #endif
 }

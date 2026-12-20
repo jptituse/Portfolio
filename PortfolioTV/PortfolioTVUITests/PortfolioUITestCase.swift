@@ -53,11 +53,12 @@ class PortfolioUITestCase: XCTestCase {
     /// its server, so Settings offers to remove the server too; it doesn't.
     func signOut() {
         goToTab("Settings")
-        openSettings("Accounts & Profiles")
-        // The account, listed after the profile.
-        focus(settingsRow("Preview User", index: 1), moving: .down, orElse: .up)
+        openSettings("Profile & Accounts")
+        // The profile's server, under Servers, which signs its account out.
+        focus(settingsRow("Preview Server"), moving: .down)
         press(.select)
-        openSettings("Sign Out")
+        focus(settingsRow("Sign Out"), moving: .down)
+        press(.select)
         let signOutOnly = app.alerts.buttons["Sign Out Only"].firstMatch
         XCTAssertTrue(signOutOnly.waitForExistence(timeout: 5), "Signing out should ask first")
         focus(signOutOnly, moving: .down, orElse: .up)
@@ -233,7 +234,8 @@ class PortfolioUITestCase: XCTestCase {
                 press(button)
             }
         }
-        XCTAssertTrue(element.hasFocus, "Couldn't move focus to \(element)")
+        let focused = app.descendants(matching: .any).matching(NSPredicate(format: "hasFocus == true")).firstMatch
+        XCTAssertTrue(element.hasFocus, "Couldn't move focus to \(element): it's on \(focused.exists ? focused.debugDescription : "nothing")")
     }
 
     func press(_ button: XCUIRemote.Button, times: Int = 1) {

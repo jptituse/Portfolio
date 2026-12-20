@@ -62,6 +62,21 @@ struct MovieRequestsTests {
         #expect(profile.movieRequests.images is SeerrImageResolver)
     }
 
+    @Test func suggestsNothingTheProfileHasOnAnotherOfItsServers() async throws {
+        let server = makeSeerr()
+        let profile = try await movieRequests(seerr: server)
+        // Contact is on the profile's account on another server.
+        var contact = MockJellyfinServer.Item(name: "Contact")
+        contact.tmdbID = 3
+        let office = MockJellyfinServer(name: "Office", items: [contact])
+        let officeSession = try await client.signIn(to: try await client.validateServer(at: office.url), username: "alex", password: "hunter2")
+        try sessionManager.add(officeSession, joining: try #require(sessionManager.state.profile?.id))
+
+        let suggested = await profile.movieRequests.suggestions(like: try await watched())
+
+        #expect(suggested.map(\.name) == ["Interstellar"])
+    }
+
     @Test func keepsWhereAskingForEachMovieItSuggestsHasGotToForTheirCards() async throws {
         let server = makeSeerr()
         // Contact is asked for already; someone declined a request for Interstellar.

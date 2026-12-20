@@ -16,18 +16,33 @@ namespace Jellyfin.Plugin.Portfolio.Home;
 /// <item><description>A title on the server counts from <see cref="OnServerFloor"/> to 1 by its taste, and one beyond
 /// it, Seerr's, from 0 to <see cref="BeyondServerCeiling"/> (the owner's ask: "Movies in the jellyfin library should
 /// have more weight than seerr movies").</description></item>
+/// <item><description>A title on the server that's neither a movie nor a show, such as a music video, counts
+/// <see cref="OtherKindWeight"/>, whatever its genres: the profile's taste is of movies and shows, so it read their
+/// genres as liked by nobody and counted them <see cref="OnServerFloor"/>, as much as a movie on the server nobody
+/// likes, and a row of the latest music videos ranked with the rows of recommendations, above every row with
+/// Seerr's titles in it (the owner saw it: "music videos get ranked way higher than they should").</description></item>
+/// <item><description>In a Top 10, every title counts from <see cref="TopTenFloor"/> to 1 by its taste, on the server
+/// or beyond it (the owner's ask: "fix the weigths so a top 10s normally is within the top 5-7 sections and at most
+/// in the top 15"): it's what's trending, not a row to request, and its titles, mostly Seerr's, counted as those of
+/// a row to request do, so it fell below every row of the server's, collections included, and every collection took
+/// a special section's place before it (the owner saw it: "the top 10s are stil like past almost all collections").
+/// <see cref="HomeRowPlacement"/> places it by <see cref="HomeRowPlacement.TopTenLatestPlace"/> at the latest.
+/// </description></item>
 /// <item><description>A row's score is its titles', on average, times how full it is (<see cref="SizeWeight"/>): from
 /// <see cref="EmptyRowWeight"/> toward 1 at <see cref="FullRowCount"/> titles, so a row with more to choose from
 /// counts more. A Top 10 counts as full however many it has (the owner's ask: "give the top 10 sections a little more
 /// weight … a top 10 row should count as having a lot of items in it"), since 10 is all it can have: it counted as
 /// two thirds full, below a row of Seerr's titles to request of the same taste.</description></item>
 /// </list>
-/// So a row of the server's titles scores at least <see cref="OnServerFloor"/> times a row of one title's
+/// So a row of the server's movies and shows scores at least <see cref="OnServerFloor"/> times a row of one title's
 /// <see cref="SizeWeight"/>, 0.27, above the 0.25 a row of titles beyond it can reach at most, however full and to
 /// the profile's taste: Tailored for You never scores below a row to request (the owner's ask: "the weight of we
 /// think you'll love this should never be bellow the weight of a movies to request row … our weighting math should
-/// never have a result where this happens"), nor does any row of the server's. A row mixing both, as a Top 10 or a
-/// recommendation with Seerr's suggestions does, falls between them by its share of each.
+/// never have a result where this happens"), nor does any row of the server's movies and shows. A row of music
+/// videos scores <see cref="OtherKindWeight"/> full, above the fullest row to request, and no higher with 10 or fewer
+/// of them. A row mixing the server's and Seerr's, as a recommendation with Seerr's suggestions does, falls
+/// between them by its share of each. A Top 10 scores at least <see cref="TopTenFloor"/>: above every row to request
+/// and of music videos, and above most collections, but below the rows that suit the profile best.
 /// <para>It knows only genres, the one trait every row's titles carry: the server's own and Seerr's alike. Knowing
 /// nothing of the profile's taste, it ranks a row only by its share of titles on the server, so Home keeps its
 /// sources' order among the server's rows, those beyond it after them: with no taste to weigh, a fuller row is only a
@@ -53,6 +68,17 @@ internal sealed class HomeRowRanking
     /// <summary>How much a title beyond the server counts in its row, at most, however much it suits the
     /// profile.</summary>
     internal const double BeyondServerCeiling = 0.25;
+
+    /// <summary>How much a title on the server counts in its row where it's neither a movie nor a show, such as a
+    /// music video: below the least a movie or show on the server counts (<see cref="OnServerFloor"/>), and above the
+    /// most one beyond it can (<see cref="BeyondServerCeiling"/>).</summary>
+    internal const double OtherKindWeight = 0.3;
+
+    /// <summary>How much a title counts in a Top 10, at least, whatever its taste and wherever it is: a Top 10 of
+    /// titles to the profile's taste scores as the rows that suit them best do, and one of titles they watch nothing
+    /// like still scores with the rows of the server's that suit them fairly well (a full row of the server's whose titles
+    /// have two fifths of the taste of their strongest genres scores as much).</summary>
+    internal const double TopTenFloor = 0.7;
 
     /// <summary>How much a collection's titles' taste counts in its score, the rest being how recently it was added:
     /// less than half, for the heavy lean on new collections the owner asked for.</summary>
@@ -95,13 +121,30 @@ internal sealed class HomeRowRanking
     internal static double Weight(double taste, bool isOnServer) =>
         isOnServer ? OnServerFloor + ((1 - OnServerFloor) * taste) : BeyondServerCeiling * taste;
 
+    /// <summary>How much <paramref name="title"/>, with <paramref name="taste"/>, counts in <paramref name="row"/>: from
+    /// <see cref="TopTenFloor"/> to 1 in a Top 10, <see cref="OtherKindWeight"/> for a title on the server that's
+    /// neither a movie nor a show, else as <see cref="Weight(double, bool)"/> has it.</summary>
+    /// <param name="row">The row it's in.</param>
+    /// <param name="title">The title.</param>
+    /// <param name="taste">How much it suits the profile, from 0 to 1.</param>
+    /// <returns>How much it counts.</returns>
+    internal static double Weight(HomeRow row, HomeTitle title, double taste)
+    {
+        if (row.IsTopTen)
+        {
+            return TopTenFloor + ((1 - TopTenFloor) * taste);
+        }
+
+        return title.IsOnServer && !title.IsMovieOrShow ? OtherKindWeight : Weight(taste, title.IsOnServer);
+    }
+
     /// <summary>How much how full <paramref name="row"/> is counts: <see cref="EmptyRowWeight"/> for none, rising evenly
     /// to 1 at <see cref="FullRowCount"/> titles and staying there, and 1 for a Top 10 whatever it has.</summary>
     /// <param name="row">The row.</param>
     /// <returns>How much it counts.</returns>
     internal static double SizeWeight(HomeRow row)
     {
-        if (row.Kind is HomeRowKind.TopMovies or HomeRowKind.TopShows)
+        if (row.IsTopTen)
         {
             return 1;
         }
@@ -120,6 +163,19 @@ internal sealed class HomeRowRanking
             return 0;
         }
 
+        if (row.IsTopTen)
+        {
+            // From its titles' mean taste, so a Top 10 of titles of no taste scores exactly its floor, as another does:
+            // summed title by title, ten of them came to a hair more than one.
+            var tastes = 0.0;
+            foreach (var title in row.Titles)
+            {
+                tastes += Affinity(title);
+            }
+
+            return TopTenFloor + ((1 - TopTenFloor) * (tastes / row.Titles.Count));
+        }
+
         double? recency = row.Kind == HomeRowKind.Collection ? Recency(row.CollectionAdded) : null;
         // Summed in order, as the app sums them.
         var sum = 0.0;
@@ -127,7 +183,7 @@ internal sealed class HomeRowRanking
         {
             var affinity = Affinity(title);
             var taste = recency is { } recent ? (CollectionTasteShare * affinity) + ((1 - CollectionTasteShare) * recent) : affinity;
-            sum += Weight(taste, title.IsOnServer);
+            sum += Weight(row, title, taste);
         }
 
         var mean = sum / row.Titles.Count;
