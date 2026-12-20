@@ -24,9 +24,5 @@ imageUrl: "https://github.com/jptituse/Portfolio/releases/download/plugin-reposi
 artifacts:
   - "Jellyfin.Plugin.Portfolio.dll"
 changelog: >
-  Connects to Seerr (its address and API key in the plugin's settings): Portfolio can reach it
-  through the server as each person's own Seerr account, giving an account to those without one,
-  and the server checks Seerr's titles for adult content and home release. Makes each person's Home
-  rows, ranked by taste, made again daily and as the library and what they watch change. Shows
-  them on Jellyfin's web Home through Home Screen Sections and File Transformation, once turned on
-  in the plugin's settings, with Seerr's titles to request.
+  Ranks a Top 10 on Portfolio's Home as a full row, so it comes higher, and lets Portfolio report
+  a title's missing or wrong subtitles to Seerr through the server.
