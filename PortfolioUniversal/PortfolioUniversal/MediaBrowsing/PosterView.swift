@@ -19,6 +19,8 @@ struct PosterView: View {
     var playsOnSelect = false
     /// Whether its card plays its trailer as it expands, and in its context menu's preview.
     var playsTrailer = true
+    /// Whether it widens under the pointer: not where its row can't show it widened.
+    var widens = true
 
     @Environment(\.openPage) private var openPage
     @Environment(\.playItem) private var playItem
@@ -29,32 +31,58 @@ struct PosterView: View {
     @Environment(\.displayScale) private var displayScale
 
     var body: some View {
-        let widening = isWide ? nil : expansion?.expansion(of: card)
-        Group {
+        let widening = isWide || !widens ? nil : expansion?.expansion(of: card)
+        // One view around the poster and the card alike, so what follows stays the same as one gives way
+        // to the other: a `Group` hands its modifiers to each, so the poster's hover and lift went
+        // with the poster, and under a pointer held still, the card's hover began only once it moved, so it
+        // narrowed back as it widened, over and over (the owner saw it on an iPad with a trackpad).
+        ZStack {
             if let widening {
-                ExpandedCardView(card: card, artSize: expandedSize, isGrown: widening.isGrown, isWide: isWide)
+                ExpandedCardView(
+                    card: card,
+                    artSize: expandedSize,
+                    isGrown: widening.isGrown,
+                    isWide: isWide,
+                    request: startRequest
+                )
                     .onAppear { expansion?.cardAppeared() }
+                    // Where it is on the window, which keeps it widened while the page scrolls only as long as
+                    // it's under the pointer: only this card's, as following every poster's would cost every
+                    // frame of a scroll.
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+                        expansion?.expandedCardMoved(card, to: frame)
+                    }
             } else {
                 Button(action: select) {
                     artwork
                         .frame(width: width, height: height)
-                        .clipShape(.rect(cornerRadius: Metrics.cornerRadius, style: .continuous))
-                        .overlay(alignment: .topLeading) { rank }
+                        .clipShape(.rect(cornerRadius: Self.cornerRadius(forHeight: height), style: .continuous))
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(card.posterLabel)
                 .accessibilityValue(card.requestLabel ?? "")
-                .overlay(alignment: .topTrailing) { requestIndicator }
             }
         }
         .frame(width: widening?.isGrown == true ? expandedSize.width : width, height: height)
-        .pointerLift(in: .rect(cornerRadius: Metrics.cornerRadius, style: .continuous))
+        .overlay(alignment: .topLeading) {
+            if widening == nil { rank }
+        }
+        .overlay(alignment: .topTrailing) {
+            // In its corner widened too, the very plus, so Request is where it was (the owner's ask: "let's
+            // not make the expanded poster have a button for requests and keep the button as the plus in the
+            // top corner"); the widened card's mute button is at its bottom (`ExpandedCardView`).
+            requestIndicator(onPoster: widening == nil)
+        }
+        // Its page grows out of it, widened or not.
+        .pageZoomSource(card, cornerRadius: Self.cornerRadius(forHeight: height))
+        // Lifted under the pointer, and as it fades out over it, widened, about to widen or not.
+        .pointerLift(in: .rect(cornerRadius: Self.cornerRadius(forHeight: height), style: .continuous), followsMotion: true)
         .contextMenu {
             MediaCardMenu(card: card, request: startRequest)
         } preview: {
             ContextMenuPreview(card: card, size: expandedSize, isWide: isWide, playsTrailer: playsTrailer)
         }
-        .modifier(ExpansionTracking(expansion: isWide ? nil : expansion, card: card, playsTrailer: playsTrailer))
+        .modifier(ExpansionTracking(expansion: isWide || !widens ? nil : expansion, card: card, playsTrailer: playsTrailer))
         .onAppear(perform: sizeArtwork)
         .onChange(of: height) { sizeArtwork() }
     }
@@ -68,6 +96,15 @@ struct PosterView: View {
         isWide ? height * Metrics.wideAspectRatio : height * card.posterAspectRatio
     }
 
+    /// How round a poster's corners are at `height`, continuous: a share of its height (the owner's ask:
+    /// "make the corner radius of posters be a ratio instead of a fixed value and use continuous
+    /// corners"), so a ranking's or a collection's tall posters are as round as a row's, and a poster
+    /// widening at its height keeps its corners. 12 points on an iPhone's 230-point poster, as every
+    /// poster's were (the share mine).
+    static func cornerRadius(forHeight height: CGFloat) -> CGFloat {
+        height * Metrics.cornerRatio
+    }
+
     /// Its size widened under the pointer, and as its context menu's preview.
     private var expandedSize: CGSize {
         ExpandedCardLayout.size(forPoster: CGSize(width: width, height: height))
@@ -77,7 +114,7 @@ struct PosterView: View {
         if playsOnSelect, card.canPlay {
             playItem(card.item, from: card.playStart)
         } else {
-            openPage(card)
+            openPage(growingOutOf: card)
         }
     }
 
@@ -158,22 +195,35 @@ struct PosterView: View {
                 .shadow(color: .black.opacity(Metrics.shadowOpacity), radius: Metrics.shadowRadius)
                 .padding(.leading, Metrics.overlayPadding)
                 .accessibilityHidden(true)
+                // Clicks and taps on it go to the poster under it.
+                .allowsHitTesting(false)
         }
     }
 
-    /// Where asking for it has got to, in its corner: while it can be asked for, a plus that opens
-    /// Request's choices from it (#100), with a spinner in its place while Seerr says what there is to
-    /// choose or it asks.
-    @ViewBuilder private var requestIndicator: some View {
-        if card.marksRequestStatus, let indicator = card.requestIndicator {
+    /// Whether `card` shows where asking for it has got to in its corner (`requestIndicator(onPoster:)`).
+    static func showsRequestIndicator(of card: MediaCardViewModel) -> Bool {
+        card.marksRequestStatus && card.requestIndicator != nil
+    }
+
+    /// Where asking for it has got to, in its corner, on its poster and widened alike, on a disc of glass
+    /// as on the TV (`MediaRequestIndicatorView.onGlass(diameter:isInteractive:)`): while it can be asked for, a
+    /// plus that opens Request's choices from it (#100), with a spinner in its place while
+    /// Seerr says what there is to choose or it asks. Resting on it `onPoster` doesn't widen the poster,
+    /// so the plus stays under the pointer to be pressed.
+    @ViewBuilder private func requestIndicator(onPoster: Bool) -> some View {
+        if Self.showsRequestIndicator(of: card), let indicator = card.requestIndicator {
             if indicator == .requestable || requesting?.isActive == true {
                 Button(action: startRequest) {
                     Group {
                         if requesting?.isAsking == true {
                             ProgressView()
-                                .controlSize(.small)
+                                .controlSize(.mini)
+                                .frame(width: Metrics.indicatorSize, height: Metrics.indicatorSize)
+                                .glassEffect(.regular, in: .circle)
+                                .fixedSize()
                         } else {
-                            MediaRequestIndicatorView(indicator)
+                            // On glass, as on the TV (the owner's ask).
+                            MediaRequestIndicatorView(indicator).onGlass(diameter: Metrics.indicatorSize, isInteractive: true)
                         }
                     }
                     .foregroundStyle(.white)
@@ -185,9 +235,10 @@ struct PosterView: View {
                 .disabled(requesting?.isAsking == true)
                 .accessibilityLabel(card.requestLabel ?? String(localized: "Request"))
                 .help(card.requestLabel ?? String(localized: "Request"))
-                // Resting on the plus doesn't expand the poster under it, so it can be pressed.
+                // Resting on the plus doesn't expand the poster under it, so it can be pressed; widened, it's
+                // on the card, which stays.
                 .onHover { isOver in
-                    if isOver { expansion?.pointerLeft(card) }
+                    if isOver, onPoster { expansion?.pointerLeft(card) }
                 }
                 .cardRequest(requesting)
                 .onChange(of: requesting?.isActive ?? false) { _, isActive in
@@ -198,9 +249,7 @@ struct PosterView: View {
                     if requesting != nil { expansion?.isPaused = false }
                 }
             } else {
-                MediaRequestIndicatorView(indicator)
-                    .foregroundStyle(.white)
-                    .frame(width: Metrics.indicatorSize, height: Metrics.indicatorSize)
+                MediaRequestIndicatorView(indicator).onGlass(diameter: Metrics.indicatorSize)
                     .padding(Metrics.overlayPadding)
                     .accessibilityHidden(true)
                     .allowsHitTesting(false)
@@ -234,24 +283,27 @@ struct PosterView: View {
 extension PosterView {
     /// Tells the page's expansion when the pointer rests on the poster, and leaves it, widened or not,
     /// where posters widen.
+    ///
+    /// It's the same modifier where they don't, doing nothing there: as an `if`, a row's posters starting
+    /// or stopping widening, as the row's width crossed what a widened poster needs (an iPhone Duo folding
+    /// or unfolding, an iPad turning, a window resized), made every poster in it anew, its picture, glass
+    /// and lift with it (seen in the simulator: 20 to 26 of Home's posters' pictures made again on each
+    /// fold, in the same main-thread pass that lays Home out at its new size).
     struct ExpansionTracking: ViewModifier {
         let expansion: CardExpansionViewModel?
         let card: MediaCardViewModel
         let playsTrailer: Bool
 
         func body(content: Content) -> some View {
-            if let expansion {
-                content
-                    .onHover { isOver in
-                        if isOver {
-                            expansion.pointerEntered(card, playsTrailer: playsTrailer)
-                        } else {
-                            expansion.pointerLeft(card)
-                        }
+            content
+                .onHover { isOver in
+                    guard let expansion else { return }
+                    if isOver {
+                        expansion.pointerEntered(card, playsTrailer: playsTrailer)
+                    } else {
+                        expansion.pointerLeft(card)
                     }
-            } else {
-                content
-            }
+                }
         }
     }
 
@@ -282,7 +334,7 @@ extension PosterView {
     }
 
     struct Metrics {
-        static let cornerRadius: CGFloat = 12
+        static let cornerRatio: CGFloat = 12 / 230
         static let wideAspectRatio: CGFloat = 16 / 9
         static let titlePadding: CGFloat = 8
         static let overlayPadding: CGFloat = 10
@@ -293,6 +345,8 @@ extension PosterView {
         static let logoWidthShare: CGFloat = 0.5
         static let logoHeightShare: CGFloat = 0.3
         static let rankShare: CGFloat = 0.28
-        static let indicatorSize: CGFloat = 26
+        /// The plus, and where asking for a title has got to, in a poster's corner: a bit smaller (the
+        /// owner's ask: "make the corner plus button a bit smaller"), from 26 (the size mine).
+        static let indicatorSize: CGFloat = 22
     }
 }

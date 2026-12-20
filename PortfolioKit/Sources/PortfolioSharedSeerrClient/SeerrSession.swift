@@ -35,24 +35,84 @@ public struct SeerrUser: Hashable, Sendable, Codable {
 /// Someone signed in to a Seerr server, with the session every request they make carries: Seerr's
 /// session cookie, which it keeps for 30 days. It says which account it is (`account`), so it can be
 /// signed in again as that account once Seerr lets it go.
+///
+/// Or someone's own Seerr account as their media server reaches it for them, through Portfolio's plugin
+/// (`throughServer(_:at:authorization:jellyfinUserID:)`): its requests go to the server, signed in to it,
+/// and the plugin passes them on as that account. Nothing of it is kept.
 public struct SeerrSession: Hashable, Sendable, Codable {
     public let server: SeerrServer
     public let user: SeerrUser
     /// Which account signed in: a Jellyfin account, or Seerr's own.
     public let account: Account
-    /// The value of Seerr's session cookie, `connect.sid`.
+    /// The value of Seerr's session cookie, `connect.sid`: empty through the server.
     let cookie: String
+    /// The sign-in to the media server its requests carry, as the `Authorization` header Jellyfin reads,
+    /// through the server; else nil.
+    let serverAuthorization: String?
 
     package init(server: SeerrServer, user: SeerrUser, account: Account, cookie: String) {
+        self.init(server: server, user: user, account: account, cookie: cookie, serverAuthorization: nil)
+    }
+
+    private init(server: SeerrServer, user: SeerrUser, account: Account, cookie: String, serverAuthorization: String?) {
         self.server = server
         self.user = user
         self.account = account
         self.cookie = cookie
+        self.serverAuthorization = serverAuthorization
     }
+
+    /// Someone's own Seerr account, `account`, as the media server at `mediaServerURL` reaches it for
+    /// them, signed in to it with `authorization`, their Jellyfin account `jellyfinUserID`.
+    public static func throughServer(_ account: SeerrServerAccount, at mediaServerURL: URL, authorization: String, jellyfinUserID: User.ID) -> SeerrSession {
+        SeerrSession(
+            server: SeerrServer(url: SeerrClient.throughServerURL(of: mediaServerURL), version: account.version),
+            user: account.user,
+            account: .jellyfin(userID: jellyfinUserID),
+            cookie: "",
+            serverAuthorization: authorization
+        )
+    }
+
+    /// Whether it reaches Seerr through the media server, rather than signed in to Seerr itself.
+    public var isThroughServer: Bool { serverAuthorization != nil }
 
     /// The same sign-in, reaching its Seerr at `server`, such as at a new address.
     func moved(to server: SeerrServer) -> SeerrSession {
-        SeerrSession(server: server, user: user, account: account, cookie: cookie)
+        SeerrSession(server: server, user: user, account: account, cookie: cookie, serverAuthorization: serverAuthorization)
+    }
+}
+
+/// Someone's own Seerr account, as their media server reaches Seerr for them through Portfolio's plugin:
+/// who they are on Seerr, and which version it is.
+public struct SeerrServerAccount: Hashable, Sendable {
+    public let user: SeerrUser
+    /// Seerr's version, such as "3.5.2".
+    public let version: String
+    /// Where Seerr says it's reached, if its admin has said: its Application URL, which Seerr puts in
+    /// the links it sends. The server may reach it elsewhere, such as on its own machine.
+    public let address: URL?
+
+    public init(user: SeerrUser, version: String, address: URL? = nil) {
+        self.user = user
+        self.version = version
+        self.address = address
+    }
+}
+
+/// What a media server says of reaching Seerr for someone, through Portfolio's plugin.
+public enum SeerrThroughServer: Hashable, Sendable {
+    /// It doesn't: it hasn't the plugin, or its admin hasn't set a Seerr up there.
+    case none
+    /// It reaches a Seerr, which has no account for them, and gives them none.
+    case noAccount
+    /// It reaches Seerr as their own account.
+    case account(SeerrServerAccount)
+
+    /// Their account, if the server reaches Seerr as one.
+    public var account: SeerrServerAccount? {
+        guard case .account(let account) = self else { return nil }
+        return account
     }
 }
 
@@ -86,7 +146,7 @@ extension SeerrSession {
 }
 
 extension SeerrSession: CustomStringConvertible, CustomDebugStringConvertible {
-    /// Never includes the cookie, so sessions are safe to log.
+    /// Never includes the cookie or the server's sign-in, so sessions are safe to log.
     public var description: String { "SeerrSession(user: \(user.name), server: \(server.url.absoluteString))" }
     public var debugDescription: String { description }
 }

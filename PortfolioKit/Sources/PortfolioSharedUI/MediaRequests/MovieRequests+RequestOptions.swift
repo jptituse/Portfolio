@@ -24,7 +24,7 @@ extension MovieRequests {
         #if DEBUG
         if usesSampleRequests { return Task { .sample } }
         #endif
-        guard isAvailable, let profile, let session = accounts.session(for: profile) else { return nil }
+        guard isAvailable, let session = seerrSession else { return nil }
         let signIn = "\(session.user.id)@\(session.server.url.absoluteString)"
         if let known = requestOffer, known.signIn == signIn { return known.finding }
         let finding = Task { [weak self] () -> MovieRequestOffer? in

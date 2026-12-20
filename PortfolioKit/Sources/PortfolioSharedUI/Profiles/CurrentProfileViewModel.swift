@@ -236,21 +236,46 @@ public final class CurrentProfileViewModel {
                 return try await episodes(ofShow: show)
             }
         }
+        let serverImages = session.map { JellyfinImageResolver(server: $0.server) }
+        var loadSimilar: @MainActor () async throws -> [MediaItem] = { [weak self] in
+            guard let self else { throw CancellationError() }
+            return try await similarItems(to: item)
+        }
+        // A collection on the server lists what's in it, in the order it came out, as Home's row of it
+        // does: made as any item's page, it showed none of it (the owner saw it). What's like it is found
+        // from its titles too, with Seerr's beyond the server, since the server finds little like a
+        // collection itself.
+        var loadCollectionItems: (@MainActor () async throws -> [MediaItem])?
+        var images: (any MediaImageResolver)? = serverImages
+        var requestUpdates: MediaRequestUpdates?
+        let isCollection = item.kind == .boxSet && item.isOnServer
+        if isCollection {
+            let collected = SharedLoad { [client] in
+                guard let session else { throw JellyfinError.unauthorized }
+                return try await client.itemsInReleaseOrder(ofCollection: item.id, for: session, limit: Self.collectionItemLimit)
+            }
+            loadCollectionItems = { try await collected.value }
+            loadSimilar = { [weak self] in
+                guard let self else { throw CancellationError() }
+                return await collectionSuggestions(for: item, items: (try? await collected.value) ?? [])
+            }
+            images = serverImages.map { movieRequests.images(alongside: $0) }
+            requestUpdates = movieRequests.updates
+        }
         return MediaDetailViewModel(
             card: card,
             loadDetails: { [weak self] in
                 guard let self else { throw CancellationError() }
                 return try await details(of: item)
             },
-            loadSimilar: { [weak self] in
-                guard let self else { throw CancellationError() }
-                return try await similarItems(to: item)
-            },
+            loadSimilar: loadSimilar,
             loadEpisodes: loadEpisodes,
-            images: session.map { JellyfinImageResolver(server: $0.server) },
+            loadCollectionItems: loadCollectionItems,
+            images: images,
             userDataUpdates: userDataUpdates,
+            requestUpdates: requestUpdates,
             details: knownDetails[item.id],
-            similar: knownSimilarItems[item.id],
+            similar: isCollection ? nil : knownSimilarItems[item.id],
             episodes: show.flatMap { knownEpisodes[$0] }
         )
     }
@@ -374,6 +399,33 @@ public final class CurrentProfileViewModel {
             throw error
         }
     }
+
+    /// What a collection on the server's page suggests as Related (the owner's ask: "we also need
+    /// suggestions when available in the collection pages"): the server's items like the collection, then
+    /// like each of its first `MovieRequests.collectionSuggestionSources` titles, taken in turn, each once,
+    /// leaving out the collection and its own titles, up to `collectionServerSuggestionCount`; then, with
+    /// Seerr, its movies like them beyond the server, up to `collectionSeerrSuggestionCount`. The server
+    /// finds little like a collection itself, which has no genres or people of its own.
+    private func collectionSuggestions(for collection: MediaItem, items: [MediaItem]) async -> [MediaItem] {
+        async let fromSeerr = movieRequests.suggestions(likeCollectionOf: items, limit: Self.collectionSeerrSuggestionCount)
+        let sources = [collection] + items.prefix(MovieRequests.collectionSuggestionSources)
+        // Asked together, kept in that order.
+        let lists = await withTaskGroup(of: (Int, [MediaItem]).self) { group in
+            for (index, source) in sources.enumerated() {
+                group.addTask { (index, (try? await self.similarItems(to: source)) ?? []) }
+            }
+            var lists = Array(repeating: [MediaItem](), count: sources.count)
+            for await (index, list) in group { lists[index] = list }
+            return lists
+        }
+        let fromServer = MovieRequests.inTurn(lists, leavingOut: [collection] + items, limit: Self.collectionServerSuggestionCount)
+        let beyond = MovieRequests.inTurn([await fromSeerr], leavingOut: [collection] + items + fromServer, limit: Self.collectionSeerrSuggestionCount)
+        return fromServer + beyond
+    }
+
+    /// How many of the server's titles and of Seerr's a collection's Related suggests at most (mine).
+    static let collectionServerSuggestionCount = 16
+    static let collectionSeerrSuggestionCount = 8
 
     /// `item`'s details from the profile's server, asked once and shared.
     private func details(of item: MediaItem) async throws -> MediaItemDetails {
@@ -594,6 +646,10 @@ public final class CurrentProfileViewModel {
 
     /// How long where an item plays from, found ahead of Play, is used for.
     static let preparedSourceLifetime = Duration.seconds(120)
+
+    /// The most a collection's page lists of what's in it (mine): more than any film series, and its row
+    /// draws only the posters it has come to.
+    static let collectionItemLimit = 200
 
     private struct PreparedSource {
         let finding: Task<PlaybackSource, any Error>

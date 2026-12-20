@@ -48,10 +48,10 @@ struct LibraryView: View {
             }
         }
         .navigationTitle(viewModel.title)
-        .largeTitleOnMac()
-        .task { await viewModel.load() }
-        .onAppear { isShowing = true }
-        .onDisappear { isShowing = false }
+        .hidesToolbarTitleOnMac()
+        .pageTask { await viewModel.load() }
+        .onPageAppear { isShowing = true }
+        .onPageDisappear { isShowing = false }
         .onChange(of: scenePhase) { _, phase in
             Task { await viewModel.scenePhaseChanged(to: phase, isShowing: isShowing) }
         }

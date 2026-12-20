@@ -87,7 +87,8 @@ struct HomeViewModelMoreRowsTests {
         var space = movies("Space", count: 7, genres: ["Science Fiction"])
         var love = movies("Love", count: 6, genres: ["Romance"])
         love[0].isFavorite = true
-        let collection = MockJellyfinServer.Item(name: "Space Collection", type: "BoxSet")
+        var collection = MockJellyfinServer.Item(name: "Space Collection", type: "BoxSet", imageTags: ["Logo": "space-logo"], backdropTags: ["space-backdrop"])
+        collection.overview = "Three films about space."
         let duo = MockJellyfinServer.Item(name: "Duo", type: "BoxSet")
         for (index, year) in [(2, 2001), (0, 1968), (1, 1972)] {
             space[index].collectionIDs = [collection.id]
@@ -102,15 +103,6 @@ struct HomeViewModelMoreRowsTests {
             movie("Notting Hill", genres: ["Romance"], playedDaysBefore: 30),
             bear, abbott, office,
         ] + sitcoms + episodes)
-    }
-
-    /// Focus goes down Home's rows one by one to the last, each loaded by the time it gets there.
-    func goDownToTheLastRow(of home: HomeViewModel) async {
-        var row = 0
-        while row < home.groups.count {
-            await home.focusEntered(row: home.groups[row].id)
-            row += 1
-        }
     }
 
     func query(of request: URLRequest) -> [URLQueryItem] {
@@ -130,36 +122,57 @@ struct HomeViewModelMoreRowsTests {
 
     // MARK: Order
 
-    @Test func takesItsSourcesInOrderAsPlainData() {
+    @Test func takesItsSourcesInOrderAsPlainData() throws {
         let library = Library(id: "movies", name: "Movies", kind: .movies)
         let shows = Library(id: "shows", name: "TV Shows", kind: .tvShows)
 
         // The Top 10 Shows a few rows after the Top 10 Movies: after the first library's latest, at least.
-        #expect(HomeViewModel.sources(latestOf: [library, shows]).prefix(7) == [
-            .tailoredForYou, .topMovies, .recommendations(chunk: 0), .latest(library), .topShows, .latest(shows), .favorites,
+        // A collection between the two, and one after the Top 10 Shows, never one before the Top 10 Movies.
+        #expect(HomeViewModel.sources(latestOf: [library, shows]).prefix(9) == [
+            .tailoredForYou, .topMovies, .recommendations(chunk: 0), .collection(rank: 0), .latest(library), .topShows,
+            .collection(rank: 1), .latest(shows), .favorites,
         ])
-        #expect(HomeViewModel.sources(latestOf: []).prefix(5) == [.tailoredForYou, .topMovies, .recommendations(chunk: 0), .topShows, .favorites])
+        #expect(HomeViewModel.sources(latestOf: []).prefix(7) == [
+            .tailoredForYou, .topMovies, .recommendations(chunk: 0), .collection(rank: 0), .topShows, .collection(rank: 1), .favorites,
+        ])
         let sources = HomeViewModel.sources(latestOf: [library])
 
-        #expect(Array(sources.prefix(6)) == [.tailoredForYou, .topMovies, .recommendations(chunk: 0), .latest(library), .topShows, .favorites])
-        // By turns: a genre's movies, two more recommendations, a genre's shows, one of Seerr's rows.
-        #expect(Array(sources[6..<18]) == [
-            .genreMovies(rank: 0), .recommendations(chunk: 1), .genreShows(rank: 0), .popularMoviesToRequest,
-            .genreMovies(rank: 1), .recommendations(chunk: 2), .genreShows(rank: 1), .popularShowsToRequest,
-            .genreMovies(rank: 2), .recommendations(chunk: 3), .genreShows(rank: 2), .popularGenreMoviesToRequest(rank: 0),
+        #expect(Array(sources.prefix(8)) == [
+            .tailoredForYou, .topMovies, .recommendations(chunk: 0), .collection(rank: 0), .latest(library), .topShows,
+            .collection(rank: 1), .favorites,
         ])
-        #expect(Array(sources[26..<30]) == [
-            .genreMovies(rank: 5), .recommendations(chunk: 6), .genreShows(rank: 5), .popularGenreMoviesToRequest(rank: 3),
+        // By turns: a genre's movies, two more recommendations, a genre's shows, a director's or an actor's
+        // movies, one of Seerr's rows, a collection.
+        #expect(Array(sources[8..<26]) == [
+            .genreMovies(rank: 0), .recommendations(chunk: 1), .genreShows(rank: 0), .person(rank: 0), .popularMoviesToRequest,
+            .collection(rank: 2),
+            .genreMovies(rank: 1), .recommendations(chunk: 2), .genreShows(rank: 1), .person(rank: 1), .popularShowsToRequest,
+            .collection(rank: 3),
+            .genreMovies(rank: 2), .recommendations(chunk: 3), .genreShows(rank: 2), .person(rank: 2),
+            .popularGenreMoviesToRequest(rank: 0), .collection(rank: 4),
         ])
-        #expect(Array(sources.suffix(from: 30)) == (0..<HomeViewModel.collectionRowLimit).map(HomeViewModel.RowSource.collection))
+        // Every genre, person, recommendation and collection, up to each kind's bound.
+        func count(_ kind: (HomeViewModel.RowSource) -> Bool) -> Int { sources.count(where: kind) }
+        #expect(count { if case .genreMovies = $0 { true } else { false } } == HomeViewModel.genreRowCount)
+        #expect(count { if case .genreShows = $0 { true } else { false } } == HomeViewModel.genreRowCount)
+        #expect(count { if case .popularGenreMoviesToRequest = $0 { true } else { false } } == HomeViewModel.requestGenreRowCount)
+        #expect(count { if case .person = $0 { true } else { false } } == HomeViewModel.personRowCount)
+        #expect(count { if case .recommendations = $0 { true } else { false } } == HomeViewModel.recommendationChunkCount)
+        #expect(count { if case .collection = $0 { true } else { false } } == HomeViewModel.collectionRowLimit)
+        // The rest of the collections once the others have run out: Seerr's rows run longest, the popular
+        // movies, the popular shows and each genre's, each turn ending with a collection.
+        let lastOther = try #require(sources.lastIndex { if case .collection = $0 { false } else { true } })
+        #expect(sources[lastOther] == .popularGenreMoviesToRequest(rank: HomeViewModel.requestGenreRowCount - 1))
+        let collectionsAfter = HomeViewModel.requestGenreRowCount + 3
+        #expect(Array(sources[(lastOther + 1)...]) == (collectionsAfter..<HomeViewModel.collectionRowLimit).map(HomeViewModel.RowSource.collection))
     }
 
     @Test func splitsTheServersRecommendationsIntoChunks() {
         #expect(HomeViewModel.recommendationRange(ofChunk: 0) == 0..<4)
         #expect(HomeViewModel.recommendationRange(ofChunk: 1) == 4..<6)
-        #expect(HomeViewModel.recommendationRange(ofChunk: 6) == 14..<16)
-        #expect(HomeViewModel.recommendationChunkCount == 7)
-        #expect(HomeViewModel.recommendationCount == 16)
+        #expect(HomeViewModel.recommendationRange(ofChunk: 18) == 38..<40)
+        #expect(HomeViewModel.recommendationChunkCount == 19)
+        #expect(HomeViewModel.recommendationCount == 40)
     }
 
     @Test func takesTheServersRecommendationsInTheTurnItTookThem() {
@@ -177,32 +190,41 @@ struct HomeViewModelMoreRowsTests {
         #expect(inTurn.map(\.id) == [watched[0], watched[1], liked[0], liked[1], directed, starring, watched[2], watched[3], liked[2]].map(\.id))
     }
 
-    @Test func goesOnFromTheLatestRowsToFavoritesGenresAndCollections() async throws {
+    @Test func placesTheLatestRowsFavoritesGenresAndCollectionsAsTheirSourcesGo() async throws {
         let mock = makeJellyfin()
         let home = HomeViewModel(client: client, session: try await signIn(to: mock))
 
         await home.load()
-        await goDownToTheLastRow(of: home)
+        await home.goDownToTheLastRow()
 
-        let titles = home.groups.map(\.title)
-        let favorites = try #require(titles.firstIndex(of: "Your Favorites"))
-        #expect(titles.firstIndex(of: "Latest Shows").map { $0 < favorites } == true)
-        // Drama has two shows the profile hasn't watched, too few; a collection of two is too small.
-        #expect(Array(titles[favorites...]) == ["Your Favorites", "Science Fiction Movies", "Comedy Shows", "Romance Movies", "Space Collection"])
+        // Drama has two shows the profile hasn't watched, too few; a collection of two is too small. In a
+        // library this small, most rows share titles: each place goes to the first of the rows left, as
+        // their sources go, that shares nothing with the two rows before it, else the first that still has
+        // enough without what it shares; then, with nothing more to come, those that would be left with
+        // too few, sharing fewest first.
+        #expect(home.groups.map(\.title) == [
+            "Continue Watching", "We Think You'll Love These", "Comedy Shows", "Latest Movies", "Space Collection",
+            "Latest Shows", "Romance Movies", "Science Fiction Movies", "Your Favorites",
+        ])
+        let tailored = try #require(row("We Think You'll Love These", in: home))
+        let latestMovies = try #require(row("Latest Movies", in: home))
+        #expect(Set(latestMovies.items.map(\.id)).isDisjoint(with: tailored.items.map(\.id)))
     }
 
     // MARK: Favorites
 
-    @Test func listsTheFavoritesTheNewestFirst() async throws {
+    @Test func listsTheFavoritesButWhatTheRowsJustBeforeShow() async throws {
         let mock = makeJellyfin()
         let home = HomeViewModel(client: client, session: try await signIn(to: mock))
 
         await home.load()
-        await goDownToTheLastRow(of: home)
+        await home.goDownToTheLastRow()
 
+        // Newest first (`JellyfinServerClientHomeRowsTests`), but Love 1, which Romance Movies shows just
+        // before.
         let favorites = try #require(row("Your Favorites", in: home))
         #expect(favorites.id == HomeViewModel.favoritesID)
-        #expect(favorites.items.map(\.name) == ["Severance", "Love 1"])
+        #expect(favorites.items.map(\.name) == ["Severance"])
     }
 
     @Test func showsYourFavoritesWithOneFavoriteAndNotWithout() async throws {
@@ -227,7 +249,7 @@ struct HomeViewModelMoreRowsTests {
         let home = HomeViewModel(client: client, session: try await signIn(to: mock))
 
         await home.load()
-        await goDownToTheLastRow(of: home)
+        await home.goDownToTheLastRow()
 
         let sciFi = try #require(row("Science Fiction Movies", in: home))
         #expect(sciFi.items.map(\.name) == (1...7).map { "Space \($0)" })
@@ -244,7 +266,7 @@ struct HomeViewModelMoreRowsTests {
         let home = HomeViewModel(client: client, session: try await signIn(to: mock))
 
         await home.load()
-        await goDownToTheLastRow(of: home)
+        await home.goDownToTheLastRow()
 
         // The light one that says whether anything was watched since, and the one with what a taste weighs.
         let watchedMovies = requests(to: mock, asking: "isPlayed", "true").filter { request in
@@ -258,7 +280,7 @@ struct HomeViewModelMoreRowsTests {
         let home = HomeViewModel(client: client, session: try await signIn(to: mock))
 
         await home.load()
-        await goDownToTheLastRow(of: home)
+        await home.goDownToTheLastRow()
 
         // Comedy counts most: The Bear's and Abbott Elementary's. Sitcom 1's next episode is in Continue
         // Watching, and The Office has been watched to the end.
@@ -301,11 +323,19 @@ struct HomeViewModelMoreRowsTests {
         let home = HomeViewModel(client: client, session: try await signIn(to: mock))
 
         await home.load()
-        await goDownToTheLastRow(of: home)
+        await home.goDownToTheLastRow()
 
         let collection = try #require(row("Space Collection", in: home))
         #expect(collection.items.map(\.name) == ["Space 1", "Space 2", "Space 3"])
         #expect(row("Duo", in: home) == nil)
+        // The row carries the collection itself, with what its description and backdrop show.
+        let item = try #require(collection.collection)
+        #expect(item.name == "Space Collection")
+        #expect(item.kind == .boxSet)
+        #expect(item.overview == "Three films about space.")
+        #expect(item.image(.logo) != nil)
+        #expect(item.image(.backdrop()) != nil)
+        #expect(collection.style.hasLargePosters)
         #expect(HomeViewModel.collectionRow(MediaItem(id: "c", name: "Duo", kind: .boxSet), items: Array(collection.items.prefix(2))) == nil)
     }
 
@@ -322,9 +352,151 @@ struct HomeViewModelMoreRowsTests {
         let home = HomeViewModel(client: client, session: try await signIn(to: mock))
 
         await home.load()
-        await goDownToTheLastRow(of: home)
+        await home.goDownToTheLastRow()
 
-        #expect(home.groups.map(\.title).suffix(2) == ["Newer", "Older"])
+        #expect(home.collections.map(\.name) == ["Newer", "Older"])
+        // The first to show; with too few rows to come between them, the second doesn't
+        // (`HomeSpecialSectionsTests`).
+        #expect(home.groups.first { ["Newer", "Older"].contains($0.title) }?.title == "Newer")
+    }
+
+    @Test func saysWhichCollectionsItGoesOnToOnceItHasAskedForThem() async throws {
+        let older = MockJellyfinServer.Item(name: "Older", type: "BoxSet")
+        let newer = MockJellyfinServer.Item(name: "Newer", type: "BoxSet")
+        var items = [newer, older]
+        for (index, collection) in [older, newer, older, newer, older, newer].enumerated() {
+            var movie = movie("Movie \(index)")
+            movie.collectionIDs = [collection.id]
+            movie.isFavorite = index == 0
+            items.append(movie)
+        }
+        let mock = MockJellyfinServer(libraries: [movies], items: items)
+        let home = HomeViewModel(client: client, session: try await signIn(to: mock))
+
+        #expect(home.collections.isEmpty, "Not asked for yet")
+        await home.load()
+        await home.goDownToTheLastRow()
+
+        #expect(home.collections.map(\.name) == ["Newer", "Older"])
+    }
+
+    // MARK: Every genre, person and collection
+
+    @Test func showsARowForEveryGenreTheProfileWatchesMoviesIn() async throws {
+        // Eight genres watched, more than Home once had rows for, each with six movies not watched.
+        let genres = (1...8).map { "Genre \($0)" }
+        var items: [MockJellyfinServer.Item] = []
+        for (index, genre) in genres.enumerated() {
+            items.append(movie("Seen \(genre)", genres: [genre], playedDaysBefore: Double(index)))
+            items += movies(genre, count: 6, genres: [genre])
+        }
+        let mock = MockJellyfinServer(libraries: [movies], items: items)
+        let home = HomeViewModel(client: client, session: try await signIn(to: mock))
+
+        await home.load()
+        await home.goDownToTheLastRow()
+
+        let titles = Set(home.groups.map(\.title))
+        #expect(genres.allSatisfy { titles.contains("\($0) Movies") })
+    }
+
+    /// The profile watched six movies with nobody credited most recently, and before them Arrival,
+    /// directed by Denis Villeneuve and starring Amy Adams, so the server recommends nothing of either
+    /// (it looks at the six played most recently), but `Taste` weighs them. They haven't watched six
+    /// other movies of each, and they've watched one more with Amy Adams.
+    func makeJellyfinWithPeopleWatched() -> (MockJellyfinServer, directed: [MockJellyfinServer.Item], starring: [MockJellyfinServer.Item]) {
+        let director = MockJellyfinServer.Person(name: "Denis Villeneuve", type: "Director")
+        let actor = MockJellyfinServer.Person(name: "Amy Adams")
+        let recent = (1...6).map { movie("Recent \($0)", playedDaysBefore: Double($0 - 1)) }
+        var arrival = movie("Arrival", playedDaysBefore: 6)
+        arrival.people = [director, actor]
+        var seen = movie("Seen", playedDaysBefore: 7)
+        seen.people = [actor]
+        var directed = movies("Directed", count: 6, genres: [])
+        for index in directed.indices { directed[index].people = [director] }
+        var starring = movies("Starring", count: 6, genres: [])
+        for index in starring.indices { starring[index].people = [actor] }
+        let mock = MockJellyfinServer(libraries: [movies], items: recent + [arrival, seen] + directed + starring)
+        return (mock, directed, starring)
+    }
+
+    @Test func showsTheMoviesOfTheDirectorsAndActorsTheProfileWatchesMost() async throws {
+        let (mock, directed, starring) = makeJellyfinWithPeopleWatched()
+        let home = HomeViewModel(client: client, session: try await signIn(to: mock))
+
+        await home.load()
+        await home.goDownToTheLastRow()
+
+        // As the server's recommendations of someone's movies are titled and made: those not watched.
+        let directedBy = try #require(row("Directed by Denis Villeneuve", in: home))
+        #expect(directedBy.items.map(\.name) == directed.map(\.name))
+        #expect(directedBy.id == "recommendation-director-Denis Villeneuve")
+        #expect(row("Starring Amy Adams", in: home)?.items.map(\.name) == starring.map(\.name))
+        // Each asked for by what they're credited as.
+        #expect(requests(to: mock, asking: "personTypes", "Director").count == 1)
+        #expect(requests(to: mock, asking: "personTypes", "Actor").count == 1)
+    }
+
+    @Test func showsAPersonsRowOnceWhereTheServerRecommendsTheirMoviesToo() async throws {
+        let director = MockJellyfinServer.Person(name: "Denis Villeneuve", type: "Director")
+        var arrival = movie("Arrival", playedDaysBefore: 0)
+        arrival.people = [director]
+        var directed = movies("Directed", count: 6, genres: [])
+        for index in directed.indices { directed[index].people = [director] }
+        let mock = MockJellyfinServer(libraries: [movies], items: [arrival] + directed)
+        let home = HomeViewModel(client: client, session: try await signIn(to: mock))
+
+        await home.load()
+        await home.goDownToTheLastRow()
+
+        #expect(home.groups.count { $0.title == "Directed by Denis Villeneuve" } == 1)
+    }
+
+    /// `count` collections, "Collection 1" the newest, each with three movies.
+    func makeJellyfinWithCollections(_ count: Int) -> MockJellyfinServer {
+        var items: [MockJellyfinServer.Item] = []
+        for number in 1...count {
+            let collection = MockJellyfinServer.Item(name: "Collection \(number)", type: "BoxSet")
+            items.append(collection)
+            for movieNumber in 1...3 {
+                var movie = movie("Collection \(number) Movie \(movieNumber)")
+                movie.collectionIDs = [collection.id]
+                items.append(movie)
+            }
+        }
+        return MockJellyfinServer(libraries: [movies], items: items)
+    }
+
+    /// Where each request for collections started, as Home asked for them.
+    func collectionStarts(asked mock: MockJellyfinServer) -> [String] {
+        requests(to: mock, asking: "includeItemTypes", "BoxSet").map { query(of: $0).first { $0.name == "startIndex" }?.value ?? "0" }
+    }
+
+    @Test func ranksEveryCollectionTwentyAtATime() async throws {
+        let mock = makeJellyfinWithCollections(25)
+        let home = HomeViewModel(client: client, session: try await signIn(to: mock))
+
+        await home.load()
+        await home.goDownToTheLastRow()
+
+        // A batch at a time, and nothing past one that wasn't full.
+        #expect(collectionStarts(asked: mock) == ["0", "20"])
+        #expect(home.collections.count == 25)
+        #expect(Set(home.collections.suffix(5).map(\.name)) == Set((21...25).map { "Collection \($0)" }))
+    }
+
+    @Test func asksForNoCollectionsPastThoseItCouldShow() async throws {
+        // With only the Latest row to come between them, Home can show one collection, and once nothing
+        // but collections is left to load, it asks for no more of them.
+        let mock = makeJellyfinWithCollections(70)
+        let home = HomeViewModel(client: client, session: try await signIn(to: mock))
+
+        await home.load()
+        await home.goDownToTheLastRow()
+
+        #expect(home.groups.count == 2)
+        #expect(home.groups.contains { $0.title == "Latest Movies" })
+        #expect(!collectionStarts(asked: mock).contains("60"))
     }
 
     // MARK: More recommendations
@@ -347,35 +519,88 @@ struct HomeViewModelMoreRowsTests {
 
         await home.load()
 
-        // The chunk counts as one row while it loads, so the Latest row starts meanwhile.
+        // The chunk counts as one row while it loads, so the Latest row starts meanwhile, but it has
+        // movies the two rows before it have, so it waits.
         let first = (1...4).map { "Because You Watched W\($0)" }
-        #expect(home.groups.map(\.title) == first + ["Latest Movies"])
+        #expect(home.groups.map(\.title) == first)
 
-        await goDownToTheLastRow(of: home)
+        await home.goDownToTheLastRow()
 
-        // After the Latest rows, with the first genre's movies, of which there are none.
-        #expect(home.groups.map(\.title) == first + ["Latest Movies", "Because You Watched W5"])
-        // One request for all of them.
-        #expect(mock.requests.count { $0.url?.path == "/Movies/Recommendations" } == 1)
-        let request = try #require(mock.requests.first { $0.url?.path == "/Movies/Recommendations" })
-        #expect(query(of: request).contains(URLQueryItem(name: "categoryLimit", value: "16")))
+        // After the Latest rows, with the first genre's movies, of which there are none; then the Latest
+        // row, which shares movies with those before it wherever it goes, once nothing more is to come.
+        #expect(home.groups.map(\.title) == first + ["Because You Watched W5", "Latest Movies"])
+        // One request for the first four, and one for all of them.
+        let requests = mock.requests.filter { $0.url?.path == "/Movies/Recommendations" }
+        #expect(requests.map { query(of: $0).first { $0.name == "categoryLimit" }?.value }.sorted { ($0 ?? "") < ($1 ?? "") } == ["4", "40"])
     }
 
     // MARK: Loading ahead and again
 
-    @Test func asksForTheRowsFurtherDownOnlyAsFocusComesNear() async throws {
+    @Test func ranksTheRowsLoadedAheadButShowsOnlyThoseNearFocus() async throws {
         let mock = makeJellyfin()
         let home = HomeViewModel(client: client, session: try await signIn(to: mock))
 
         await home.load()
 
-        #expect(!home.groups.contains { $0.title == "Space Collection" })
-        #expect(requests(to: mock, asking: "includeItemTypes", "BoxSet").isEmpty)
-
-        await goDownToTheLastRow(of: home)
-
-        #expect(home.groups.contains { $0.title == "Space Collection" })
+        // Every source has loaded, to rank its rows, the genres' rows among them, but Home shows only as
+        // far as focus goes next.
+        #expect(home.groups.count == HomeViewModel.rowsAhead + 1)
+        #expect(!requests(to: mock, asking: "genreIds").isEmpty)
         #expect(requests(to: mock, asking: "includeItemTypes", "BoxSet").count == 1)
+
+        await home.goDownToTheLastRow()
+
+        #expect(home.groups.count > HomeViewModel.rowsAhead + 1)
+        #expect(home.groups.contains { $0.title == "Romance Movies" })
+        #expect(requests(to: mock, asking: "includeItemTypes", "BoxSet").count == 1)
+    }
+
+    // MARK: Order
+
+    @Test func keepsTheLibrariesOrderWhateverTheProfileWatches() async throws {
+        // Romance Films comes first in the profile's order, though they've watched only science fiction:
+        // ranking the rows by what they watch is the server's.
+        let romance = MockJellyfinServer.Library(name: "Romance Films", collectionType: "movies")
+        let sciFi = MockJellyfinServer.Library(name: "Science Fiction Films", collectionType: "movies")
+        let love = (1...6).map { MockJellyfinServer.Item(name: "Love \($0)", libraryID: romance.id, genres: ["Romance"]) }
+        let space = (1...6).map { number in
+            var item = MockJellyfinServer.Item(name: "Space \(number)", libraryID: sciFi.id, genres: ["Science Fiction"])
+            item.isPlayed = true
+            item.playCount = 1
+            item.lastPlayed = played(daysBefore: Double(number))
+            return item
+        }
+        let mock = MockJellyfinServer(libraries: [romance, sciFi], items: love + space)
+        let home = HomeViewModel(client: client, session: try await signIn(to: mock))
+
+        await home.load()
+        await home.goDownToTheLastRow()
+
+        #expect(home.groups.map(\.title) == ["Latest Romance Films", "Latest Science Fiction Films"])
+    }
+
+    @Test func keepsTheCollectionsInTheServersOrderWhateverTheProfileWatches() async throws {
+        // The server lists Space first, as a real one lists the newest added first; the profile watches
+        // westerns.
+        let westerns = MockJellyfinServer.Item(name: "Westerns", type: "BoxSet")
+        let space = MockJellyfinServer.Item(name: "Space", type: "BoxSet")
+        var items = [space, westerns]
+        for (collection, genre) in [(westerns, "Western"), (space, "Science Fiction")] {
+            for number in 1...3 {
+                var movie = movie("\(collection.name) \(number)", genres: [genre])
+                movie.collectionIDs = [collection.id]
+                items.append(movie)
+            }
+        }
+        items.append(movie("Unforgiven", genres: ["Western"], playedDaysBefore: 0))
+        let mock = MockJellyfinServer(libraries: [movies], items: items)
+        let home = HomeViewModel(client: client, session: try await signIn(to: mock))
+
+        await home.load()
+        await home.goDownToTheLastRow()
+
+        #expect(home.collections.map(\.name) == ["Space", "Westerns"])
+        #expect(home.groups.first { ["Westerns", "Space"].contains($0.title) }?.title == "Space")
     }
 
     /// Requests for the rows that change slowly: a genre's movies or shows, the episodes watched, and
@@ -389,7 +614,7 @@ struct HomeViewModelMoreRowsTests {
         let mock = makeJellyfin()
         let home = HomeViewModel(client: client, session: try await signIn(to: mock))
         await home.load()
-        await goDownToTheLastRow(of: home)
+        await home.goDownToTheLastRow()
         let rows = home.groups
         let asked = slowRowRequests(to: mock)
         let favoritesAsked = requests(to: mock, asking: "isFavorite").count
@@ -406,7 +631,7 @@ struct HomeViewModelMoreRowsTests {
         let mock = makeJellyfin()
         let home = HomeViewModel(client: client, session: try await signIn(to: mock))
         await home.load()
-        await goDownToTheLastRow(of: home)
+        await home.goDownToTheLastRow()
         let watched = try #require(row("Science Fiction Movies", in: home)?.items.first)
         let collectionsAsked = requests(to: mock, asking: "includeItemTypes", "BoxSet").count
 
@@ -425,7 +650,7 @@ struct HomeViewModelMoreRowsTests {
         let mock = makeJellyfin()
         let home = HomeViewModel(client: client, session: try await signIn(to: mock), rowRefreshAfter: .zero)
         await home.load()
-        await goDownToTheLastRow(of: home)
+        await home.goDownToTheLastRow()
         let asked = slowRowRequests(to: mock)
 
         // Added since.
@@ -442,7 +667,7 @@ struct HomeViewModelMoreRowsTests {
         let preferences = preferences(for: session)
         let home = HomeViewModel(client: client, session: session, preferences: preferences)
         await home.load()
-        await goDownToTheLastRow(of: home)
+        await home.goDownToTheLastRow()
         let asked = slowRowRequests(to: mock)
 
         let collection = try #require(mock.items.first { $0.name == "Space Collection" })

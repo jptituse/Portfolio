@@ -14,7 +14,8 @@ struct RequestPageView: View {
                 Button(action: viewModel.request) {
                     Label(viewModel.actions.title, systemImage: viewModel.actions.symbol)
                 }
-                .buttonStyle(.borderedProminent)
+                // Glass, as an item's Play is.
+                .buttonStyle(.glassProminent)
                 .controlSize(.actions)
                 .disabled(!viewModel.actions.isEnabled)
                 .requestOptionsPopover(viewModel.requestOptions, heading: viewModel.card.item.name)
@@ -28,6 +29,6 @@ struct RequestPageView: View {
         } message: {
             Text(viewModel.failure ?? "")
         }
-        .task { await viewModel.page.load() }
+        .pageTask { await viewModel.page.load() }
     }
 }

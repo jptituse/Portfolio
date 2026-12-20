@@ -4,23 +4,27 @@ import SwiftUI
 /// Play's label: a play icon and "Play", or, where the user left off, a play icon, a bar of how far along
 /// they are and the time remaining ("1h 12m"), as Apple's TV app's resume button has it. It reads
 /// "Resume" to accessibility, with the time left. Without the item's length, it reads "Resume" on screen
-/// too.
+/// too. Without its bar (`showsProgress`), it's the play icon and the time left, as narrow as it gets.
 struct PlayLabelView: View {
     let card: MediaCardViewModel
+    /// Whether it shows the bar of how far along they are.
+    var showsProgress = true
 
     var body: some View {
         if card.canResume, let progress = card.progress, let remaining = card.timeRemainingLabel {
             HStack(spacing: Metrics.spacing) {
                 Image(systemName: "play.fill")
-                // Hierarchical styles, so the bar takes the label's color.
-                Capsule()
-                    .fill(.tertiary)
-                    .frame(width: Metrics.barWidth, height: Metrics.barHeight)
-                    .overlay(alignment: .leading) {
-                        Capsule()
-                            .fill(.primary)
-                            .frame(width: Metrics.barWidth * progress)
-                    }
+                if showsProgress {
+                    // Hierarchical styles, so the bar takes the label's color.
+                    Capsule()
+                        .fill(.tertiary)
+                        .frame(width: Metrics.barWidth, height: Metrics.barHeight)
+                        .overlay(alignment: .leading) {
+                            Capsule()
+                                .fill(.primary)
+                                .frame(width: Metrics.barWidth * progress)
+                        }
+                }
                 Text(remaining)
                     .monospacedDigit()
             }

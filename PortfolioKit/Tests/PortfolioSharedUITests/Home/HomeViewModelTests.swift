@@ -283,7 +283,7 @@ struct HomeViewModelTests {
     func tailoringRequests(to mock: MockJellyfinServer) -> Int {
         mock.requests.count { request in
             let names = request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }?.queryItems?.map(\.name) ?? []
-            return request.url?.path == "/Items" && (names.contains("personIds") || names.contains("genres"))
+            return request.url?.path == "/Items" && !names.contains("personTypes") && (names.contains("personIds") || names.contains("genres"))
         }
     }
 
@@ -295,10 +295,18 @@ struct HomeViewModelTests {
         let home = HomeViewModel(client: client, session: try await signIn(to: mock))
 
         await home.load()
+        await home.goDownToTheLastRow()
 
-        #expect(home.groups.map(\.title) == ["Continue Watching", "We Think You'll Love These", "Because You Watched Arrival", "Latest Movies"])
+        // Every row after Tailored for You has its six movies. The Latest row, which shows with one, goes
+        // next without them; the others, which would be left with none, go in as they are once nothing
+        // else can, sharing fewest first.
+        #expect(home.groups.map(\.title) == [
+            "Continue Watching", "We Think You'll Love These", "Latest Movies", "Because You Watched Arrival", "Science Fiction Movies",
+        ])
         #expect(home.groups[1].id == HomeViewModel.tailoredForYouID)
-        #expect(home.groups[2].items.map(\.name) == names(similar))
+        #expect(Set(home.groups[2].items.map(\.id)).isDisjoint(with: home.groups[1].items.map(\.id)))
+        #expect(!home.groups[2].items.isEmpty)
+        #expect(home.groups[3].items.map(\.name) == names(similar))
         #expect(home.groups[1...2].allSatisfy { $0.style == .posters })
     }
 
@@ -329,10 +337,13 @@ struct HomeViewModelTests {
 
         await home.load()
 
-        let request = try #require(mock.requests.first { $0.url?.path == "/Movies/Recommendations" })
-        let query = try #require(request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }?.queryItems)
-        #expect(query.contains(URLQueryItem(name: "categoryLimit", value: "\(HomeViewModel.recommendationCount)")))
-        #expect(query.contains(URLQueryItem(name: "itemLimit", value: "\(HomeViewModel.recommendedMoviesAsked)")))
+        let requests = mock.requests.filter { $0.url?.path == "/Movies/Recommendations" }
+        let queries = requests.compactMap { $0.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }?.queryItems }
+        // The first few for the first rows, and all of them for the rest.
+        #expect(Set(queries.compactMap { $0.first { $0.name == "categoryLimit" }?.value }) == [
+            "\(HomeViewModel.leadingRecommendationCount)", "\(HomeViewModel.recommendationCount)",
+        ])
+        #expect(queries.allSatisfy { $0.contains(URLQueryItem(name: "itemLimit", value: "\(HomeViewModel.recommendedMoviesAsked)")) })
         #expect(HomeViewModel.recommendedMoviesAsked > HomeViewModel.recommendedMovieCount)
     }
 
@@ -366,8 +377,9 @@ struct HomeViewModelTests {
 
         await home.load()
 
-        // Dune is a favorite, so Your Favorites follows the Latest rows.
-        #expect(home.groups.map(\.title) == ["Because You Liked Dune", "Latest Movies", "Your Favorites"])
+        // Dune is a favorite, so Your Favorites follows the Latest rows, but Latest Movies has the movies
+        // like Dune, and Dune, so it waits, and goes in once nothing more is to come.
+        #expect(home.groups.map(\.title) == ["Because You Liked Dune", "Your Favorites", "Latest Movies"])
     }
 
     @Test func showsARecommendationOnlyWithSixMoviesTheProfileHasntWatched() {
@@ -517,15 +529,6 @@ struct HomeViewModelTests {
         }
     }
 
-    /// Focus goes down Home's rows one by one to the last, each loaded by the time it gets there.
-    func goDownToTheLastRow(of home: HomeViewModel) async {
-        var row = 0
-        while row < home.groups.count {
-            await home.focusEntered(row: home.groups[row].id)
-            row += 1
-        }
-    }
-
     @Test func showsTheBannerAndContinueWatchingBeforeTheRowsBelow() async throws {
         let similar = unwatchedMovies("Like Arrival", count: 6)
         var arrival = watchedMovie("Arrival")
@@ -550,10 +553,11 @@ struct HomeViewModelTests {
         let mock = MockJellyfinServer(libraries: libraries, items: items)
         let home = HomeViewModel(client: client, session: try await signIn(to: mock))
 
-        // Before focus comes into the rows, as many past the first, so the first moves never wait.
+        // Before focus comes into the rows, as many past the first, so the first moves never wait. Every
+        // row loads to be ranked, fewer than a group, but only those show.
         await home.load()
         try #require(home.groups.map(\.title) == latestTitles(1...(HomeViewModel.rowsAhead + 1)))
-        #expect(latestRequests(to: mock) == 4)
+        #expect(latestRequests(to: mock) == 8)
 
         await home.focusEntered(row: home.groups[1].id)
         try #require(home.groups.map(\.title) == latestTitles(1...5))
@@ -564,6 +568,28 @@ struct HomeViewModelTests {
         // Back up, nothing more to load.
         await home.focusEntered(row: home.groups[0].id)
         #expect(latestRequests(to: mock) == 8)
+    }
+
+    @Test func ranksTheNextGroupOfRowsAsFocusNearsTheEndOfTheLast() async throws {
+        let size = HomeViewModel.rankingGroupSize
+        let (libraries, items) = librariesEachWithAMovie(size + 8)
+        let mock = MockJellyfinServer(libraries: libraries, items: items)
+        let home = HomeViewModel(client: client, session: try await signIn(to: mock))
+
+        // The first group loads to be ranked, but only the rows focus goes to next show.
+        await home.load()
+        #expect(latestRequests(to: mock) == size)
+        #expect(home.groups.count == HomeViewModel.rowsAhead + 1)
+
+        // Down the rows, until fewer than `groupLead` of those ranked are left past those showing.
+        let gathersFrom = size - HomeViewModel.groupLead - HomeViewModel.rowsAhead
+        for row in 0..<gathersFrom { await home.focusEntered(row: home.groups[row].id) }
+        #expect(latestRequests(to: mock) == size)
+        await home.focusEntered(row: home.groups[gathersFrom].id)
+        #expect(latestRequests(to: mock) == size + 8)
+
+        await home.goDownToTheLastRow()
+        #expect(home.groups.map(\.title) == latestTitles(1...(size + 8)))
     }
 
     @Test func goesOnPastSourcesWithNothingToShow() async throws {
@@ -603,7 +629,7 @@ struct HomeViewModelTests {
         let mock = MockJellyfinServer(libraries: libraries, items: items)
         let home = HomeViewModel(client: client, session: try await signIn(to: mock))
         await home.load()
-        await goDownToTheLastRow(of: home)
+        await home.goDownToTheLastRow()
         let rows = home.groups
         let requests = latestRequests(to: mock)
         #expect(rows.count == 8)
@@ -668,7 +694,7 @@ struct HomeViewModelTests {
         let mock = MockJellyfinServer(libraries: libraries, items: items)
         let home = HomeViewModel(client: client, session: try await signIn(to: mock))
         await home.load()
-        await goDownToTheLastRow(of: home)
+        await home.goDownToTheLastRow()
         let rows = home.groups
         mock.items.insert(MockJellyfinServer.Item(name: "Added", libraryID: libraries[0].id), at: 0)
         mock.hold("/Items/Latest")
@@ -703,14 +729,18 @@ struct HomeViewModelTests {
     }
 
     @Test func loadsAgainWhenShownWhileLoadingRowsAhead() async throws {
-        let (libraries, items) = librariesEachWithAMovie(8)
+        // More than a group, so Home gathers the next as focus nears the end of the first.
+        let (libraries, items) = librariesEachWithAMovie(HomeViewModel.rankingGroupSize + 8)
         let mock = MockJellyfinServer(libraries: libraries, items: items)
         let home = HomeViewModel(client: client, session: try await signIn(to: mock))
         await home.load()
+        let gathersFrom = HomeViewModel.rankingGroupSize - HomeViewModel.groupLead - HomeViewModel.rowsAhead
+        for row in 0..<gathersFrom { await home.focusEntered(row: home.groups[row].id) }
+        #expect(latestRequests(to: mock) == HomeViewModel.rankingGroupSize)
         mock.hold("/Items/Latest")
-        let loadingAhead = Task { await home.focusEntered(row: home.groups[1].id) }
-        await waitUntil { mock.heldRequests(for: "/Items/Latest") == 1 }
-        try #require(mock.heldRequests(for: "/Items/Latest") == 1)
+        let loadingAhead = Task { await home.focusEntered(row: home.groups[gathersFrom].id) }
+        await waitUntil { mock.heldRequests(for: "/Items/Latest") > 0 }
+        try #require(mock.heldRequests(for: "/Items/Latest") > 0)
 
         // Shown again meanwhile, with something added.
         mock.items.insert(MockJellyfinServer.Item(name: "Added", libraryID: libraries[0].id), at: 0)
@@ -720,7 +750,7 @@ struct HomeViewModelTests {
         await loadingAhead.value
         await loading.value
 
-        #expect(home.groups.map(\.title) == latestTitles(1...5))
+        #expect(home.groups.map(\.title) == latestTitles(1...(gathersFrom + HomeViewModel.rowsAhead + 1)))
         #expect(home.groups.first?.items.map(\.name) == ["Added", "Newest in Library 1"])
     }
 

@@ -91,13 +91,9 @@ struct RequestOptionsView: View {
     @ViewBuilder private func row(_ row: RequestOptionsForm.Row) -> some View {
         switch row {
         case .segmented(_, let choices):
-            Picker(selection: selection(among: choices)) {
-                ForEach(choices) { Text($0.title).tag($0.id) }
-            } label: {
-                EmptyView()
+            GlassSegmentedPicker("Version", selection: selection(among: choices), choices: choices.map(\.id)) { id in
+                choices.first { $0.id == id }?.title ?? ""
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
         case .picker(let item, let choices):
             Picker(item.title, selection: selection(among: choices)) {
                 ForEach(choices) { Text(RequestOptionsForm.label(of: $0)).tag($0.id) }

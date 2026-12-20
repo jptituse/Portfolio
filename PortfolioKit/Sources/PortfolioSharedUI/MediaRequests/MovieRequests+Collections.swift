@@ -118,6 +118,58 @@ extension MovieRequests {
         return found
     }
 
+    // MARK: Suggestions
+
+    /// Movies Seerr suggests for someone who likes a collection's `movies`, for its page's Related (the
+    /// owner's ask: "we also need suggestions when available in the collection pages"): those like each of
+    /// its first `collectionSuggestionSources` movies with a TMDb ID (`suggestions(like:limit:)`, so
+    /// beyond the server, out to watch at home and not adult content while the profile hides it), taken in
+    /// turn, each once, leaving out the collection's own. None while Seerr isn't available.
+    public func suggestions(likeCollectionOf movies: [MediaItem], limit: Int = 20) async -> [MediaItem] {
+        guard isAvailable else { return [] }
+        let alike = Array(movies.filter { $0.kind == .movie && $0.tmdbID != nil }.prefix(Self.collectionSuggestionSources))
+        // Asked together, kept in the collection's order.
+        let lists = await withTaskGroup(of: (Int, [MediaItem]).self) { group in
+            for (index, movie) in alike.enumerated() {
+                group.addTask { (index, await self.suggestions(like: movie, limit: limit)) }
+            }
+            var lists = Array(repeating: [MediaItem](), count: alike.count)
+            for await (index, list) in group { lists[index] = list }
+            return lists
+        }
+        return Self.inTurn(lists, leavingOut: movies, limit: limit)
+    }
+
+    /// How many of a collection's movies its suggestions are found from (mine).
+    static let collectionSuggestionSources = 3
+
+    /// The first of each of `lists`, then the second of each, and so on, each item once, by TMDb ID where
+    /// it has one and else by its own, leaving out `own` the same way, up to `limit`.
+    public static func inTurn(_ lists: [[MediaItem]], leavingOut own: [MediaItem], limit: Int) -> [MediaItem] {
+        var seen = Set(own.map(identity(of:)))
+        var taken: [MediaItem] = []
+        let longest = lists.map(\.count).max() ?? 0
+        for index in 0..<longest {
+            for list in lists where index < list.count && taken.count < limit {
+                let item = list[index]
+                if seen.insert(identity(of: item)).inserted { taken.append(item) }
+            }
+        }
+        return taken
+    }
+
+    /// What tells one title from another across the server and Seerr: its TMDb ID and kind where it has
+    /// one, else its own identifier.
+    private static func identity(of item: MediaItem) -> String {
+        guard let tmdbID = item.tmdbID else { return item.id }
+        // TMDb numbers movies, shows and collections apart.
+        return switch item.kind {
+        case .series: "tv-\(tmdbID)"
+        case .boxSet: "collection-\(tmdbID)"
+        default: "movie-\(tmdbID)"
+        }
+    }
+
     // MARK: Its page
 
     /// A collection's page, below its full-screen card (`MovieRequestViewModel.page`), from Seerr: the
@@ -126,7 +178,8 @@ extension MovieRequests {
     /// movies in release order (`MediaDetailViewModel.collectionItems`), each the server's own where the
     /// profile can see it there, which plays and shows where they got to, else Seerr's, which can be
     /// requested on its own; and the facts, how many there are and the years they came out in. TMDb has
-    /// no logos for collections, so it's titled by name. It asks Seerr as it's made, once for the card and
+    /// no logos for collections, so it's titled by name. Related is Seerr's suggestions like its first
+    /// movies (`suggestions(likeCollectionOf:limit:)`). It asks Seerr as it's made, once for the card and
     /// the movies, so a page built ahead has them as it opens.
     ///
     /// - Parameter userDataUpdates: where the profile got to in what they've played here, for the cards
@@ -141,6 +194,10 @@ extension MovieRequests {
                 let found = try await finding.value
                 card.item = found.item
                 return MediaItemDetails()
+            },
+            loadSimilar: { [weak self] in
+                guard let self else { return [] }
+                return await suggestions(likeCollectionOf: (try? await finding.value.movies) ?? [])
             },
             loadCollectionItems: { try await finding.value.movies },
             images: serverImages.map { images(alongside: $0) } ?? images,

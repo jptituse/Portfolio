@@ -16,8 +16,11 @@ import SwiftUI
 /// `PlaybackCommands`), K, J and L do the same, Esc puts away a spot being picked or the info panel,
 /// then leaves full screen on a Mac, then closes the player, and on a Mac F and ⌘↩ toggle full screen.
 ///
-/// Going to the background pauses it. As Up Next moves on, the picture fades away and the next
-/// episode's player takes this one's place, its picture fading in (`fadesIn`).
+/// Going to the background pauses it, unless Picture in Picture's window opens as it goes, as it does by
+/// itself on iPhone and iPad while it plays: then it plays on there. It plays on there, too, as the
+/// window takes it from the player's button, the player going but not closing (`MainNavigationViewModel`).
+/// As Up Next moves on, the picture fades away and the next episode's player takes this one's place, its
+/// picture fading in (`fadesIn`).
 struct PlayerView: View {
     let player: PlayerViewModel
     let close: () -> Void
@@ -112,7 +115,8 @@ struct PlayerView: View {
             }
         }
         .onAppear(perform: appeared)
-        .onDisappear { player.close() }
+        // Gone into Picture in Picture's window, it plays on there.
+        .onDisappear { if player.pictureInPicture?.isActive != true { player.close() } }
         .onChange(of: player.hasEnded) { _, ended in
             if ended { close() }
         }
@@ -128,7 +132,7 @@ struct PlayerView: View {
             if !shows { hasKeyFocus = true }
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .background { player.enteredBackground() }
+            if phase == .background { enteredBackground() }
         }
     }
 
@@ -211,12 +215,27 @@ struct PlayerView: View {
         }
     }
 
-    /// Starts playing, the picture fading in if it follows another episode, with keys going to it.
+    /// Starts playing, the picture fading in if it follows another episode, with keys going to it. Back
+    /// from Picture in Picture's window, as it asked, the window closes into it.
     private func appeared() {
         player.start()
+        player.pictureInPicture?.playerRestored()
         hasKeyFocus = true
         if !showsPicture {
             withAnimation(PlayerUpNextView.Metrics.pictureArrives) { showsPicture = true }
+        }
+    }
+
+    /// The app has gone to the background: it pauses, unless Picture in Picture's window opens, which
+    /// the system may do a moment after (`pictureInPictureWait`, mine), as the app goes.
+    private func enteredBackground() {
+        guard let pictureInPicture = player.pictureInPicture, pictureInPicture.isPossible else {
+            player.enteredBackground()
+            return
+        }
+        Task {
+            if !pictureInPicture.isActive { try? await Task.sleep(for: Metrics.pictureInPictureWait) }
+            if !pictureInPicture.isActive { player.enteredBackground() }
         }
     }
 
@@ -246,5 +265,7 @@ extension PlayerView {
         /// The info panel's tabs under the bar, and the room above them.
         static let tabsHeight: CGFloat = 56
         static let cornerInset: CGFloat = 20
+        /// How long going to the background waits for Picture in Picture's window to open before pausing.
+        static let pictureInPictureWait = Duration.seconds(1)
     }
 }

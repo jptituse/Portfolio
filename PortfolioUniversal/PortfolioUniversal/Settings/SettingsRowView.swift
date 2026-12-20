@@ -142,7 +142,10 @@ struct SettingsRowView: View {
         }
     }
     #else
-    /// The whole row is the button, in the tint color, or red if it can't be undone.
+    /// The whole row is the button, in the tint color, or red if it can't be undone. One with nothing to
+    /// do for now, such as Seerr's Sign Out while the server signs them in, has its title dimmed, as the
+    /// system dims a disabled button's: the label of a `LabeledContent` in a list stays the primary color
+    /// otherwise, so it looked like any other row.
     private var button: some View {
         Button(role: role) {
             row.select?()
@@ -151,9 +154,23 @@ struct SettingsRowView: View {
                 value
             } label: {
                 label
+                    .modifier(Unavailable(isUnavailable: row.select == nil))
             }
         }
         .disabled(row.select == nil)
+    }
+
+    /// A title dimmed while its row can't be chosen.
+    private struct Unavailable: ViewModifier {
+        let isUnavailable: Bool
+
+        func body(content: Content) -> some View {
+            if isUnavailable {
+                content.foregroundStyle(.tertiary)
+            } else {
+                content
+            }
+        }
     }
 
     /// Its value, which tapping asks for anew.

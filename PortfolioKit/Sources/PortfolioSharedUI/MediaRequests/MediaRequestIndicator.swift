@@ -42,4 +42,15 @@ public enum MediaRequestIndicator: Hashable, Sendable {
         case .approved: nil
         }
     }
+
+    /// The SF Symbol a poster draws it as on its glass, a plain one, with no ring around it (the owner's
+    /// asks: "plus without circle and have a glass background", then "give the binoculars and the ring
+    /// glass too"), or nil for the ring, which is drawn in lines. Both symbols are on tvOS from 17.
+    public var posterSymbolName: String? {
+        switch self {
+        case .requestable: "plus"
+        case .requested: "binoculars"
+        case .approved: nil
+        }
+    }
 }

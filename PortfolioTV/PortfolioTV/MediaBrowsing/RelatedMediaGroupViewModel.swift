@@ -10,7 +10,9 @@ import SwiftUI
 /// wide while the row is open, so closing lands on the wide poster. A row of items in progress
 /// (Continue Watching) has wide cards from the start, which show how far along each item is, and
 /// don't widen. A ranking (today's Top 10s) has bigger posters, further apart, each with its place in
-/// the ranking, which widen as a row's do, at their own height.
+/// the ranking, which widen as a row's do, at their own height. A collection's row has a ranking's
+/// posters, without places, starting a third of the way across the screen, after what the collection is
+/// (`leadingRoom`, #107).
 @MainActor
 @Observable
 final class RelatedMediaGroupViewModel: Identifiable {
@@ -32,6 +34,10 @@ final class RelatedMediaGroupViewModel: Identifiable {
     /// Each poster drawn cost SwiftUI work on every frame Home scrolled, and a Home of rows of 16 kept an
     /// Apple TV's main thread busy for most of a second each time focus moved between rows.
     private(set) var drawnPosterCount = RelatedMediaGroupPosterView.Metrics.postersDrawnAhead
+    /// Where a collection's row is, which places its posters, its description and its backdrop: where
+    /// the row's view starts on the screen, and how wide the screen is. Nil for any other row, and until
+    /// both are known.
+    private(set) var collectionPlacement: CollectionPlacement?
 
     @ObservationIgnored private var cards: [MediaItem.ID: MediaCardViewModel] = [:]
     /// Where each poster is, in global coordinates, so the open cards can start and end exactly on top
@@ -64,6 +70,8 @@ final class RelatedMediaGroupViewModel: Identifiable {
     @ObservationIgnored let trailers: TrailerPreviews?
     /// The screen's scale and size, which the artwork's sizes in pixels follow.
     @ObservationIgnored private var screen: (scale: CGFloat, size: CGSize)?
+    /// Where the row's view starts on the screen, which a collection's placement is measured from.
+    @ObservationIgnored private var rowMinX: CGFloat?
 
     /// - Parameters:
     ///   - images: where the items' artwork comes from.
@@ -119,6 +127,13 @@ final class RelatedMediaGroupViewModel: Identifiable {
     /// far apart again (the owner's ask), each with its place in the ranking.
     var isRanked: Bool { group.style == .ranked }
 
+    /// Whether its posters are a ranking's size and spacing: a ranking's, and a collection's (the
+    /// owner's ask: "tall rows with tall posters like top 10").
+    var hasLargePosters: Bool { group.style.hasLargePosters }
+
+    /// What a collection's row says of it before its posters, for a collection's row.
+    var collection: CollectionRowDescription? { CollectionRowDescription(group) }
+
     /// Whether a poster widens once focus has stayed on it: in a row of posters or a ranking (the
     /// owner's ask). Cards in progress are wide already.
     private var widens: Bool { group.style != .inProgress }
@@ -128,7 +143,7 @@ final class RelatedMediaGroupViewModel: Identifiable {
 
     /// The space between posters.
     var posterSpacing: CGFloat {
-        isRanked ? RelatedMediaGroupPosterView.Metrics.rankedPosterSpacing : RelatedMediaGroupPosterView.Metrics.posterSpacing
+        hasLargePosters ? RelatedMediaGroupPosterView.Metrics.rankedPosterSpacing : RelatedMediaGroupPosterView.Metrics.posterSpacing
     }
 
     /// The item's card. A poster and the card that grows out of it share one, so they always agree.
@@ -159,7 +174,7 @@ final class RelatedMediaGroupViewModel: Identifiable {
     /// How wide a poster widens to: a 16:9 thumbnail at the row's posters' height, a ranking's too.
     var extendedPosterWidth: CGFloat {
         typealias Metrics = RelatedMediaGroupPosterView.Metrics
-        return isRanked ? Metrics.extendedPosterWidth * Metrics.rankedScale : Metrics.extendedPosterWidth
+        return hasLargePosters ? Metrics.extendedPosterWidth * Metrics.rankedScale : Metrics.extendedPosterWidth
     }
 
     /// The room a row adds at its end before the highlighted poster widens: as much as it grows.
@@ -212,6 +227,13 @@ final class RelatedMediaGroupViewModel: Identifiable {
     /// with it, its end staying at the edge. Moving on again while it narrows, tvOS aims from the row
     /// partway there, so the row also never goes past where it ends once it has.
     func scrollTarget(for target: CGRect) -> CGRect {
+        // Back to a collection's first poster, the row goes back to its start, its description showing
+        // again: tvOS only brings the poster into view, which would leave the posters over it. Not for
+        // a first poster too wide to show whole from the start, which widening has scrolled along.
+        if leadingRoom > 0, let first = group.items.first, target.minX <= contentMaxX(of: first.id),
+           visibleWidth == 0 || target.maxX <= visibleWidth {
+            return CGRect(x: 0, y: target.minY, width: target.maxX, height: target.height)
+        }
         // Only forward: going back, tvOS aims for a poster that doesn't move. Only a row whose posters
         // widen has one that narrows.
         guard widens, target.minX > scrolledTo else { return target }
@@ -267,6 +289,36 @@ final class RelatedMediaGroupViewModel: Identifiable {
     func setScreen(scale: CGFloat, size: CGSize) {
         screen = (scale, size)
         cards.values.forEach(setArtworkSizes)
+        updateCollectionPlacement()
+    }
+
+    /// The row's view moved to `minX` on the screen, as it's laid out.
+    func rowPlaced(atX minX: CGFloat) {
+        rowMinX = minX
+        updateCollectionPlacement()
+    }
+
+    private func updateCollectionPlacement() {
+        guard collection != nil, let screen, let rowMinX else { return }
+        let placement = CollectionPlacement(rowMinX: rowMinX, screenSize: screen.size)
+        if placement != collectionPlacement { collectionPlacement = placement }
+    }
+
+    /// How far into the row its first poster starts: in a collection's, a third of the way across the
+    /// screen, its description before it, the row's first item; nothing in any other row. Every position
+    /// along the row counts it (`contentMaxX(of:)`).
+    var leadingRoom: CGFloat { collectionPlacement?.leadingRoom ?? 0 }
+
+    /// Where a collection's backdrop is, covering the row's whole section, which is the screen.
+    var collectionBackdropURL: URL? {
+        guard let collection, let screen else { return nil }
+        return collection.backdropURL(from: images, pixelSize: RemoteImageViewModel.requestSize(for: screen.size, scale: screen.scale))
+    }
+
+    /// Where a collection's logo is, fitting inside `size`.
+    func collectionLogoURL(fitting size: CGSize) -> URL? {
+        guard let collection, let screen else { return nil }
+        return collection.logoURL(from: images, pixelSize: RemoteImageViewModel.requestSize(for: size, scale: screen.scale))
     }
 
     /// The sizes, in pixels, a card's poster is drawn at resting in the row, and its landscape art and
@@ -286,7 +338,7 @@ final class RelatedMediaGroupViewModel: Identifiable {
     /// as wide as its own shape makes it.
     private func restingSize(of card: MediaCardViewModel) -> CGSize {
         typealias Metrics = RelatedMediaGroupPosterView.Metrics
-        let height = isRanked ? Metrics.rankedPosterHeight : Metrics.posterSize.height
+        let height = hasLargePosters ? Metrics.rankedPosterHeight : Metrics.posterSize.height
         return CGSize(width: height * card.posterAspectRatio, height: height)
     }
 
@@ -410,7 +462,7 @@ final class RelatedMediaGroupViewModel: Identifiable {
     private func contentMaxX(of item: MediaItem.ID) -> CGFloat {
         guard let index = group.items.firstIndex(where: { $0.id == item }) else { return 0 }
         let widths = group.items[...index].map { posterSize(of: card(for: $0)).width }
-        return widths.reduce(0, +) + CGFloat(index) * posterSpacing
+        return leadingRoom + widths.reduce(0, +) + CGFloat(index) * posterSpacing
     }
 
     /// How wide the row's content is once the posters have the widths they're going to, with the room
@@ -488,5 +540,20 @@ final class RelatedMediaGroupViewModel: Identifiable {
             widenShift = 0
             scrollToPosterEnd?(item)
         }
+    }
+}
+
+extension RelatedMediaGroupViewModel {
+    /// Where a collection's row is on the screen.
+    struct CollectionPlacement: Equatable {
+        /// Where the row's view starts, from the screen's leading edge.
+        let rowMinX: CGFloat
+        /// The screen's size, which the row's section fills (the owner's ask: "they should occupy the
+        /// entire height of the window").
+        let screenSize: CGSize
+
+        /// How far into the row its first poster starts: a third of the way across the screen (the
+        /// owner's ask), wherever the row's view starts.
+        var leadingRoom: CGFloat { max(0, (screenSize.width / 3 - rowMinX).rounded()) }
     }
 }

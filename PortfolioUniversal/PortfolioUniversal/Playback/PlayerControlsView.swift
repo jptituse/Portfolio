@@ -1,3 +1,4 @@
+import PortfolioSharedPlaybackEngine
 import PortfolioSharedUI
 import SwiftUI
 
@@ -11,12 +12,16 @@ import SwiftUI
 ///
 /// On a Mac they're glass as QuickTime's are, with the tabs still under the bar (the owner's ask, from a
 /// picture of the system's player: "needs more glass and look like this but with the info etc tabs
-/// bellow the bar"): Close and Full Screen in a glass capsule at the top leading corner
-/// (`WindowButtonsView`), the volume and a speaker that mutes in one at the top trailing corner
+/// bellow the bar"): Close, Full Screen and Picture in Picture in a glass capsule at the top leading
+/// corner (`WindowButtonsView`), the volume and a speaker that mutes in one at the top trailing corner
 /// (`VolumeView`), the title at the bottom leading corner with the menus in one capsule at the other end
-/// of its line (`PlayerMenusView`), and the scrubber in a glass bar as wide as the controls, between the
-/// elapsed and remaining times (`transportBar`). The system's picture has Picture in Picture, AirPlay and
-/// Share where Close and Full Screen are, which the player doesn't do.
+/// of its line (`PlayerMenusView`), and the scrubber in a glass bar as wide as the window, between the
+/// elapsed and remaining times (`transportBar`). They reach as near the window's edges as the system's
+/// (the owner's ask: "the player on macOS should extend further into the edges"): its glass is 6 points
+/// from them, below the title bar, and its times SF 12 in the secondary label color (measured from
+/// macOS 27.2's `AVPlayerView`, whose inline controls QuickTime's look like, in a window of the default
+/// size), while the picture fills the window, under the title bar too. The system's capsule also has
+/// AirPlay and Share, which the player doesn't do.
 ///
 /// The TV's line has only the menus, since its remote plays, pauses and skips; here there are skip back,
 /// play or pause and skip forward too, which a touch screen needs (mine), in the middle of the picture,
@@ -40,6 +45,7 @@ struct PlayerControlsView: View {
     @State private var obstacles: [Obstacle: CGRect] = [:]
     @State private var area: CGSize = .zero
     @State private var transportSize: CGSize = .zero
+    @Environment(\.playerTitleBarHeight) private var titleBarHeight
 
     var body: some View {
         let player = controls.player
@@ -65,24 +71,31 @@ struct PlayerControlsView: View {
         .controlSize(.large)
         .foregroundStyle(.white)
         .padding(Metrics.padding)
+        .padding(.top, titleBarHeight)
         .environment(\.colorScheme, .dark)
         .accessibilityElement(children: .contain)
         .accessibilityHidden(!player.showsControls)
     }
 
-    /// Close at the leading end, and on a Mac, Full Screen beside it and the volume at the other end.
+    /// Close at the leading end with Picture in Picture beside it, as the system player has them, and on
+    /// a Mac, Full Screen too and the volume at the other end.
     private var topBar: some View {
         HStack(alignment: .top) {
             #if os(macOS)
-            WindowButtonsView(close: close, window: window)
+            WindowButtonsView(close: close, window: window, pictureInPicture: controls.player.pictureInPicture)
                 .onHover(perform: controls.pointerOverControls(_:))
             Spacer()
             VolumeView(controls: controls)
                 .onHover(perform: controls.pointerOverControls(_:))
             #else
-            Button("Close", systemImage: "xmark", action: close)
-                .accessibilityIdentifier("player.close")
-                .onHover(perform: controls.pointerOverControls(_:))
+            HStack(spacing: Metrics.topButtonSpacing) {
+                Button("Close", systemImage: "xmark", action: close)
+                    .accessibilityIdentifier("player.close")
+                if let pictureInPicture = controls.player.pictureInPicture {
+                    PictureInPictureButton(pictureInPicture: pictureInPicture)
+                }
+            }
+            .onHover(perform: controls.pointerOverControls(_:))
             Spacer()
             #endif
         }
@@ -96,6 +109,7 @@ struct PlayerControlsView: View {
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .bottom, spacing: Metrics.titleSpacing) {
                     titleBlock
+                        .padding(.leading, Metrics.titleInset)
                         .modifier(ObstacleFrame(obstacle: .title, frames: $obstacles))
                     Spacer(minLength: 0)
                     PlayerMenusView(controls: controls)
@@ -103,6 +117,7 @@ struct PlayerControlsView: View {
                 }
                 VStack(alignment: .leading, spacing: Metrics.barSpacing) {
                     titleBlock
+                        .padding(.leading, Metrics.titleInset)
                         .modifier(ObstacleFrame(obstacle: .title, frames: $obstacles))
                     HStack {
                         Spacer(minLength: 0)
@@ -126,6 +141,10 @@ struct PlayerControlsView: View {
         }
         .frame(maxWidth: Metrics.barMaxWidth)
         .animation(Metrics.panelRise, value: controls.showsInfo)
+        // Another tab's card is another height, so the stack moves with it, on the same spring: animated
+        // in the panel alone, the title, bar and tabs over it jumped to where the new card put them (the
+        // owner saw it on a Mac).
+        .animation(Metrics.panelRise, value: player.info?.selectedTab)
         .onHover(perform: controls.pointerOverControls(_:))
     }
 
@@ -205,11 +224,12 @@ struct PlayerControlsView: View {
 
 extension PlayerControlsView {
     #if os(macOS)
-    /// Close and Full Screen, in a glass capsule at the top leading corner, as the system's player has
-    /// its window's buttons.
+    /// Close, Full Screen and Picture in Picture, in a glass capsule at the top leading corner, as the
+    /// system's player has Picture in Picture first in its capsule there.
     struct WindowButtonsView: View {
         let close: () -> Void
         let window: PlayerWindow
+        let pictureInPicture: PictureInPicture?
 
         var body: some View {
             HStack(spacing: 0) {
@@ -222,6 +242,9 @@ extension PlayerControlsView {
                 )
                 .contentTransition(.symbolEffect(.replace))
                 .accessibilityIdentifier("player.fullScreen")
+                if let pictureInPicture {
+                    PictureInPictureButton(pictureInPicture: pictureInPicture)
+                }
             }
             .modifier(GlassCapsule())
         }
@@ -281,7 +304,7 @@ extension PlayerControlsView {
             Text(isRemaining ? controls.player.remainingLabel : controls.player.elapsedLabel)
                 .font(Metrics.barTimeFont)
                 .monospacedDigit()
-                .foregroundStyle(.white.opacity(Metrics.timesOpacity))
+                .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
         }
     }
@@ -387,7 +410,26 @@ extension PlayerControlsView {
             24
             #endif
         }
-        static let padding: CGFloat = 20
+        /// How far the controls are from the picture's edges: on a Mac, from the window's, below its title
+        /// bar, as the system player's glass is (measured), and elsewhere as the TV's are.
+        static var padding: CGFloat {
+            #if os(macOS)
+            6
+            #else
+            20
+            #endif
+        }
+        /// Between Close and Picture in Picture on iPhone and iPad.
+        static let topButtonSpacing: CGFloat = 12
+        /// How far the title is from the controls' leading edge: on a Mac, as far as the elapsed time is
+        /// inside the glass bar under it, so the two line up.
+        static var titleInset: CGFloat {
+            #if os(macOS)
+            barInset
+            #else
+            0
+            #endif
+        }
         static let barSpacing: CGFloat = 10
         static let titleSpacing: CGFloat = 16
         static let titleLineSpacing: CGFloat = 2
@@ -396,14 +438,17 @@ extension PlayerControlsView {
         /// Room above the tabs, as the TV leaves under its times.
         static let tabsTop: CGFloat = 6
         #if os(macOS)
-        /// A Mac's glass bar, as tall as the system player's looks, the times inside its ends (mine).
-        static let barHeight: CGFloat = 44
-        static let barInset: CGFloat = 18
+        /// A Mac's glass bar, as tall as the system player's and its content as far in (measured), the
+        /// times inside its ends.
+        static let barHeight: CGFloat = 36
+        static let barInset: CGFloat = 16
         static let barTimeSpacing: CGFloat = 14
-        static let barTimeFont = Font.app(.callout).weight(.medium)
+        /// The times, as the system's: SF 12, regular (measured), smaller than the app's larger text on a
+        /// Mac (the owner's ask: the bar's text was "too big compared to the screenshot").
+        static let barTimeFont = Font.system(size: 12)
         /// The buttons grouped in a glass capsule: squares as tall as the bar, symbols a little larger
         /// than the text (mine).
-        static let capsuleItemSide: CGFloat = 40
+        static let capsuleItemSide: CGFloat = barHeight
         static let capsuleInset: CGFloat = 4
         static let capsuleSymbolFont = Font.system(size: 16, weight: .medium)
         static let pressedOpacity = 0.5
@@ -412,8 +457,15 @@ extension PlayerControlsView {
         static let volumeSpacing: CGFloat = 4
         static let volumeLeading: CGFloat = 14
         #endif
-        /// On a wide window the controls stop short of the edges, as the system player's do.
-        static let barMaxWidth: CGFloat = 1100
+        /// On a wide screen the controls stop short of the edges, as the TV's do; on a Mac they span the
+        /// window (the owner's ask).
+        static var barMaxWidth: CGFloat {
+            #if os(macOS)
+            .infinity
+            #else
+            1100
+            #endif
+        }
         /// The least room between the transport in the middle and the title, the menus and the close
         /// button (mine).
         static let transportClearance: CGFloat = 20

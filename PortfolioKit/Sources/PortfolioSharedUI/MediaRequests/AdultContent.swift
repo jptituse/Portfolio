@@ -19,6 +19,10 @@ import Foundation
 /// about a millisecond a title, and Search and Discover read each title's again as they're drawn.
 /// Portfolio's are matched in the text folded (`folded(_:)`), whatever its case, accents and width;
 /// Japanese, Chinese and Thai don't space their words, so theirs have no `\b`.
+///
+/// Portfolio's plugin checks titles by these very lists (`Seerr/AdultContent.cs` in `PortfolioServer/`,
+/// through `MovieRequests+ServerChecks.swift`), and `AdultContentParityTests` that they stay alike: change
+/// one and change the other.
 enum AdultContent {
     /// Moonfin's keywords (`_nsfwKeywords`), as it writes them. Which words are on it is the owner's call.
     static let keywords = [
@@ -182,17 +186,29 @@ enum AdultContent {
         }
 
         /// Whether it's in `text`, UTF-8 as its words are (lowercased, or folded), where a word starts
-        /// or ends if it must.
+        /// or ends if it must. Searched for with the C library's `memmem`, which is as quick in a Debug
+        /// build as in a Release one: Swift's own loop over the bytes, unoptimized, took 7 ms a title on a
+        /// Mac, and Home checks every suggestion from Seerr on the main thread as its rows load (measured
+        /// on an iPhone, where it was most of the main thread's time in each hang while Home scrolled).
         func isFound(in text: [UInt8]) -> Bool {
-            guard let first = letters.first, text.count >= letters.count else { return false }
-            for start in 0...(text.count - letters.count) where text[start] == first {
-                let end = start + letters.count
-                guard text[start..<end].elementsEqual(letters) else { continue }
-                if startsWord, start > 0, isInWord(text, before: start) { continue }
-                if endsWord, end < text.count, isInWord(text, at: end) { continue }
-                return true
+            guard !letters.isEmpty, text.count >= letters.count else { return false }
+            return text.withUnsafeBufferPointer { haystack in
+                letters.withUnsafeBufferPointer { needle in
+                    guard let base = haystack.baseAddress, let word = needle.baseAddress else { return false }
+                    var start = 0
+                    while start <= haystack.count - needle.count,
+                          let found = memmem(base + start, haystack.count - start, word, needle.count) {
+                        let index = base.distance(to: found.assumingMemoryBound(to: UInt8.self))
+                        let end = index + needle.count
+                        if !(startsWord && index > 0 && isInWord(text, before: index)),
+                           !(endsWord && end < text.count && isInWord(text, at: end)) {
+                            return true
+                        }
+                        start = index + 1
+                    }
+                    return false
+                }
             }
-            return false
         }
 
         /// Whether the character ending just before `index` is part of a word.

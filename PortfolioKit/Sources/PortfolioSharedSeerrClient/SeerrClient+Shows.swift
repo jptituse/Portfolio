@@ -304,8 +304,11 @@ extension SeerrAPI {
         static let animeKeyword = 210_024
     }
 
-    /// `GET /settings/public`, as far as requests go.
+    /// `GET /settings/public`, as far as requests go, and where Seerr says it's reached
+    /// (`applicationUrl`, its settings' Application URL, empty unless set; `server/lib/settings/index.ts`
+    /// at v3.5.2).
     struct PublicSettings: Decodable {
+        let applicationUrl: String?
         let partialRequestsEnabled: Bool?
         let enableSpecialEpisodes: Bool?
         let movie4kEnabled: Bool?

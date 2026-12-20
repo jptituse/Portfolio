@@ -83,13 +83,15 @@ struct MovieRequestsTests {
         let server = makeSeerr()
         let profile = try await movieRequests(seerr: server)
         let arrival = try await watched()
-        let asked = jellyfin.requests.count
+        // Besides whether the server checks titles, which it's asked once whatever it suggests.
+        func asked() -> Int { jellyfin.requests.count { $0.url?.path != "/Portfolio/Info" } }
+        let before = asked()
 
         let suggested = await profile.movieRequests.suggestions(likeMovie: arrival.id)
 
         #expect(suggested.map(\.name) == ["Contact", "Interstellar"])
         // Its TMDb ID comes with what's on the server, asked anyway.
-        #expect(jellyfin.requests.count == asked + 1)
+        #expect(asked() == before + 1)
     }
 
     @Test func suggestsNothingLikeAMovieTheServerDoesntHave() async throws {

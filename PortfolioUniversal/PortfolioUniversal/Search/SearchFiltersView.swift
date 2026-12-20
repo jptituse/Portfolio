@@ -4,21 +4,23 @@ import SwiftUI
 
 /// Search's filters, once something's typed, under the search field (`SearchScopes`): Top Results and the
 /// kinds that found anything as scopes, then the genres in a menu, titled by the genre chosen, then Not in
-/// Library. Choosing one searches it at once, showing what it found already for the text. On iPhone and iPad,
-/// a row of capsules that scrolls sideways, as Apple Music's search scopes are; on a Mac, a scope bar of
-/// recessed buttons under the toolbar, as Finder's (both mine).
+/// Library. Choosing one searches it at once, showing what it found already for the text: a row of glass
+/// capsules that scrolls sideways, as Apple Music's search scopes are (mine), in glass as a library's
+/// filters are (`FilterCapsule`), on a Mac too, where it was a scope bar of recessed buttons, as Finder's.
 struct SearchFiltersView: View {
     let viewModel: SearchViewModel
 
     var body: some View {
         let scopes = viewModel.scopes
         ScrollView(.horizontal) {
-            HStack(spacing: Metrics.spacing) {
-                ForEach(scopes.scopes, id: \.self, content: scope)
-                if !scopes.genres.isEmpty {
-                    genresMenu(scopes)
+            GlassEffectContainer(spacing: Metrics.spacing) {
+                HStack(spacing: Metrics.spacing) {
+                    ForEach(scopes.scopes, id: \.self, content: scope)
+                    if !scopes.genres.isEmpty {
+                        genresMenu(scopes)
+                    }
+                    ForEach(scopes.lastScopes, id: \.self, content: scope)
                 }
-                ForEach(scopes.lastScopes, id: \.self, content: scope)
             }
             .padding(.horizontal, Metrics.margin)
             .padding(.vertical, Metrics.verticalPadding)
@@ -43,20 +45,17 @@ struct SearchFiltersView: View {
         Menu {
             ForEach(scopes.genres, content: genre)
         } label: {
-            #if os(macOS)
-            Text(scopes.genresTitle)
-            #else
             HStack(spacing: Metrics.menuIndicatorSpacing) {
                 Text(scopes.genresTitle)
                 Image(systemName: "chevron.down")
                     .imageScale(.small)
             }
             .modifier(FilterCapsule(isChosen: scopes.chosenGenre != nil))
-            #endif
         }
         #if os(macOS)
         .menuStyle(.button)
-        .buttonStyle(.accessoryBar)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
         .fixedSize()
         #endif
         .accessibilityIdentifier("search.genres")

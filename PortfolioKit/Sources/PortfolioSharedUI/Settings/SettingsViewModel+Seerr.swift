@@ -23,10 +23,31 @@ extension SettingsViewModel {
         session.map { seerr.server(for: $0.server.id) != nil } ?? false
     }
 
-    /// Where the open profile's server's Seerr is, as a form of two fields has it, to change it: empty
-    /// while none is connected.
+    /// Whether the open profile's Seerr is the one their server reaches for them through Portfolio's
+    /// plugin, which Settings shows as though they'd signed in to it here (the owner's ask: "look like
+    /// you've already loged into seerr if it's setup in the plugin"): while they have no sign-in of their
+    /// own on this device, which would win, and the server reaches Seerr for them as their own account,
+    /// or, with no Seerr of this device's connected, says Seerr has no account for them. A Seerr connected
+    /// here that they aren't signed in to isn't used, so it doesn't take its place.
+    var seerrComesFromServer: Bool {
+        guard let session, let profile, seerr.session(for: profile) == nil,
+            let throughServer = seerr.seerrThroughServer(for: profile) else { return false }
+        return throughServer.account != nil
+            || (throughServer == .noAccount && seerr.server(for: session.server.id) == nil)
+    }
+
+    /// Whether Seerr's page is its menu, rather than a form to connect one: once one is connected here,
+    /// or their server reaches one for them (`seerrComesFromServer`).
+    public var showsSeerrMenu: Bool {
+        isSeerrConnected || seerrComesFromServer
+    }
+
+    /// Where the open profile's server's Seerr is, as a form of two fields has it, to change it: the one
+    /// connected here, else empty. While their server signs them in to Seerr, there's no address to
+    /// change (`seerrMenu`).
     public var seerrAddressFields: SeerrAddressFields {
-        session.flatMap { seerr.server(for: $0.server.id) }.map { SeerrAddressFields(url: $0.url) } ?? SeerrAddressFields()
+        guard let session else { return SeerrAddressFields() }
+        return seerr.server(for: session.server.id).map { SeerrAddressFields(url: $0.url) } ?? SeerrAddressFields()
     }
 
     /// What a form of Seerr's address and port says of them.
@@ -95,6 +116,20 @@ extension SettingsViewModel {
         picker.signsInToSample = usesSampleSeerr
         #endif
         seerrSignIn = picker
+    }
+
+    /// Asks the open profile's server again whether it reaches Seerr for them through Portfolio's
+    /// plugin, as Services or Seerr's menu opens, so a Seerr its admin has just set up shows. What it
+    /// last said stands while it can't be reached.
+    func findSeerrThroughServer() async {
+        #if DEBUG
+        if usesSampleSeerr { return }
+        #endif
+        guard let session, let profile,
+            let answer = try? await seerr.client.seerr(throughServerAt: session.server.url, authorization: client.authorization(for: session)) else {
+            return
+        }
+        seerr.setSeerrThroughServer(answer, for: profile)
     }
 
     /// Signs the open profile out of Seerr on this device.

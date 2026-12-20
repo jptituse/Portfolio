@@ -95,6 +95,8 @@ struct PortfolioUniversalApp: App {
         }
         .appTextAndControls()
         .preferredColorScheme(.dark)
+        // What views keep for themselves, such as how an iPad's tabs are arranged, beside the settings.
+        .defaultAppStorage(Self.defaults)
         #if os(macOS)
         // One least width, whether the sidebar shows or not, room for it beside any page's least, so the
         // window never grows as the sidebar opens, nor changes its least width (the owner saw both).

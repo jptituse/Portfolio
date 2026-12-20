@@ -53,9 +53,10 @@ struct MediaDetailEpisodesView: View {
                 withAnimation(Metrics.scroll) { viewModel.choose(season) }
             }
             ViewThatFits(in: .horizontal) {
-                picker(seasons, selection: selection)
-                    .pickerStyle(.segmented)
-                    .fixedSize()
+                GlassSegmentedPicker("Season", selection: selection, choices: seasons.map(\.id)) { id in
+                    seasons.first { $0.id == id }?.name ?? ""
+                }
+                .fixedSize()
                 picker(seasons, selection: selection)
                     .pickerStyle(.menu)
                     .fixedSize()

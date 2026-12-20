@@ -1,6 +1,7 @@
 import AetherEngine
 import AVFAudio
 import AVFoundation
+import AVKit
 import Observation
 import PortfolioShared
 import PortfolioSharedPlaybackEngine
@@ -18,7 +19,12 @@ import UIKit
 /// On tvOS, AetherEngine lets go of the video as the app goes to the background, so nothing it holds is
 /// wedged through a suspension, and leaves opening it again to its host: this opens it again at the
 /// playhead once the app is back (`reloadAtCurrentPosition()`), playing or paused as it was last asked.
-/// Without it, coming back to a movie left it never loading.
+/// Without it, coming back to a movie left it never loading. While Picture in Picture's window is open
+/// it keeps everything, so there's nothing to open again.
+///
+/// On iPhone, iPad and Mac a player's engine has Picture in Picture (`pictureInPicture`), on whichever
+/// layer AetherEngine draws the picture on: the `AVPlayerLayer` of a file it hands AVPlayer, or the
+/// sample-buffer layer it decodes into itself (`AetherPlaybackEngine+PictureInPicture.swift`).
 @MainActor
 @Observable
 public final class AetherPlaybackEngine: PlaybackEngine {
@@ -67,6 +73,11 @@ public final class AetherPlaybackEngine: PlaybackEngine {
     @ObservationIgnored private let isPreview: Bool
     /// A preview's one view of AetherEngine's, bound for the engine's whole life (`PreviewSurface`).
     @ObservationIgnored private var previewView: AetherPlayerView?
+    /// Picture in Picture for a player's picture, on iPhone, iPad and Mac; never for previews.
+    @ObservationIgnored public private(set) var pictureInPicture: PictureInPicture?
+    /// What `pictureInPicture`'s controller was made for: AetherEngine's sample-buffer source, or the
+    /// `AVPlayerLayer` it hands AVPlayer.
+    @ObservationIgnored private var pictureInPictureContent: AnyObject?
 
     /// - Parameter preferences: how this device plays, as Settings has it when the player opens.
     /// - Throws: if AetherEngine can't start, such as when its audio session is unavailable.
@@ -122,6 +133,7 @@ public final class AetherPlaybackEngine: PlaybackEngine {
                 for await delivery in engine.$audioDelivery.values { self?.reconcileBridgeMode(delivery: delivery) }
             },
         ]
+        setUpPictureInPicture()
         let center = NotificationCenter.default
         #if !os(macOS)
         lifecycleObservers = [
@@ -462,6 +474,7 @@ public final class AetherPlaybackEngine: PlaybackEngine {
     }
 
     public func stop() {
+        pictureInPicture?.stop()
         endRebuildHold()
         source = nil
         videoSize = nil
@@ -472,8 +485,38 @@ public final class AetherPlaybackEngine: PlaybackEngine {
         receivedBitrate.reset()
     }
 
+    /// Gives a player's engine Picture in Picture where the platform has it, following the layer
+    /// AetherEngine draws the picture on as it changes.
+    private func setUpPictureInPicture() {
+        #if os(iOS) || os(macOS)
+        guard !isPreview, AVPictureInPictureController.isPictureInPictureSupported() else { return }
+        pictureInPicture = PictureInPicture { [weak self] isActive in self?.pictureInPictureChanged(isActive) }
+        mirroring.append(Task { [weak self, engine] in
+            for await _ in Self.pictureLayerChanges(of: engine).values { self?.followPictureLayer() }
+        })
+        #endif
+    }
+
+    /// The window has opened or closed: AetherEngine keeps the picture and the sound going in the
+    /// background while it's open, and on the software path draws the subtitles into the window's
+    /// frames, which nothing over the player's view reaches. Open, it keeps everything, so there's
+    /// nothing to open again on the way back.
+    private func pictureInPictureChanged(_ isActive: Bool) {
+        engine.pictureInPictureActive = isActive
+        if isActive { isBackgrounded = false }
+    }
+
+    /// Makes the window's controller afresh for what the picture is on now, if that has changed.
+    private func followPictureLayer() {
+        guard let pictureInPicture else { return }
+        let content = Self.pictureInPictureContent(of: engine)
+        guard content !== pictureInPictureContent else { return }
+        pictureInPictureContent = content
+        pictureInPicture.use(content.flatMap(Self.pictureInPictureController(for:)))
+    }
+
     private func enteredBackground() {
-        if source != nil { isBackgrounded = true }
+        if source != nil, !engine.pictureInPictureActive { isBackgrounded = true }
     }
 
     /// Back from the background: opens what it let go of again at the playhead, holding the time there

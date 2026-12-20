@@ -43,20 +43,35 @@ extension JellyfinServerClient {
 
     // MARK: Portfolio's plugin
 
+    /// The `Authorization` header that signs a request in to `session`'s server as its user, as the SDK
+    /// sends it, for what reaches the server outside this client: Seerr through Portfolio's plugin.
+    public func authorization(for session: UserSession) -> String {
+        identity.authorizationHeader(accessToken: session.accessToken)
+    }
+
     /// Whether `session`'s server streams trailers of titles it doesn't have through Portfolio's plugin:
     /// it has the plugin, and its admin has trailer streams on (`GET /Portfolio/Info`). A server without
     /// the plugin answers 404.
     ///
     /// - Throws: as `previewSource(for:session:)`, but not for a server without the plugin.
     public func streamsTrailers(session: UserSession) async throws -> Bool {
+        try await portfolioFeatures(session: session).contains("TrailerStreams")
+    }
+
+    /// What Portfolio's plugin on `session`'s server offers, by name (`GET /Portfolio/Info`):
+    /// `TrailerStreams` while its admin has trailer streams on, `Seerr` and `TitleChecks` while its admin
+    /// has set up a Seerr. None without the plugin, as a server without it answers 404.
+    ///
+    /// - Throws: as `previewSource(for:session:)`, but not for a server without the plugin.
+    public func portfolioFeatures(session: UserSession) async throws -> Set<String> {
         let request = Request<PluginInfo>(path: "/Portfolio/Info")
         do {
             let info = try await perform(.request) {
                 try await makeClient(url: session.server.url, accessToken: session.accessToken).send(request).value
             }
-            return info.features?.contains("TrailerStreams") == true
+            return Set(info.features ?? [])
         } catch JellyfinError.serverError(statusCode: 404) {
-            return false
+            return []
         }
     }
 
@@ -97,7 +112,8 @@ extension JellyfinServerClient {
     /// `PortfolioInfo`, of `GET /Portfolio/Info`.
     private struct PluginInfo: Decodable {
         let version: String?
-        /// What it offers: `TrailerStreams` while the admin has trailer streams on.
+        /// What it offers: `TrailerStreams` while the admin has trailer streams on, `Seerr` and
+        /// `TitleChecks` while the admin has set up a Seerr.
         let features: [String]?
 
         enum CodingKeys: String, CodingKey {

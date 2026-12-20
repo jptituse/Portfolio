@@ -6,10 +6,15 @@ import SwiftUI
 /// on it (`PlayerInfoPanelView`), the controls rising over it; choosing another moves the panel to it,
 /// and choosing the one open closes it. The one open is white with dark text, as the TV draws the
 /// chosen tab with focus: a fill over its glass, which stays as it is, open or not, changing on a
-/// fade of its own scoped to its colors (`animation(_:body:)`), as the TV's tabs' fades are. Faded with
-/// `animation(_:value:)` on the row, the tabs rose with the opening panel on the fade's curve rather
-/// than the stack's spring, and the chosen one, its glass taken away as it opened, jumped on a Mac and
-/// trailed the others on iOS (the owner saw both).
+/// fade of its own scoped to its colors (`animation(_:body:)`), as the TV's tabs' fades are.
+///
+/// The tab pressed is the one that opens or closes the panel, so it's let go of just as the stack starts
+/// to rise or fall, and nothing of the press may move it on a curve of its own: its glass is plain, not
+/// interactive, around the button rather than in its label, and the press only dims the label, on a fade
+/// scoped to its opacity (`TabButtonStyle`). Interactive glass grows under a finger or the pointer and
+/// springs back as it's let go, on a spring of its own: the tab pressed moved on that as well as on the
+/// stack's, so it jumped on a Mac and trailed the others on iOS (the owner saw both, and again once its
+/// glass no longer changed as it opened). That cause is read from what each does, not seen.
 struct PlayerInfoTabsView: View {
     let viewModel: PlayerInfoViewModel
     let controls: PlayerControlsViewModel
@@ -31,10 +36,10 @@ struct PlayerInfoTabsView: View {
                                 .fill(.white)
                                 .animation(Metrics.change) { $0.opacity(isOpen ? Metrics.openOpacity : 0) }
                         }
-                        .glassEffect(.regular.interactive(), in: .capsule)
                         .contentShape(.capsule)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(TabButtonStyle())
+                .glassEffect(.regular, in: .capsule)
                 .accessibilityIdentifier("player.tab.\(tab.rawValue)")
                 .accessibilityAddTraits(isOpen ? .isSelected : [])
             }
@@ -49,6 +54,15 @@ struct PlayerInfoTabsView: View {
         viewModel.select(tab)
         if !controls.showsInfo { controls.setShowsInfo(true) }
     }
+
+    /// Dims a tab's label while it's pressed, on a fade scoped to its opacity, so the press animates
+    /// nothing else, its place least of all.
+    struct TabButtonStyle: ButtonStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            configuration.label
+                .animation(Metrics.change) { $0.opacity(configuration.isPressed ? Metrics.pressedOpacity : 1) }
+        }
+    }
 }
 
 extension PlayerInfoTabsView {
@@ -57,6 +71,7 @@ extension PlayerInfoTabsView {
         static let horizontalPadding: CGFloat = 18
         static let verticalPadding: CGFloat = 9
         static let openOpacity = 0.92
+        static let pressedOpacity = 0.6
         static var change: Animation { .easeInOut(duration: 0.2) }
     }
 }

@@ -44,6 +44,8 @@ public final class MockJellyfinServer: Sendable {
         /// The collections it's in (`BoxSet` items), by their identifiers: each lists it among its items,
         /// as a library does (`parentId`).
         public var collectionIDs: [String] = []
+        /// What it's about, sent where `fields` asks for `Overview`, as Jellyfin does.
+        public var overview: String?
         public var genres: [String]
         public var runtimeMinutes: Int?
         /// How far the user has watched it, in minutes. Anything above zero puts it among the items to
@@ -139,16 +141,110 @@ public final class MockJellyfinServer: Sendable {
     }
 
     /// Portfolio's own plugin on the server, as a test sets it up: whether its admin has trailer streams
-    /// on, and how far along each trailer it's asked to get ready is, by YouTube video ID ("Preparing"
-    /// unless a test says).
+    /// on, how far along each trailer it's asked to get ready is, by YouTube video ID ("Preparing"
+    /// unless a test says), and the Seerr its admin set up, if any, which it passes the routes Portfolio
+    /// asks on to (`/Portfolio/Seerr/api/v1/…`) as each person's own Seerr account, giving them one if
+    /// Seerr hasn't, but for those it has none for and can't give one (`usersWithoutSeerrAccounts`, by
+    /// username). With a Seerr, it checks titles (`POST /Portfolio/Seerr/Checks`, unless `checksTitles`
+    /// says otherwise): every title clean and every movie out at home, but those a test names
+    /// (`adultTitles`, `moviesNotOutAtHome`), and nothing said of those it names as unknown
+    /// (`uncheckedTitles`).
     public struct PortfolioPlugin: Sendable {
         public var streamsTrailers: Bool
         public var trailerStates: [String: String]
+        public var seerr: MockSeerrServer?
+        public var usersWithoutSeerrAccounts: Set<String>
+        /// Whether it checks titles: whenever it has a Seerr, unless a test says.
+        public var checksTitles: Bool?
+        public var adultTitles: Set<CheckedTitle>
+        /// Movies its checks say aren't out at home, by TMDb ID.
+        public var moviesNotOutAtHome: Set<Int>
+        public var uncheckedTitles: Set<CheckedTitle>
+        /// The rows it ranks and places for Home, in order, the same for everyone; nil if it doesn't
+        /// (no `HomeRows` among its features).
+        public var homeRows: [HomeRow]?
 
-        public init(streamsTrailers: Bool = true, trailerStates: [String: String] = [:]) {
+        public init(
+            streamsTrailers: Bool = true,
+            trailerStates: [String: String] = [:],
+            seerr: MockSeerrServer? = nil,
+            usersWithoutSeerrAccounts: Set<String> = [],
+            checksTitles: Bool? = nil,
+            adultTitles: Set<CheckedTitle> = [],
+            moviesNotOutAtHome: Set<Int> = [],
+            uncheckedTitles: Set<CheckedTitle> = [],
+            homeRows: [HomeRow]? = nil
+        ) {
             self.streamsTrailers = streamsTrailers
             self.trailerStates = trailerStates
+            self.seerr = seerr
+            self.usersWithoutSeerrAccounts = usersWithoutSeerrAccounts
+            self.checksTitles = checksTitles
+            self.adultTitles = adultTitles
+            self.moviesNotOutAtHome = moviesNotOutAtHome
+            self.uncheckedTitles = uncheckedTitles
+            self.homeRows = homeRows
         }
+
+        /// One of Home's rows as the plugin sends it (`GET /Portfolio/Home/Rows`): its kind and what it's
+        /// named for as the plugin's `HomeRowKind` and `HomeRowReason` name them, the collection it's of,
+        /// by its item's ID, and its titles, the server's by their items' IDs and Seerr's as Seerr lists
+        /// them.
+        public struct HomeRow: Sendable {
+            public enum Title: Sendable {
+                case item(String)
+                /// A show listed among the latest for a season just added to it.
+                case newSeason(String)
+                /// A movie or show beyond the server, by its TMDb ID and title.
+                case seerrMovie(tmdbID: Int, title: String)
+                case seerrShow(tmdbID: Int, name: String)
+            }
+
+            public var id: String
+            public var kind: String
+            public var name: String?
+            public var reason: String?
+            public var collectionID: String?
+            public var titles: [Title]
+
+            public init(id: String, kind: String, name: String? = nil, reason: String? = nil, collectionID: String? = nil, titles: [Title]) {
+                self.id = id
+                self.kind = kind
+                self.name = name
+                self.reason = reason
+                self.collectionID = collectionID
+                self.titles = titles
+            }
+        }
+
+        /// Whether it checks titles.
+        var offersTitleChecks: Bool { checksTitles ?? (seerr != nil) }
+
+        /// A title its checks are asked about, by kind ("Movie" or "Show") and TMDb ID.
+        public struct CheckedTitle: Hashable, Sendable {
+            public let kind: String
+            public let tmdbID: Int
+
+            public static func movie(_ id: Int) -> CheckedTitle { CheckedTitle(kind: "Movie", tmdbID: id) }
+            public static func show(_ id: Int) -> CheckedTitle { CheckedTitle(kind: "Show", tmdbID: id) }
+        }
+
+        /// Whether the plugin passes `method` of Seerr's route `path` on, as it does only those Portfolio
+        /// asks: none of signing in or out, Seerr's settings but its public ones, or its users.
+        static func passesOn(_ method: String, _ path: String) -> Bool {
+            let first = path.split(separator: "/").first.map(String.init) ?? ""
+            switch method {
+            case "GET": return !["user", "settings", "auth"].contains(first) || ["settings/public", "auth/me"].contains(path)
+            case "POST": return path == "request" || path == "issue" || path.hasSuffix("/approve") || path.hasSuffix("/decline")
+            case "PUT": return first == "request" && path != "request"
+            default: return false
+            }
+        }
+    }
+
+    /// Whether a mock server listens at `url`'s scheme, host and port.
+    static func isListening(at url: URL) -> Bool {
+        registry.withLock { $0[origin(of: url)]?.server != nil }
     }
 
     /// Trickplay pictures of an item at one width, as Jellyfin describes them: each picture's size, how
@@ -320,6 +416,7 @@ public final class MockJellyfinServer: Sendable {
     private let capabilityReports = Mutex<[Data]>([])
     private let plugin = Mutex<PortfolioPlugin?>(nil)
     private let trailerPreparations = Mutex<[String]>([])
+    private let titleCheckAsks = Mutex<[[PortfolioPlugin.CheckedTitle]]>([])
     private let itemStore: Mutex<[Item]>
     /// Names and picture tags accounts were given, by account ID: a removed picture's tag is nil.
     private let renamed = Mutex<[String: String]>([:])
@@ -420,6 +517,8 @@ public final class MockJellyfinServer: Sendable {
     }
     /// The YouTube videos the plugin was asked to get ready, in order.
     public var preparedTrailers: [String] { trailerPreparations.withLock { $0 } }
+    /// The titles the plugin's checks were asked about, each ask's in its order.
+    public var titleChecksAsked: [[PortfolioPlugin.CheckedTitle]] { titleCheckAsks.withLock { $0 } }
 
     /// Access tokens the server currently accepts.
     public var activeTokens: Set<String> { sessions.withLock { Set($0.keys) } }
@@ -688,7 +787,52 @@ public final class MockJellyfinServer: Sendable {
         case ("GET", "/Portfolio/Info"):
             guard account(for: request) != nil else { return Response(status: 401) }
             guard let plugin = portfolioPlugin else { return Response(status: 404) }
-            return Response(status: 200, json: ["Version": "1.0.0.0", "Features": plugin.streamsTrailers ? ["TrailerStreams"] : []] as [String: Any])
+            let features = (plugin.streamsTrailers ? ["TrailerStreams"] : []) + (plugin.seerr == nil ? [] : ["Seerr"])
+                + (plugin.offersTitleChecks ? ["TitleChecks"] : []) + (plugin.homeRows == nil ? [] : ["HomeRows"])
+            return Response(status: 200, json: ["Version": "1.0.0.0", "Features": features] as [String: Any])
+        case ("GET", "/Portfolio/Home/Rows"):
+            guard account(for: request) != nil else { return Response(status: 401) }
+            guard let rows = portfolioPlugin?.homeRows else { return Response(status: 404) }
+            let query = request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }?.queryItems ?? []
+            let start = query.first { $0.name == "startIndex" }?.value.flatMap(Int.init) ?? 0
+            let limit = query.first { $0.name == "limit" }?.value.flatMap(Int.init) ?? rows.count
+            let withSeerr = query.first { $0.name == "seerr" }?.value == "true"
+            let page = rows.dropFirst(start).prefix(limit)
+            return Response(status: 200, json: [
+                "Rows": page.map { homeRowJSON($0, withSeerr: withSeerr) },
+                "HasMore": start + page.count < rows.count,
+            ] as [String: Any])
+        case ("POST", "/Portfolio/Seerr/Checks"):
+            guard account(for: request) != nil else { return Response(status: 401) }
+            guard let plugin = portfolioPlugin, plugin.offersTitleChecks else { return Response(status: 404) }
+            guard let body = request.bodyData, let asked = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+                let titles = asked["Titles"] as? [[String: Any]] else { return Response(status: 400) }
+            let checked = titles.compactMap { title -> PortfolioPlugin.CheckedTitle? in
+                guard let kind = title["Kind"] as? String, let id = title["TmdbId"] as? Int else { return nil }
+                return PortfolioPlugin.CheckedTitle(kind: kind, tmdbID: id)
+            }
+            titleCheckAsks.withLock { $0.append(checked) }
+            let answers: [[String: Any]] = checked.map { title in
+                var answer: [String: Any] = ["Kind": title.kind, "TmdbId": title.tmdbID]
+                if plugin.uncheckedTitles.contains(title) {
+                    answer["IsAdultContent"] = NSNull()
+                    answer["IsOutAtHome"] = NSNull()
+                } else {
+                    answer["IsAdultContent"] = plugin.adultTitles.contains(title)
+                    answer["IsOutAtHome"] = title.kind == "Movie" ? !plugin.moviesNotOutAtHome.contains(title.tmdbID) : NSNull()
+                }
+                return answer
+            }
+            return Response(status: 200, json: ["Titles": answers] as [String: Any])
+        case (let method, let path) where path.hasPrefix("/Portfolio/Seerr/api/v1/"):
+            guard let account = account(for: request) else { return Response(status: 401) }
+            let route = String(path.dropFirst("/Portfolio/Seerr/api/v1/".count))
+            guard let plugin = portfolioPlugin, let seerr = plugin.seerr, PortfolioPlugin.passesOn(method, route) else { return Response(status: 404) }
+            guard !plugin.usersWithoutSeerrAccounts.contains(account.name) else {
+                return Response(status: 403, json: ["error": "NoSeerrAccount"])
+            }
+            let answer = seerr.answerThroughPlugin(request, path: route, as: account.name)
+            return Response(status: answer.status, json: answer.json)
         case ("POST", let path) where path.hasPrefix("/Portfolio/Trailers/") && path.hasSuffix("/Prepare"):
             guard account(for: request) != nil else { return Response(status: 401) }
             // Without the plugin, or with its streams off, there's no such route.
@@ -813,8 +957,8 @@ public final class MockJellyfinServer: Sendable {
 
     /// The items a `/Items` or `/Genres` request asks about: in its library (`ParentId`), of its types
     /// (`IncludeItemTypes`), in any of its genres (`GenreIds`, or by name, `Genres`), crediting any of its
-    /// people (`PersonIds`), watched or not (`IsPlayed`), whose names contain its search term
-    /// (`SearchTerm`, ignoring case).
+    /// people (`PersonIds`), credited as any of its types if it has any (`PersonTypes`), watched or not
+    /// (`IsPlayed`), whose names contain its search term (`SearchTerm`, ignoring case).
     private func matchingItems(for request: URLRequest) -> [Item] {
         let query = request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }?.queryItems ?? []
         let parent = query.first { $0.name == "parentId" }?.value
@@ -825,13 +969,14 @@ public final class MockJellyfinServer: Sendable {
         let ids = query.filter { $0.name == "ids" }.compactMap(\.value).flatMap { $0.split(separator: ",").map(String.init) }
         let term = query.first { $0.name == "searchTerm" }?.value
         let people = query.filter { $0.name == "personIds" }.compactMap(\.value).flatMap { $0.split(separator: ",").map(String.init) }
+        let personTypes = query.filter { $0.name == "personTypes" }.compactMap(\.value).flatMap { $0.split(separator: ",").map(String.init) }
         let isPlayed = query.first { $0.name == "isPlayed" }?.value.map { $0 == "true" }
         let isFavorite = query.first { $0.name == "isFavorite" }?.value.map { $0 == "true" }
         let hasTmdbID = query.first { $0.name == "hasTmdbId" }?.value == "true"
         return items.filter { item in
             (ids.isEmpty || ids.contains(item.id))
                 && (!hasTmdbID || item.tmdbID != nil)
-                && (people.isEmpty || item.people.contains { people.contains($0.id) })
+                && (people.isEmpty || item.people.contains { people.contains($0.id) && (personTypes.isEmpty || personTypes.contains($0.type)) })
                 && (parent.map { item.libraryID == $0 || item.collectionIDs.contains($0) } ?? true)
                 && (types.isEmpty || types.contains(item.type))
                 && (genres.isEmpty || item.genres.contains { genres.contains(Self.genreID($0)) })
@@ -955,6 +1100,7 @@ public final class MockJellyfinServer: Sendable {
             if fields.contains("Studios") { json["Studios"] = studiosJSON(item) }
             if fields.contains("MediaSources") { json["MediaSources"] = mediaSourcesJSON(item) }
             if fields.contains("Genres") { json["GenreItems"] = item.genres.map { ["Name": $0, "Id": Self.genreID($0)] } }
+            if fields.contains("Overview") { json["Overview"] = item.overview }
             return json
         }
         return ["Items": json, "TotalRecordCount": matching.count, "StartIndex": start]
@@ -1072,6 +1218,32 @@ public final class MockJellyfinServer: Sendable {
 
     /// Whether `/Items/{id}/Images/{type}` or `/Items/{id}/Images/Backdrop/{index}` is an image the
     /// server has.
+    /// `row` as the plugin sends it, Seerr's titles only `withSeerr`, each as Seerr's lists describe it, in
+    /// JSON of its own.
+    private func homeRowJSON(_ row: PortfolioPlugin.HomeRow, withSeerr: Bool) -> [String: Any] {
+        let entries: [[String: Any]] = row.titles.compactMap { title in
+            switch title {
+            case .item(let id):
+                return items.first { $0.id == id }.map { ["Item": itemJSON($0)] }
+            case .newSeason(let id):
+                return items.first { $0.id == id }.map { ["Item": itemJSON($0), "HasNewSeason": true] }
+            case .seerrMovie(let tmdbID, let name):
+                guard withSeerr else { return nil }
+                let movie: [String: Any] = ["id": tmdbID, "mediaType": "movie", "title": name, "posterPath": "/\(tmdbID).jpg"]
+                return ["Seerr": String(decoding: try! JSONSerialization.data(withJSONObject: movie), as: UTF8.self), "SeerrKind": "Movie"]
+            case .seerrShow(let tmdbID, let name):
+                guard withSeerr else { return nil }
+                let show: [String: Any] = ["id": tmdbID, "mediaType": "tv", "name": name, "posterPath": "/\(tmdbID).jpg"]
+                return ["Seerr": String(decoding: try! JSONSerialization.data(withJSONObject: show), as: UTF8.self), "SeerrKind": "Show"]
+            }
+        }
+        var json: [String: Any] = ["Id": row.id, "Kind": row.kind, "Items": entries]
+        json["Name"] = row.name
+        json["Reason"] = row.reason
+        json["Collection"] = row.collectionID.flatMap { id in items.first { $0.id == id } }.map(itemJSON)
+        return json
+    }
+
     /// The extras Jellyfin lists as an item's special features (`BaseItem.DisplayExtraTypes`): all but
     /// its trailers, theme songs and theme videos.
     private static let specialFeatureTypes: Set = [

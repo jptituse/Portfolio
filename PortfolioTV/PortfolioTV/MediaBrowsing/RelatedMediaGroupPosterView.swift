@@ -6,6 +6,12 @@ import SwiftUI
 /// view. Opening the row hands its items over to `RelatedMediaGroupCarouselView`, and the posters hide
 /// underneath. Each poster reports where it is, so the cards can grow out of it and land back on it.
 ///
+/// A collection's row (#107) has no title over it: its section is as tall as the screen, showing its
+/// collection's backdrop edge to edge, which stays where it is on the screen as the page scrolls
+/// (`collectionBackdrop(_:)`), and what the collection is is the row's first item,
+/// filling the first third of the screen before the posters and scrolling with them, but never taking
+/// focus.
+///
 /// It's equal to another for the same row, open or not, in the same browsing view, so the browsing view
 /// drawing its rows again, as it does whenever focus moves, doesn't build every row again: given a
 /// closure, which never compares equal, each row's body ran on every press, rows times posters, just as
@@ -31,18 +37,30 @@ struct RelatedMediaGroupPosterView: View, Equatable {
     }
 
     var body: some View {
+        let isCollection = viewModel.collection != nil
         VStack(alignment: .leading, spacing: Metrics.titleSpacing) {
-            Text(viewModel.group.title)
-                .font(.callout)
-                .fontWeight(.semibold)
-                // See-through, taking on the colors of the banner or the backdrop behind it.
-                .vibrantTitle()
+            if !isCollection {
+                Text(viewModel.group.title)
+                    .font(.callout)
+                    .fontWeight(.semibold)
+                    // See-through, taking on the colors of the banner or the backdrop behind it.
+                    .vibrantTitle()
+            }
             ScrollViewReader { scroller in
                 ScrollView(.horizontal) {
                     // Not lazy: a lazy stack estimates where the posters it isn't drawing are from the ones
                     // it has measured. A wide poster throws that off, and the whole row jumps. Posters
                     // past those drawn are space of their own size instead, so the row lays out exactly.
                     HStack(spacing: viewModel.posterSpacing) {
+                        // A collection's description, first, as wide as the room left before its first
+                        // poster, a third of the way across the screen, less the space after it.
+                        if let collection = viewModel.collection, viewModel.leadingRoom > viewModel.posterSpacing {
+                            CollectionRowDescriptionView(
+                                description: collection,
+                                logoURL: viewModel.collectionLogoURL(fitting: CollectionRowDescriptionView.Metrics.logoFit.maxSize)
+                            )
+                            .frame(width: viewModel.leadingRoom - viewModel.posterSpacing, alignment: .leading)
+                        }
                         ForEach(Array(viewModel.group.items.enumerated()), id: \.element.id) { index, item in
                             Group {
                                 if drawsPosters && viewModel.isDrawn(index) {
@@ -79,6 +97,14 @@ struct RelatedMediaGroupPosterView: View, Equatable {
                 }
             }
         }
+        // A collection's section is as tall as the screen, its posters in its middle.
+        .frame(height: isCollection ? viewModel.collectionPlacement?.screenSize.height : nil)
+        .background(alignment: .leading) {
+            if let placement = viewModel.collectionPlacement { collectionBackdrop(placement) }
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minX } action: { minX in
+            if isCollection { viewModel.rowPlaced(atX: minX) }
+        }
         // Up and Down always reach the row, focusing its nearest poster, even where none is directly
         // above or below.
         .focusSection()
@@ -109,6 +135,45 @@ struct RelatedMediaGroupPosterView: View, Equatable {
         // "Request Movie", "Requested", "Downloading" and the like, for a movie beyond the server, as its
         // poster says.
         .accessibilityValue(card.requestLabel ?? "")
+    }
+
+    /// A collection's backdrop, from one edge of the screen to the other, darkened toward the leading
+    /// side, where its description is. It's as big as the screen and stays where it is on the screen as
+    /// the page scrolls, the row's section showing it as it scrolls into view and covering it again as it
+    /// scrolls away (the owner's ask: "the backdrop covers the entire window and as you scroll the
+    /// collection row into view the collection row reveals that backing"): offset by as far as the
+    /// section's top is from the screen's, on every frame, without building anything again
+    /// (`visualEffect`). Drawn only while the row draws its posters, like them: further from focus, a
+    /// plain dark band.
+    private func collectionBackdrop(_ placement: RelatedMediaGroupViewModel.CollectionPlacement) -> some View {
+        Color.clear
+            .frame(width: placement.screenSize.width)
+            .frame(maxHeight: .infinity)
+            .overlay(alignment: .top) {
+                ZStack {
+                    Color.black.opacity(Metrics.collectionBandOpacity)
+                    if drawsPosters, let url = viewModel.collectionBackdropURL {
+                        RemoteImageView(url: url) { image in
+                            image
+                                .resizable()
+                                .scaledToFill()
+                        } placeholder: {
+                            Color.clear
+                        }
+                    }
+                    LinearGradient(stops: Metrics.collectionScrim, startPoint: .leading, endPoint: .trailing)
+                }
+                .frame(width: placement.screenSize.width, height: placement.screenSize.height)
+                .clipped()
+                .visualEffect { content, proxy in
+                    content.offset(y: -proxy.frame(in: .global).minY)
+                }
+            }
+            // Only its section shows it.
+            .clipped()
+            .offset(x: -placement.rowMinX)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 
     /// Where a poster beyond those drawn goes, until focus comes near it: space of its size, so the row

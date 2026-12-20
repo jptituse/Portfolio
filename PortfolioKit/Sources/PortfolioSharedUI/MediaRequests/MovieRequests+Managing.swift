@@ -9,8 +9,8 @@ extension MovieRequests {
     /// The profile's sign-in to Seerr while Seerr is available for them (`isAvailable`), else nil: what
     /// the Requests section follows, to ask again whether they can manage requests as it changes.
     var availableSession: SeerrSession? {
-        guard isAvailable, let profile else { return nil }
-        return accounts.session(for: profile)
+        guard isAvailable else { return nil }
+        return seerrSession
     }
 
     /// Whether the profile can approve and decline requests in Seerr, as Seerr has them now.

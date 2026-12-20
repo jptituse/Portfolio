@@ -4,7 +4,8 @@ import SwiftUI
 /// A row of a Settings menu, drawn as the system's Settings app draws its own: on a gray platter, its
 /// title, then its value at its trailing end, and a chevron if it opens a menu or asks for text, or a
 /// checkmark if it's the choice made. A row that only shows a value has no platter, and can't take
-/// focus, unless nothing in its menu can.
+/// focus, unless nothing in its menu can. One that can't be chosen for now, such as Seerr's Disconnect
+/// while the server reaches Seerr, is dimmed, but still takes focus, so its description says why.
 struct SettingsRowView: View {
     let row: SettingsMenu.Row
     /// Whether it takes focus though it only shows a value, because nothing else in its menu can.
@@ -45,6 +46,7 @@ struct SettingsRowView: View {
         }
         .font(Metrics.font)
         .padding(.horizontal, Metrics.inset)
+        .opacity(row.isUnavailable ? Metrics.unavailableOpacity : 1)
     }
 }
 
@@ -58,6 +60,19 @@ extension SettingsRowView {
         static let font = Font.headline.weight(.medium)
         /// A row at rest, as the system's: white at 10% over what's behind it.
         static let platter = Color.white.opacity(0.1)
+        /// A row that can't be chosen for now (mine).
+        static let unavailableOpacity: CGFloat = 0.45
+    }
+}
+
+private extension SettingsMenu.Row {
+    /// Something to do, with nothing it does for now.
+    var isUnavailable: Bool {
+        guard select == nil, opens == nil else { return false }
+        switch kind {
+        case .action, .destructive, .text: return true
+        case .submenu, .setting, .choice, .info: return false
+        }
     }
 }
 

@@ -43,7 +43,8 @@ struct ExpandableTextView: View {
 
 extension ExpandableTextView {
     struct Metrics {
-        static let spacing: CGFloat = 4
+        /// Between its text and More: 6, from 4, with the details around it relaxed (mine).
+        static let spacing: CGFloat = 6
         /// How much taller the whole text can be and still count as whole, for rounding.
         static let tolerance: CGFloat = 1
     }

@@ -3,12 +3,13 @@ import SwiftUI
 import UIKit
 #endif
 
-/// A section's title and symbol, as its tab or sidebar row shows them. While an iPhone offers its
-/// sidebar, the symbol is outlined, as a Mac's and an iPad's sidebars draw them (the owner's ask): an
-/// iPhone's sidebar, like any tab bar, fills a system symbol by its name whatever it's given (seen in the
-/// simulator: `symbolVariant(.none)`, the `symbolVariants` environment and a `UIImage` of the symbol
-/// all came out filled), so there it's a picture of the outline (`outlinedSymbol(_:dynamicTypeSize:)`).
-/// Its tab bar keeps the system's filled symbols.
+/// A section's title and symbol, as its tab or sidebar row shows them. While an iPhone offers its sidebar
+/// the symbol is outlined (`isOutlined`), as a Mac's and an iPad's sidebars draw them (the owner's ask):
+/// an iPhone's sidebar, like any tab bar, fills a system symbol by its name whatever it's given (seen in
+/// the simulator: `symbolVariant(.none)`, the `symbolVariants` environment and a `UIImage` of the symbol
+/// all came out filled), so there it's a picture of the outline (`outlinedSymbol(_:dynamicTypeSize:)`),
+/// drawn for the sidebar's rows. A tab bar with no sidebar keeps the system's filled symbols (the
+/// owner's ask).
 struct MainSectionLabel: View {
     let section: MainSection
     /// Whether the symbol is drawn outlined.

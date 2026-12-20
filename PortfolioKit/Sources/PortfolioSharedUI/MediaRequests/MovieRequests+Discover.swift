@@ -18,6 +18,43 @@ extension MovieRequests {
         try await signedIn { [accounts] session in try await accounts.client.movieGenres(session: session) }
     }
 
+    /// TMDb's genres' names, by their IDs, as Seerr names them: its movie genres for `.movie`, else its TV
+    /// genres, which name the genres of Home's titles from Seerr, as the server's titles have theirs. As
+    /// Search keeps them (`searchGenres`, `searchShowGenres`), else asked now, once
+    /// for whoever asks meanwhile; none if Seerr can't say, which is asked again next time.
+    ///
+    /// Waiting stops at a cancel, as when Home cuts a slow Seerr short, and once nobody waits, the ask is
+    /// let go of: kept going, an ask from while Seerr was slow held up the lists asked once it was quick
+    /// again, which then took longer than Home waits.
+    func genreNames(of kind: MediaItem.Kind) async -> [Int: String] {
+        let isMovies = kind == .movie
+        if let known = isMovies ? searchGenres : searchShowGenres { return Self.names(of: known) }
+        let key: MediaItem.Kind = isMovies ? .movie : .series
+        let ask = genreAsks[key]?.task ?? Task { [accounts] in
+            try await signedIn { session in
+                isMovies ? try await accounts.client.movieGenres(session: session) : try await accounts.client.showGenres(session: session)
+            }
+        }
+        genreAsks[key] = (ask, (genreAsks[key]?.waiting ?? 0) + 1)
+        let found = try? await ask.valueUnlessCancelled
+        if let asked = genreAsks[key], asked.task == ask {
+            if found != nil || asked.waiting <= 1 {
+                if found == nil { ask.cancel() }
+                genreAsks[key] = nil
+            } else {
+                genreAsks[key] = (ask, asked.waiting - 1)
+            }
+        }
+        guard let found else { return [:] }
+        if isMovies { searchGenres = found } else { searchShowGenres = found }
+        return Self.names(of: found)
+    }
+
+    /// `genres`' names by their TMDb IDs.
+    static func names(of genres: [Genre]) -> [Int: String] {
+        Dictionary(genres.compactMap { genre in Int(genre.id).map { ($0, genre.name) } }, uniquingKeysWith: { first, _ in first })
+    }
+
     /// Movies Seerr suggests for someone who watched the movies the profile watched most recently, the
     /// last `recommendationSourceCount` of them, as Home's rows ask for one (`suggestions(likeMovie:)`):
     /// the first suggestion for each, the most recently watched first, then the second for each, and so on,
@@ -119,8 +156,9 @@ extension MovieRequests {
         guard isAvailable, let session = sessionManager.state.session else { throw SeerrError.notConnected }
         // TMDb numbers movies and shows apart, so each is matched among its own kind on the server.
         async let serverIDs = list == .shows ? serverShowIDs() : serverMovieIDs()
+        let listing = list.listing(genreNames: await genreNames(of: list == .shows ? .series : .movie))
         var page = 1
-        var listed = try await listPage(page, list.listing)
+        var listed = try await listPage(page, listing)
         // A title can be in more than one of the profile's libraries: the first it's listed by.
         let onServer = Dictionary(try await serverIDs.map { ($1, $0) }, uniquingKeysWith: min)
         var picks: [TopPick] = []
@@ -146,7 +184,7 @@ extension MovieRequests {
                 }
                 if settled < limit, unpicked.isEmpty, hasNextPage, nextPage == nil {
                     // This page makes up `limit` only if enough of its lookups are kept.
-                    nextPage = Task { [page, listing = list.listing] in try await self.listPage(page + 1, listing) }
+                    nextPage = Task { [page, listing] in try await self.listPage(page + 1, listing) }
                 }
                 let keptIDs = Set(await kept(round.compactMap(\.suggestion), for: list).map(\.id))
                 picks += round.filter { pick in pick.suggestion.map { keptIDs.contains($0.id) } ?? true }
@@ -157,7 +195,7 @@ extension MovieRequests {
                 nextPage = nil
                 listed = try await asked.value
             } else {
-                listed = try await listPage(page, list.listing)
+                listed = try await listPage(page, listing)
             }
         }
         // A round's lookups can keep more than `limit` needs.
@@ -209,10 +247,10 @@ extension MovieRequests {
         typealias Page = (titles: [(title: MediaItem, isOffered: Bool)], pageCount: Int)
 
         /// Asks for a page of what's trending today of its kind (`Page`).
-        var listing: @Sendable (SeerrClient, Int, SeerrSession) async throws -> Page {
+        func listing(genreNames: [Int: String]) -> @Sendable (SeerrClient, Int, SeerrSession) async throws -> Page {
             switch self {
-            case .movies: { client, page, session in try await client.rankedTrendingMovies(page: page, session: session) }
-            case .shows: { client, page, session in try await client.rankedTrendingShows(page: page, session: session) }
+            case .movies: { client, page, session in try await client.rankedTrendingMovies(page: page, genreNames: genreNames, session: session) }
+            case .shows: { client, page, session in try await client.rankedTrendingShows(page: page, genreNames: genreNames, session: session) }
             }
         }
     }
@@ -244,8 +282,9 @@ extension MovieRequests {
     ///   `CancellationError` if the task is cancelled.
     public func popularMoviesToRequest(in genre: Genre? = nil, limit: Int, minimum: Int) async throws -> [MediaItem] {
         guard isAvailable else { throw SeerrError.notConnected }
+        let genreNames = await genreNames(of: .movie)
         let found = try await movies(from: 0, limit: limit, filling: minimum) { client, page, session in
-            try await client.popularMovies(in: genre, page: page, session: session)
+            try await client.popularMovies(in: genre, page: page, genreNames: genreNames, session: session)
         }
         return Array(found.items.prefix(limit))
     }
@@ -260,8 +299,9 @@ extension MovieRequests {
     ///   `CancellationError` if the task is cancelled.
     public func popularShowsToRequest(limit: Int, minimum: Int, now: Date = .now) async throws -> [MediaItem] {
         guard isAvailable else { throw SeerrError.notConnected }
+        let genreNames = await genreNames(of: .series)
         let listing: @Sendable (SeerrClient, Int, SeerrSession) async throws -> (shows: [MediaItem], pageCount: Int) = { client, page, session in
-            try await client.popularShows(page: page, session: session)
+            try await client.popularShows(page: page, genreNames: genreNames, session: session)
         }
         async let serverIDs = serverShowIDs()
         var page = 1

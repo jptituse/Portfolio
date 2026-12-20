@@ -21,8 +21,11 @@ extension MediaDetailPageView {
         static let titleSpacing: CGFloat = 24
         static let itemSpacing: CGFloat = 40
         static var sectionTitleFont: Font { .headline }
-        /// The logo at the top of the sections, as wide as the TV app's.
-        static let logoSize = CGSize(width: 560, height: 90)
+        /// The logo at the top of the sections: 2% of the screen, so one 4 times as wide as it's tall is
+        /// 407 by 102. It was 1.4% (mine), 341 by 85, near the 360 by 90 it was fitted in a box of 560 by
+        /// 90 before, as wide as the TV app's, and grew as every logo did (the owner's ask: "make logos a
+        /// bit larger in general for all cases").
+        static let logoFit = LogoFit(share: 0.02, of: LogoFit.tvScreen)
 
         /// A person's picture, a circle as the TV app's.
         static let pictureSize = CGSize(width: 260, height: 260)

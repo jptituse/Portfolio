@@ -74,6 +74,13 @@ extension MockSeerrServer {
         set { seasonSettingsStore.withLock { $0.specialEpisodes = newValue } }
     }
 
+    /// Its settings' Application URL, where it says it's reached: none unless a test says, as Seerr has
+    /// none until its admin sets one.
+    public var applicationURL: String? {
+        get { applicationURLStore.withLock { $0 } }
+        set { applicationURLStore.withLock { $0 = newValue } }
+    }
+
     // MARK: Routes
 
     /// `GET /settings/public`, as far as requests go.
@@ -81,6 +88,7 @@ extension MockSeerrServer {
         [
             "initialized": true,
             "applicationTitle": "Seerr",
+            "applicationUrl": applicationURL ?? "",
             "partialRequestsEnabled": partialRequestsEnabled,
             "enableSpecialEpisodes": enableSpecialEpisodes,
             "movie4kEnabled": radarrServers.contains { $0.is4k && $0.isDefault },

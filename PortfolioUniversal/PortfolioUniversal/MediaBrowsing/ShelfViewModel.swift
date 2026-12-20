@@ -16,14 +16,24 @@ final class ShelfViewModel: Identifiable {
     /// Whether its cards are wide whatever its style, as what was added last is under Home's featured
     /// item.
     @ObservationIgnored private let isWide: Bool
+    /// Where a collection's row finds the collection's backdrop and logo.
+    @ObservationIgnored let images: (any MediaImageResolver)?
 
     var id: RelatedMediaGroup.ID { group.id }
 
-    /// - Parameter isWide: whether its cards show their landscape art and logo rather than their posters,
-    ///   whatever its style. Continue Watching's always do.
-    init(group: RelatedMediaGroup, isWide: Bool = false, makeCard: @escaping (MediaItem) -> MediaCardViewModel) {
+    /// - Parameters:
+    ///   - isWide: whether its cards show their landscape art and logo rather than their posters,
+    ///     whatever its style. Continue Watching's always do.
+    ///   - images: where a collection's row finds the collection's backdrop and logo.
+    init(
+        group: RelatedMediaGroup,
+        isWide: Bool = false,
+        images: (any MediaImageResolver)? = nil,
+        makeCard: @escaping (MediaItem) -> MediaCardViewModel
+    ) {
         self.group = group
         self.isWide = isWide
+        self.images = images
         self.makeCard = makeCard
         update(to: group)
     }

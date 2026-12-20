@@ -90,7 +90,7 @@ public struct MediaDetailInfoView: View {
             }
             .lineLimit(2)
         } else if let logoURL = viewModel.logoURL {
-            LogoView(url: logoURL, maxSize: Metrics.logoSize)
+            LogoView(url: logoURL, fit: Metrics.logoFit)
                 .accessibilityElement()
                 .accessibilityLabel(viewModel.title)
         } else {
@@ -163,7 +163,7 @@ extension MediaDetailInfoView {
         public static let width: CGFloat = 620
         static let spacing: CGFloat = 18
         static let inlineSpacing: CGFloat = 12
-        static var logoSize: CGSize { MediaCardView.Metrics.detailsLogoSize }
+        static var logoFit: LogoFit { MediaCardView.Metrics.detailsLogoFit }
         static var eventFont: Font { .caption2.weight(.semibold) }
         static let eventSpacing: CGFloat = 10
         static let eventHorizontalPadding: CGFloat = 14
@@ -229,21 +229,22 @@ extension MediaDetailInfoView {
         }
     }
 
-    /// The item's logo, laid out as big as it's drawn, fitted inside `maxSize`: laid out in the whole of
-    /// it, a wide logo left room above it, and what sits over it floated away. Until the image is in,
-    /// it takes the whole of `maxSize`.
-    struct LogoView: View {
+    /// The item's logo, laid out as big as it's drawn, as much of the screen as any other logo there
+    /// (`fit`): laid out in the whole of a box, a wide logo left room above it, and what sits over it
+    /// floated away. Until the image is in, it's laid out as a logo of `LogoFit.typicalAspectRatio`.
+    public struct LogoView: View {
         let url: URL
-        let maxSize: CGSize
+        let fit: LogoFit
         @State private var aspectRatio: CGFloat?
 
-        var body: some View {
+        public init(url: URL, fit: LogoFit) {
+            self.url = url
+            self.fit = fit
+        }
+
+        public var body: some View {
             let ratio = aspectRatio ?? Self.aspectRatio(of: ImagePipeline.shared.cachedImage(for: url))
-            let size = ratio.map { ratio in
-                ratio > maxSize.width / maxSize.height
-                    ? CGSize(width: maxSize.width, height: maxSize.width / ratio)
-                    : CGSize(width: maxSize.height * ratio, height: maxSize.height)
-            } ?? maxSize
+            let size = fit.size(forAspectRatio: ratio)
             // What's open or on Home's banner, so it goes ahead of posters waiting to download.
             RemoteImageView(url: url, alignment: .bottomLeading, priority: .high) { image in
                 image

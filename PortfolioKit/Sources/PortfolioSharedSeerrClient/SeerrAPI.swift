@@ -212,6 +212,9 @@ enum SeerrAPI {
         /// nothing's downloading.
         let downloadStatus: [Download]?
         let downloadStatus4k: [Download]?
+        /// Seerr's own number for its record, which an issue names (`POST /issue`'s `mediaId`): not the
+        /// TMDb ID, which a request names.
+        let id: Int?
         /// Its TMDb ID, which a request's media carries.
         let tmdbId: Int?
         /// A show's seasons Seerr has a record of, each with its own status and 4K status: in a show's

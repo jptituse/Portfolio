@@ -35,7 +35,7 @@ struct SidebarAccountBar: View {
     private var settingsLabel: some View {
         Label("Settings", systemImage: "gearshape")
             .labelStyle(.iconOnly)
-            .font(.app(.title2))
+            .font(Metrics.settingsFont)
             .frame(width: Metrics.settingsSize, height: Metrics.settingsSize)
             .contentShape(.rect)
     }
@@ -49,9 +49,9 @@ struct SidebarAccountBar: View {
                         .clipShape(.circle)
                     VStack(alignment: .leading, spacing: Metrics.lineSpacing) {
                         Text(tile.name)
-                            .font(.app(.title3).weight(.semibold))
+                            .font(Metrics.nameFont)
                         Text(isHovering ? String(localized: "Switch Profile") : tile.detail ?? String(localized: "Switch Profile"))
-                            .font(.app(.subheadline))
+                            .font(Metrics.detailFont)
                             .foregroundStyle(.secondary)
                     }
                     .lineLimit(1)
@@ -75,6 +75,13 @@ extension SidebarAccountBar {
         /// The owner asked for a bigger profile button; the sizes are mine.
         static let avatarSize: CGFloat = 44
         static let settingsSize: CGFloat = 36
+        /// The profile's name and server, and Settings' gear, a size or two down from the title 3, the
+        /// subheadline and the title 2 they were (the owner's ask: "make the font in the profile button in
+        /// the sidebar smaller as well as the settings wheel"): on a Mac 15, 13 and 19 points, the name as
+        /// large as the sidebar's rows (`MainSectionLabel.Metrics.rowFont`). The sizes mine.
+        static var nameFont: Font { .app(.subheadline).weight(.semibold) }
+        static var detailFont: Font { .app(.caption2) }
+        static var settingsFont: Font { .app(.title3) }
         static let spacing: CGFloat = 10
         static let lineSpacing: CGFloat = 2
         #if os(iOS)

@@ -20,7 +20,7 @@ struct TrailerMuteButton: View {
                 Label(isMuted ? "Unmute" : "Mute", systemImage: isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
                     .contentTransition(.symbolEffect(.replace))
             }
-            .labelStyle(.iconOnly)
+            .labelStyle(.roundIcon)
             .buttonStyle(.glass)
             .buttonBorderShape(.circle)
             .help(isMuted ? "Unmute" : "Mute")

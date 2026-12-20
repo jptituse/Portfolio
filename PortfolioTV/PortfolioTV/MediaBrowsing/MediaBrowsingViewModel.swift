@@ -270,6 +270,20 @@ final class MediaBrowsingViewModel {
         group.trailers?.play(in: card, after: Self.platterTrailerDelay)
     }
 
+    /// The collection's row focus moving from `old` to `new` comes into from another row or from outside
+    /// the rows, which the page scrolls to fill the screen (#107; the owner's ask: "they should occupy
+    /// the entire height of the window"): tvOS's own focus scroll only brings the poster into view,
+    /// leaving part of the row's section off the screen. Not as cards close back onto a poster, nor
+    /// moving along the row.
+    func collectionRowEntered(from old: BrowsingFocus?, to new: BrowsingFocus?) -> RelatedMediaGroup.ID? {
+        guard !isReturningFocusToPoster, openGroup == nil, let row = rowEntered(from: old, to: new),
+              groups.first(where: { $0.id == row })?.collection != nil else { return nil }
+        switch old {
+        case nil, .poster: return row
+        case .platter, .detail: return nil
+        }
+    }
+
     /// The page is scrolling back to its top, as focus comes up into the header.
     func scrolledToTop() {
         isAtTop = true

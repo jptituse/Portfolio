@@ -23,11 +23,25 @@ extension EnvironmentValues {
 
 /// Opens pages in the section showing (`MainNavigationViewModel.open`).
 struct OpenPageAction {
-    var openCard: @MainActor (MediaCardViewModel) -> Void = { _ in }
+    var openCard: @MainActor (MediaCardViewModel, _ arrival: PageArrival?, _ growsOutOfPoster: Bool) -> Void = { _, _, _ in }
     var openPerson: @MainActor (Person) -> Void = { _ in }
+    /// Whether an item's page comes in over what opened it rather than sliding in, as from Home's
+    /// banner, whose art the page's own backdrop is (`MainNavigationViewModel.arrival(of:)`).
+    var crossFades = false
 
     @MainActor func callAsFunction(_ card: MediaCardViewModel) {
-        openCard(card)
+        openCard(card, crossFades ? PageArrival() : nil, false)
+    }
+
+    /// Opens `card`'s page from its poster, which the page grows out of (`View.pageZoomSource(_:cornerRadius:)`).
+    @MainActor func callAsFunction(growingOutOf card: MediaCardViewModel) {
+        openCard(card, crossFades ? PageArrival() : nil, !crossFades)
+    }
+
+    /// Opens `card`'s page, whose details, where it comes in over what opened it, move to their place
+    /// from `detailsFrame`, where the same details were on the window.
+    @MainActor func callAsFunction(_ card: MediaCardViewModel, detailsFrom detailsFrame: CGRect?) {
+        openCard(card, crossFades ? PageArrival(detailsFrame: detailsFrame) : nil, false)
     }
 
     @MainActor func callAsFunction(_ person: Person) {
@@ -91,14 +105,23 @@ struct MakeRequestAction {
 }
 
 extension View {
-    /// Hands a section's views what they act through: pages open in `section`.
+    /// Pages opened from here open in `section`, `fromTop` of it (as its only page) or over the page
+    /// showing (`MainNavigationViewModel.show(_:in:fromTop:)`). Each section's top and each page it pushes
+    /// have their own, rather than one handed down from around the stack, so neither depends on what a
+    /// pushed page inherits.
+    func opensPages(of navigation: MainNavigationViewModel, in section: MainSection, fromTop: Bool) -> some View {
+        environment(\.openPage, OpenPageAction(
+            openCard: { navigation.open($0, in: section, fromTop: fromTop, arrival: $1, growsOutOfPoster: $2) },
+            openPerson: { navigation.open($0, in: section, fromTop: fromTop) }
+        ))
+        .environment(\.openReview, OpenReviewAction { navigation.openReview(of: $0, fromTop: fromTop) })
+    }
+
+    /// Hands a section's views what they act through: pages open in `section`, over the page showing,
+    /// unless its top or a page says otherwise (`opensPages(of:in:fromTop:)`).
     func profileActions(of navigation: MainNavigationViewModel, in section: MainSection) -> some View {
         let profile = navigation.currentProfile
-        return environment(\.openPage, OpenPageAction(
-            openCard: { navigation.open($0, in: section) },
-            openPerson: { navigation.open($0, in: section) }
-        ))
-        .environment(\.openReview, OpenReviewAction { navigation.openReview(of: $0) })
+        return opensPages(of: navigation, in: section, fromTop: false)
         .environment(\.playItem, PlayItemAction { navigation.play($0, from: $1, showDetails: $2) })
         .environment(\.markWatched, MarkWatchedAction { await profile.setWatched($0, $1) })
         .environment(\.preparePlayback, PreparePlaybackAction { profile.preparePlayback(of: $0) })

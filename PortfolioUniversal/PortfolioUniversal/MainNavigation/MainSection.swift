@@ -34,4 +34,17 @@ enum MainSection: Hashable {
         case .settings: "gearshape"
         }
     }
+
+    /// Who it is to a customizable tab view, the same each launch.
+    var customizationID: String {
+        switch self {
+        case .home: "home"
+        case .search: "search"
+        case .library(.library(let library)): "library.\(library.id)"
+        case .library(.kind(let kind)): "kind.\(kind)"
+        case .discover: "discover"
+        case .requests: "requests"
+        case .settings: "settings"
+        }
+    }
 }

@@ -16,7 +16,8 @@ struct MediaRequestReviewView: View {
                         Button(action: viewModel.approve) {
                             Label(viewModel.approveTitle, systemImage: viewModel.approveSymbol)
                         }
-                        .buttonStyle(.borderedProminent)
+                        // Glass, as an item's Play is, and Decline beside it.
+                        .buttonStyle(.glassProminent)
                         .disabled(!viewModel.canDecide)
                         .requestOptionsPopover(viewModel.approveOptions, heading: viewModel.card.item.name)
                     }
@@ -24,7 +25,7 @@ struct MediaRequestReviewView: View {
                         Button(role: .destructive, action: viewModel.confirmDecline) {
                             Label(viewModel.declineTitle, systemImage: viewModel.declineSymbol)
                         }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.glass)
                         .disabled(!viewModel.canDecide)
                     }
                     if let statusMessage = viewModel.statusMessage {
@@ -45,7 +46,7 @@ struct MediaRequestReviewView: View {
         } message: {
             Text(viewModel.declineConfirmationMessage)
         }
-        .onAppear(perform: viewModel.refresh)
-        .task { await viewModel.page?.load() }
+        .onPageAppear(perform: viewModel.refresh)
+        .pageTask { await viewModel.page?.load() }
     }
 }

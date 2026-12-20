@@ -22,6 +22,10 @@ import SwiftUI
 /// Moving on, it hands its engine to a player for the next episode (`successor`), which takes its place
 /// on screen, so the next episode plays in the same player.
 ///
+/// Where its engine has Picture in Picture (`pictureInPicture`), it plays on in the system's window
+/// while the host lets its view go; the window's own buttons play and pause the engine, which it follows
+/// meanwhile (`followPictureInPicture()`).
+///
 /// The load belongs to the view model, not to the view's task: SwiftUI can cancel and restart a view's
 /// task while the server is still answering.
 @MainActor
@@ -154,6 +158,9 @@ public final class PlayerViewModel: Identifiable {
     @ObservationIgnored private var followingPlayback: Task<Void, Never>?
     /// Follows the engine to the end, which offers the next episode, from `start()` until it closes.
     @ObservationIgnored private var followingEnd: Task<Void, Never>?
+    /// Follows the engine playing and pausing while Picture in Picture's window is open, from `start()`
+    /// until it closes.
+    @ObservationIgnored private var followingPictureInPicture: Task<Void, Never>?
     /// Why it can't play, found before the engine had anything to play.
     private var failure: String?
     /// Whether it's still starting: from `start()` until it's asked to play.
@@ -394,6 +401,11 @@ public final class PlayerViewModel: Identifiable {
         engine?.subtitles ?? AnyView(EmptyView())
     }
 
+    /// Picture in Picture for the picture, where the engine has it.
+    public var pictureInPicture: PictureInPicture? {
+        engine?.pictureInPicture
+    }
+
     /// Finds where it plays from, opens it there and plays it. It starts once; asking again does
     /// nothing.
     public func start() {
@@ -401,6 +413,7 @@ public final class PlayerViewModel: Identifiable {
         isStarting = true
         followPlayback()
         followCorner()
+        followPictureInPicture()
         var playbackDefaults = playbackDefaults
         playbackDefaults.showsOriginalSubtitles = showsOriginalSubtitles
         loading = Task { [weak self, source, stopTranscoding, startPosition, reportStarted, playbackDefaults] in
@@ -559,6 +572,25 @@ public final class PlayerViewModel: Identifiable {
             for await hasEnded in ends {
                 guard let self else { return }
                 if hasEnded, seekTarget == nil, let time = engine?.currentTime { followUpNext(to: time, status: .ended) }
+            }
+        }
+    }
+
+    /// Picture in Picture's window plays and pauses the engine itself, not through here: while it's open,
+    /// playing or paused is what the engine does, and the server hears of each change, as it does of the
+    /// controls' own.
+    private func followPictureInPicture() {
+        guard let pictureInPicture else { return }
+        let statuses = Observations { @MainActor [weak self] in
+            pictureInPicture.isActive ? self?.engine?.status : nil
+        }
+        followingPictureInPicture = Task { [weak self] in
+            for await status in statuses {
+                guard let self else { return }
+                guard status == .playing || status == .paused, (status == .paused) != isPaused else { continue }
+                isPaused = status == .paused
+                isPausedUntouched = false
+                sendProgress()
             }
         }
     }
@@ -2021,6 +2053,7 @@ public final class PlayerViewModel: Identifiable {
         upNext?.stopCounting()
         followingPlayback?.cancel()
         followingEnd?.cancel()
+        followingPictureInPicture?.cancel()
         loading?.cancel()
         changingStream?.cancel()
         reportingProgress?.cancel()

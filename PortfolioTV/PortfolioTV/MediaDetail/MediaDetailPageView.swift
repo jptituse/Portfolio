@@ -281,7 +281,7 @@ struct MediaDetailPageView: View {
                 requestSeasons
             }
             if !viewModel.collectionItems.isEmpty {
-                row("Movies in the Collection") {
+                row(viewModel.collectionItemsTitle) {
                     ForEach(viewModel.collectionItems, id: \.item.id) { card in
                         similarPoster(card)
                     }
@@ -657,7 +657,8 @@ extension MediaDetailPageView {
     }
 
     /// The item's logo, or its title without one, centered at the top of the sections, arriving as the
-    /// card scrolls away.
+    /// card scrolls away: as much of the screen as any other logo there, whatever its shape
+    /// (`Metrics.logoFit`).
     struct Logo: View {
         let viewModel: MediaDetailViewModel
         let scroll: Scroll
@@ -665,15 +666,9 @@ extension MediaDetailPageView {
         var body: some View {
             Group {
                 if let url = viewModel.card.logoArtworkURL {
-                    RemoteImageView(url: url) { image in
-                        image
-                            .resizable()
-                            .scaledToFit()
-                    } placeholder: {
-                        Color.clear
-                    }
-                    .frame(width: Metrics.logoSize.width, height: Metrics.logoSize.height)
-                    .accessibilityLabel(viewModel.item.name)
+                    MediaDetailInfoView.LogoView(url: url, fit: Metrics.logoFit)
+                        .accessibilityElement()
+                        .accessibilityLabel(viewModel.item.name)
                 } else {
                     Text(viewModel.item.name)
                         .font(.title2)

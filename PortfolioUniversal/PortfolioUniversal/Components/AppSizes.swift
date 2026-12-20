@@ -1,4 +1,7 @@
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
 
 extension Font {
     /// The text style `style`, on a Mac a size or two larger than macOS's own, which run small beside
@@ -14,7 +17,25 @@ extension Font {
         #endif
     }
 
+    /// `style` at `scale` times its size (`Font.app(_:)`'s on a Mac, Dynamic Type's elsewhere), as a
+    /// collection's description grows with its row.
+    static func app(_ style: Font.TextStyle, scaledBy scale: CGFloat) -> Font {
+        #if os(macOS)
+        let (size, weight) = macSize(of: style)
+        return .system(size: (size * scale).rounded(), weight: weight)
+        #else
+        return .system(size: (UIFont.preferredFont(forTextStyle: style.uiTextStyle).pointSize * scale).rounded())
+        #endif
+    }
+
     #if os(macOS)
+    /// A control's text on a Mac where it sits among a toolbar's items, or matches them: the system's own
+    /// size for a control's text, 13 points (`NSFont.systemFontSize`), medium, as the Requests filter's
+    /// segmented control in the toolbar and a library's filters under its title have it (the owner's asks:
+    /// "the font on macOS for the requests segmented control is way too big", then "make the font size of
+    /// the glass buttons in the library views the same size as the segmented control in macOS").
+    static var macToolbarControl: Font { .system(size: 13, weight: .medium) }
+
     /// Each style's size and weight on a Mac, against macOS's own: large title 26, title 22, title 2 17,
     /// title 3 15, headline 13 bold, body 13, callout 12, subheadline 11, footnote and captions 10. Larger
     /// again at the owner's ask ("on mac make the buttons and fonts a bit bigger still"), from 32, 26, 20,
@@ -36,6 +57,27 @@ extension Font {
     }
     #endif
 }
+
+#if !os(macOS)
+extension Font.TextStyle {
+    /// UIKit's style of the same name.
+    fileprivate var uiTextStyle: UIFont.TextStyle {
+        switch self {
+        case .largeTitle: .largeTitle
+        case .title: .title1
+        case .title2: .title2
+        case .title3: .title3
+        case .headline: .headline
+        case .subheadline: .subheadline
+        case .callout: .callout
+        case .footnote: .footnote
+        case .caption: .caption1
+        case .caption2: .caption2
+        default: .body
+        }
+    }
+}
+#endif
 
 extension ControlSize {
     /// The size of a page's main actions, such as Play, Info and Request: large, and on a Mac, whose

@@ -22,7 +22,7 @@ struct MediaRequestRowView: View {
                 ImagePlaceholderView()
             }
             .frame(width: Metrics.posterSize.width, height: Metrics.posterSize.height)
-            .clipShape(.rect(cornerRadius: Metrics.posterCornerRadius, style: .continuous))
+            .clipShape(.rect(cornerRadius: PosterView.cornerRadius(forHeight: Metrics.posterSize.height), style: .continuous))
             .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: Metrics.lineSpacing) {
                 Text(title)
@@ -73,7 +73,6 @@ extension MediaRequestRowView {
             CGSize(width: 60, height: 90)
             #endif
         }
-        static let posterCornerRadius: CGFloat = 8
         static let spacing: CGFloat = 14
         static let lineSpacing: CGFloat = 3
         static let verticalPadding: CGFloat = 4

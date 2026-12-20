@@ -110,8 +110,9 @@ struct SearchResultsView: View {
     private func cell(_ item: MediaItem, fitting size: CGSize) -> some View {
         let card = viewModel.card(for: item)
         return VStack(alignment: .leading, spacing: Metrics.captionSpacing) {
-            PosterView(card: card, height: PosterGridLayout.posterHeight(aspectRatio: card.posterAspectRatio, fitting: size))
-                .modifier(RankingDetails(details: viewModel.showsRanking(of: item) ? viewModel.rankingDetails(of: item) : nil))
+            let height = PosterGridLayout.posterHeight(aspectRatio: card.posterAspectRatio, fitting: size)
+            PosterView(card: card, height: height)
+                .modifier(RankingDetails(details: viewModel.showsRanking(of: item) ? viewModel.rankingDetails(of: item) : nil, cornerRadius: PosterView.cornerRadius(forHeight: height)))
             if let caption = viewModel.caption(of: item) {
                 VStack(alignment: .leading, spacing: Metrics.captionLineSpacing) {
                     Text(item.name)
@@ -141,7 +142,7 @@ struct SearchResultsView: View {
         ImagePlaceholderView()
             .environment(\.isLoadingImage, true)
             .frame(width: size.width, height: size.height)
-            .clipShape(.rect(cornerRadius: PosterView.Metrics.cornerRadius, style: .continuous))
+            .clipShape(.rect(cornerRadius: PosterView.cornerRadius(forHeight: size.height), style: .continuous))
     }
 }
 
@@ -150,6 +151,8 @@ extension SearchResultsView {
     /// a Mac (mine), and over its poster's bottom on iPhone and iPad, as on the TV.
     struct RankingDetails: ViewModifier {
         let details: String?
+        /// Its poster's corners'.
+        let cornerRadius: CGFloat
 
         func body(content: Content) -> some View {
             if let details {
@@ -165,7 +168,7 @@ extension SearchResultsView {
                             .padding(Metrics.rankingPadding)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .background(.black.opacity(Metrics.rankingScrimOpacity))
-                            .clipShape(.rect(bottomLeadingRadius: PosterView.Metrics.cornerRadius, bottomTrailingRadius: PosterView.Metrics.cornerRadius, style: .continuous))
+                            .clipShape(.rect(bottomLeadingRadius: cornerRadius, bottomTrailingRadius: cornerRadius, style: .continuous))
                             .allowsHitTesting(false)
                             .accessibilityHidden(true)
                     }

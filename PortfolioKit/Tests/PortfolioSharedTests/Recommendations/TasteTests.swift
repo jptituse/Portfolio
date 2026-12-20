@@ -263,4 +263,21 @@ struct TasteTests {
         // Drama is in the two most recent, Thriller only in the older two.
         #expect(taste.leadingGenres(3) == ["Drama", "Science Fiction", "Thriller"])
     }
+
+    @Test func namesThePeopleThatCountMostWithWhatTheyCountFor() {
+        let taste = Taste(watched: [
+            watched("Arrival", details(directors: ["Villeneuve"], actors: ["Adams"])),
+            // Someone who directs one and acts in another counts for what counts more.
+            watched("Her", daysBefore: 30, details(directors: ["Jonze"], actors: ["Phoenix"])),
+            watched("Being John Malkovich", daysBefore: 60, details(directors: ["Jonze"])),
+            watched("The Game", daysBefore: 400, details(actors: ["Jonze"])),
+        ])
+
+        // Jonze's two films as director outweigh Villeneuve's one, and Adams, an actor, comes between.
+        #expect(taste.leadingCredits(4).map(\.name) == ["Jonze", "Adams", "Villeneuve", "Phoenix"])
+        #expect(taste.leadingCredits(4).map(\.name) == taste.leadingPeople(4))
+        #expect(taste.leadingCredits(4).map(\.kind) == [.director, .actor, .director, .actor])
+        #expect(taste.leadingCredits(4).first { $0.name == "Jonze" }?.kind == .director)
+        #expect(Taste(watched: []).leadingCredits(5).isEmpty)
+    }
 }

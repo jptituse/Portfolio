@@ -11,6 +11,9 @@ import SwiftUI
 /// full screen, Home's banner. One card's trailer plays on as the card moves, from a wide poster to its
 /// platter and on to full screen.
 ///
+/// It plays from `Metrics.start` in, and stops `Metrics.endMargin` before its end, fading back to the art
+/// as it would at its end.
+///
 /// Where each item's trailer plays from is found once (`findSource`), and kept for `sourceLifetime`.
 /// While held (`isHeld`: the player up, the app away), nothing plays, and the engine is let go of, so it
 /// holds nothing of the screen's or the sound's while the player has them.
@@ -195,10 +198,18 @@ public final class TrailerPreviews {
         }
         guard !Task.isCancelled, self.card === card else { return }
         engine.play()
-        let statuses = Observations { @MainActor in engine.status }
-        for await status in statuses {
+        // Its status, and whether it has reached where it stops, before its end.
+        let updates = Observations { @MainActor [weak self] in
+            (engine.status, self?.stopPoint(of: engine).map { engine.currentTime >= $0 } ?? false)
+        }
+        for await (status, isAtStop) in updates {
             guard !Task.isCancelled, self.card === card else { return }
             switch status {
+            case .playing where isAtStop:
+                // It stops before its end, as it fades back to the art.
+                engine.pause()
+                finish(in: card)
+                return
             case .playing where !card.showsTrailer:
                 withAnimation(Metrics.fadeIn) { card.showsTrailer = true }
                 onStart?()
@@ -212,6 +223,16 @@ public final class TrailerPreviews {
                 break
             }
         }
+    }
+
+    /// Where a trailer playing in `engine` stops: `Metrics.endMargin` before its end, unless it's too
+    /// short to play anything from `Metrics.start` to there, when it plays to its end. Nil until how long
+    /// it is is known.
+    private func stopPoint(of engine: any PlaybackEngine) -> Duration? {
+        let duration = engine.duration
+        guard duration > .zero else { return nil }
+        let stop = duration - Metrics.endMargin
+        return stop > Metrics.start ? stop : duration
     }
 
     /// The trailer in `card` couldn't play: it ends, and where it plays from is asked again next time, as
@@ -259,8 +280,13 @@ public final class TrailerPreviews {
 
 extension TrailerPreviews {
     enum Metrics {
-        /// Where a trailer starts, from its beginning. The owner's call.
-        static let start = Duration.seconds(5)
+        /// Where a trailer starts, from its beginning: 10 s in, from 5, the owner's call ("Make trailers
+        /// start 10 seconds after they begin instead of 5").
+        static let start = Duration.seconds(10)
+        /// How long before its end a trailer stops, the owner's call ("end at least 10 seconds before
+        /// their end"), where most trailers have their credits and dates. One too short to play anything
+        /// from `start` to there plays to its end.
+        static let endMargin = Duration.seconds(10)
         /// How a trailer's picture comes in over the art once it plays, and goes back to it at its end.
         /// Mine.
         static let fadeIn = Animation.easeInOut(duration: 0.5)

@@ -2,8 +2,10 @@ import PortfolioShared
 import PortfolioSharedUI
 import SwiftUI
 
-/// What an item is about, as tiles: its title, genres and overview, which opens whole with its tagline
-/// in a popover, then its scores, the community's and critics'.
+/// What an item is about, as tiles of glass (the owner's ask: "the platters and special areas inside the
+/// detail view should also get the glass treatment"; they were a faint gray): its title, genres and
+/// overview, which opens whole with its tagline in a popover, then its scores, the community's and
+/// critics'.
 struct MediaDetailAboutView: View {
     let page: MediaDetailViewModel
 
@@ -26,7 +28,7 @@ struct MediaDetailAboutView: View {
                         }
                         .padding(Metrics.padding)
                         .frame(width: Metrics.ratingWidth, height: Metrics.height, alignment: .topLeading)
-                        .background(.fill.tertiary, in: .rect(cornerRadius: Metrics.cornerRadius, style: .continuous))
+                        .glassEffect(.regular, in: .rect(cornerRadius: Metrics.cornerRadius, style: .continuous))
                         .accessibilityElement(children: .combine)
                     }
                 }
@@ -59,7 +61,7 @@ struct MediaDetailAboutView: View {
             }
             .padding(Metrics.padding)
             .frame(width: Metrics.overviewWidth, height: Metrics.height, alignment: .topLeading)
-            .background(.fill.tertiary, in: .rect(cornerRadius: Metrics.cornerRadius, style: .continuous))
+            .glassEffect(.regular.interactive(), in: .rect(cornerRadius: Metrics.cornerRadius, style: .continuous))
             .contentShape(.rect(cornerRadius: Metrics.cornerRadius, style: .continuous))
             .pointerLift(in: .rect(cornerRadius: Metrics.cornerRadius, style: .continuous), scale: Metrics.liftScale)
         }

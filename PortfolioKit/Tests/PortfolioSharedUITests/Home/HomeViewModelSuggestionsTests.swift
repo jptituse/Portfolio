@@ -158,6 +158,7 @@ struct HomeViewModelSuggestionsTests {
         let (_, home) = try await home(jellyfin: jellyfin, seerr: server)
 
         await home.load()
+        await home.goDownToTheLastRow()
 
         // Dune is on the server already, so Seerr's is left out.
         let watched = try #require(row("Because You Watched Arrival", in: home))
@@ -173,6 +174,7 @@ struct HomeViewModelSuggestionsTests {
         let (_, home) = try await home(jellyfin: jellyfin, seerr: server)
 
         await home.load()
+        await home.goDownToTheLastRow()
 
         // Arrival and Prisoners are on the server, so Seerr's are left out; the rest, most popular first.
         let directorsRow = try #require(row("Directed by Denis Villeneuve", in: home))
@@ -203,6 +205,7 @@ struct HomeViewModelSuggestionsTests {
         let (_, home) = try await home(jellyfin: jellyfin, seerr: server)
 
         await home.load()
+        await home.goDownToTheLastRow()
 
         #expect(row("Because You Watched Arrival", in: home)?.items.map(\.name) == likeArrival + ["Sicario"])
         #expect(row("Directed by Denis Villeneuve", in: home)?.items.map(\.name) == directed + ["Enemy"])
@@ -215,6 +218,7 @@ struct HomeViewModelSuggestionsTests {
         let (_, home) = try await home(jellyfin: jellyfin, seerr: server)
 
         await home.load()
+        await home.goDownToTheLastRow()
 
         // 16 of the server's and 14 of Seerr's: nine of the server's, then six of Seerr's.
         let watched = try #require(row("Because You Watched Arrival", in: home))
@@ -229,6 +233,7 @@ struct HomeViewModelSuggestionsTests {
         let (_, home) = try await home(jellyfin: jellyfin, seerr: server)
 
         await home.load()
+        await home.goDownToTheLastRow()
 
         // The server's four, then eleven of Seerr's.
         let watched = try #require(row("Because You Watched Arrival", in: home))
@@ -346,6 +351,12 @@ struct HomeViewModelSuggestionsTests {
         #expect(row("Because You Liked Heat", in: home)?.items.map(\.name) == likeHeat)
         #expect(row("Directed by Denis Villeneuve", in: home)?.items.map(\.name) == directed)
         #expect(row("Starring Amy Adams", in: home) == nil)
+        // Latest Movies, which has every movie there, waits for rows sharing none, and comes in as focus
+        // goes down.
+        for _ in 0..<4 {
+            guard let last = home.groups.last else { break }
+            await home.focusEntered(row: last.id)
+        }
         #expect(row("Latest Movies", in: home) != nil)
     }
 
@@ -358,6 +369,7 @@ struct HomeViewModelSuggestionsTests {
 
         server.responseDelay = .zero
         await home.load()
+        await home.goDownToTheLastRow()
 
         #expect(row("Because You Watched Arrival", in: home)?.items.map(\.name) == likeArrival + ["Contact", "Interstellar", "Sicario"])
     }
@@ -421,6 +433,7 @@ struct HomeViewModelSuggestionsTests {
         server.expireAllSessions()
 
         await home.load()
+        await home.goDownToTheLastRow()
 
         #expect(server.activeSessions.count == 1)
         #expect(row("Because You Watched Arrival", in: home)?.items.count == 9)
@@ -469,6 +482,7 @@ struct HomeViewModelSuggestionsTests {
 
         profile.preferences?.hidesAdultContent = false
         await home.load()
+        await home.goDownToTheLastRow()
 
         #expect(row("Because You Watched Arrival", in: home)?.items.map(\.name).suffix(3) == ["Contact", "Interstellar", "Sicario"])
         #expect(row("Directed by Denis Villeneuve", in: home)?.items.map(\.name) == directed + ["Incendies", "Enemy"])

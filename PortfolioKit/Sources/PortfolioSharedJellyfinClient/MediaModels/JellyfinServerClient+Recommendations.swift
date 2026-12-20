@@ -96,14 +96,38 @@ extension JellyfinServerClient {
         try await bestRated(.series, in: genre, for: session, limit: limit)
     }
 
+    /// Movies the user hasn't watched that `personID` is credited on as `kind`, directing (`.director`) or
+    /// acting (anything else), the best rated first, up to `limit`, as cards show them. For Home's rows of
+    /// the people the profile watches most. The server is asked for the person's credits of that type
+    /// (`PersonTypes`, as Jellyfin's API describes it; unchecked against a server).
+    ///
+    /// - Throws: as `movieRecommendations(for:categoryLimit:itemLimit:)`.
+    public func unwatchedMovies(crediting personID: String, as kind: Credit.Kind, for session: UserSession, limit: Int) async throws -> [MediaItem] {
+        try await bestRated(.movie, for: session, limit: limit) { parameters in
+            parameters.personIDs = [personID]
+            parameters.personTypes = [kind == .director ? "Director" : "Actor"]
+        }
+    }
+
     /// The items of `kind` the user hasn't watched in `genre`, the best rated first, as cards show them.
     private func bestRated(_ kind: BaseItemKind, in genre: Genre, for session: UserSession, limit: Int) async throws -> [MediaItem] {
+        try await bestRated(kind, for: session, limit: limit) { $0.genreIDs = [genre.id] }
+    }
+
+    /// The best-rated items of `kind` the user hasn't watched, up to `limit`, as cards show them, of
+    /// those `filter` asks for.
+    private func bestRated(
+        _ kind: BaseItemKind,
+        for session: UserSession,
+        limit: Int,
+        filter: (inout Paths.GetItemsParameters) -> Void
+    ) async throws -> [MediaItem] {
         var parameters = Paths.GetItemsParameters()
         parameters.userID = session.user.id
         parameters.includeItemTypes = [kind]
         parameters.isRecursive = true
         parameters.isPlayed = false
-        parameters.genreIDs = [genre.id]
+        filter(&parameters)
         parameters.sortBy = [.communityRating, .sortName]
         parameters.sortOrder = [.descending, .ascending]
         parameters.limit = limit

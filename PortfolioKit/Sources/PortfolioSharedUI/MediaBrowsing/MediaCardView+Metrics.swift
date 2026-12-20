@@ -67,9 +67,18 @@ extension MediaCardView {
         public static let compactLogoSize = CGSize(width: 180, height: 60)
         public static let progressSpacing: CGFloat = 10
         public static let progressScrimOpacity = 0.6
-        /// The most the logo takes up in the details of a platter or full screen, its largest. Logos are
-        /// fetched at this size and drawn smaller on wide posters.
-        public static let detailsLogoSize = CGSize(width: 520, height: 160)
+        /// The logo in the details of Home's banner, a platter or full screen, as much of the screen
+        /// whatever its shape (`LogoFit`), but no wider than the details (`MediaDetailInfoView.Metrics.width`):
+        /// one wider than about 4.4 times its height is as wide as the details, and covers less.
+        public static let detailsLogoFit: LogoFit = {
+            var fit = LogoFit.details(on: LogoFit.tvScreen)
+            let width = MediaDetailInfoView.Metrics.width
+            fit.widest = min(fit.widest, width * width / fit.area)
+            return fit
+        }()
+        /// The most the logo takes up in the details, its largest: 620 by 241 (from a box of 520 by 160).
+        /// Logos are fetched at this size and drawn smaller on wide posters.
+        public static var detailsLogoSize: CGSize { detailsLogoFit.maxSize }
         public static let logoPadding: CGFloat = 20
         static let logoShadowOpacity = 0.5
         static let logoShadowRadius: CGFloat = 6

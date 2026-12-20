@@ -3,8 +3,9 @@ import SwiftUI
 
 /// One of Settings' menus as a grouped list, as the system's settings lists are: headed by its icon and
 /// what it's for, then its rows under their headers, each with its icon and description where it has
-/// them, and who it credits, if anyone, at its end. Seerr's, while none is connected, and the page of its
-/// address are a form to type it in (`SeerrAddressForm`).
+/// them, and who it credits, if anyone, at its end. Seerr's, while none is connected and the server reaches
+/// none for them (`showsSeerrMenu`), and the page of its address are a form to type it in
+/// (`SeerrAddressForm`).
 struct SettingsMenuView: View {
     let viewModel: SettingsViewModel
     let id: SettingsMenu.ID
@@ -14,7 +15,7 @@ struct SettingsMenuView: View {
         let menu = viewModel.menu(id)
         Group {
             switch id {
-            case .seerr where !viewModel.isSeerrConnected:
+            case .seerr where !viewModel.showsSeerrMenu:
                 SeerrAddressForm(viewModel: viewModel, header: viewModel.header(of: menu))
             case .seerrAddress:
                 SeerrAddressForm(viewModel: viewModel, header: nil)

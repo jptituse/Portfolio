@@ -20,11 +20,17 @@ struct DetailPageModifier: ViewModifier {
     @State private var showsTitle = false
     /// The largest the page has been, which the sections' artwork is fetched for.
     @State private var measuredSize: CGSize = .zero
+    /// The page's space, held through a bar coming and going, which its top's art is sized from.
+    @State private var space = PageSpace()
     @Environment(\.displayScale) private var displayScale
 
     func body(content: Content) -> some View {
         content
+            .environment(\.pageSpace, space.size == .zero ? nil : space)
             .ignoresSafeArea(edges: extendsUnderToolbar ? .top : [])
+            .onGeometryChange(for: PageSpace.self) { PageSpace(size: $0.size, insets: $0.safeAreaInsets) } action: {
+                space = space.updated(to: $0)
+            }
             .clearToolbarOverArt(isEnabled: extendsUnderToolbar)
             .onScrollGeometryChange(for: Bool.self) { geometry in
                 geometry.contentOffset.y + geometry.contentInsets.top > geometry.containerSize.height * Metrics.titleShare
@@ -33,6 +39,7 @@ struct DetailPageModifier: ViewModifier {
             }
             .navigationTitle(title)
             .toolbarTitleDisplayMode(.inline)
+            .hidesToolbarTitleOnMac()
             #if os(iOS)
             .toolbar {
                 ToolbarItem(placement: .principal) {
