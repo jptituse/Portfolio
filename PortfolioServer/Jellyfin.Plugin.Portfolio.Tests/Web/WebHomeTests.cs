@@ -149,7 +149,29 @@ public class WebHomeTests
             "<html><head><title>Jellyfin</title><script plugin=\"Portfolio\" defer=\"defer\" src=\"/jellyfin/Portfolio/Web/HomeRows.js?v=1.2.3.4\"></script></head><body></body></html>",
             page);
         Assert.Equal(page, WebHome.WithScript(page, "/jellyfin", "1.2.3.4"));
-        Assert.EndsWith("src=\"/Portfolio/Web/HomeRows.js?v=1\"></script>", WebHome.WithScript("<body></body>", string.Empty, "1"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void LeavesAFileWithoutAHeadAsItIs()
+    {
+        // The web client's chunk for an item's page, drawn from its own index.html: the script added to its end broke it.
+        const string chunk = "\"use strict\";(self.webpackChunk=self.webpackChunk||[]).push([[1234],{5678:e=>{e.exports='<div id=\"itemDetailPage\"></div>'}}]);";
+
+        Assert.Equal(chunk, WebHome.WithScript(chunk, string.Empty, "1"));
+        Assert.Equal("<body></body>", WebHome.WithScript("<body></body>", string.Empty, "1"));
+    }
+
+    [Theory]
+    [InlineData("index.html", true)]
+    [InlineData("itemDetails-index-html.6f0c2b1e9a3d4c5b8e7f.chunk.js", false)]
+    [InlineData("playback-video-index-html.0a1b2c3d4e5f60718293.chunk.js", false)]
+    [InlineData("index.html.map", false)]
+    [InlineData("components/index.html", false)]
+    [InlineData("index_html", false)]
+    public void TellsFileTransformationOfThePageAlone(string path, bool isPage)
+    {
+        // As File Transformation searches each path under /web/, without its leading slash, for a pattern.
+        Assert.Equal(isPage, System.Text.RegularExpressions.Regex.IsMatch(path, WebHome.PagePattern));
     }
 
     [Fact]

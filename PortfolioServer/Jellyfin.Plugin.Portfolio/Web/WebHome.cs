@@ -94,6 +94,16 @@ internal static class WebHome
     /// <summary>The path Portfolio's script is served at, under the server's own.</summary>
     internal const string ScriptPath = "Portfolio/Web/HomeRows.js";
 
+    /// <summary>
+    /// The web client's page, as File Transformation is told which file to put the script in: the regex it searches
+    /// each path under <c>/web/</c> for (without its leading slash, <c>index.html</c> for <c>/web/</c> itself), unanchored
+    /// unless the pattern is, read from its <c>WebFileTransformationService</c> and <c>FileTransformationMiddleware</c>.
+    /// Anchored, so it's the page alone: <c>index.html</c> as it was also matched the web client's chunks drawn from its
+    /// own <c>index.html</c>, such as an item's page's (<c>itemDetails-index-html.….chunk.js</c>), and the script went
+    /// on the end of their JavaScript, so those pages didn't load.
+    /// </summary>
+    internal const string PagePattern = @"^index\.html$";
+
     /// <summary>How long the list of sections waits for the rows' titles, mine: past it, the rows show untitled.</summary>
     internal static readonly TimeSpan TitlesWait = TimeSpan.FromSeconds(10);
 
@@ -231,7 +241,7 @@ internal static class WebHome
     }
 
     /// <summary>The web client's page with Portfolio's script in it, once, before the end of its head, deferred as the
-    /// web client's own scripts are, so it's running before Home is drawn.</summary>
+    /// web client's own scripts are, so it's running before Home is drawn. A file without a head comes back as it was.</summary>
     /// <param name="page">The page, <c>index.html</c>.</param>
     /// <param name="basePath">The server's own path, such as <c>/jellyfin</c>, else empty.</param>
     /// <param name="version">The plugin's version, so a browser takes a new script with a new plugin.</param>
@@ -243,9 +253,15 @@ internal static class WebHome
             return page;
         }
 
-        var script = $"<script plugin=\"Portfolio\" defer=\"defer\" src=\"{basePath}/{ScriptPath}?v={Uri.EscapeDataString(version)}\"></script>";
+        // A file without a head isn't the page, and is left as it is: added to the end of one, the script broke it.
         var head = page.LastIndexOf("</head>", StringComparison.OrdinalIgnoreCase);
-        return head >= 0 ? page.Insert(head, script) : page + script;
+        if (head < 0)
+        {
+            return page;
+        }
+
+        var script = $"<script plugin=\"Portfolio\" defer=\"defer\" src=\"{basePath}/{ScriptPath}?v={Uri.EscapeDataString(version)}\"></script>";
+        return page.Insert(head, script);
     }
 
     /// <summary>The server's own path as its network settings have it (<c>BaseUrl</c>), such as <c>/jellyfin</c>, else

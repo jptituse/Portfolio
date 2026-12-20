@@ -50,7 +50,7 @@ internal static class HomeScreenSections
     internal static string ScriptPayload() => new JsonObject
     {
         ["id"] = "8d6f2a35-6b8e-4d0f-9a43-1c0b8f6e2d71",
-        ["fileNamePattern"] = "index.html",
+        ["fileNamePattern"] = WebHome.PagePattern,
         ["callbackAssembly"] = typeof(WebHomeScript).Assembly.FullName,
         ["callbackClass"] = typeof(WebHomeScript).FullName,
         ["callbackMethod"] = nameof(WebHomeScript.IndexHtml),
