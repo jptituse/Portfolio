@@ -52,7 +52,7 @@ public sealed class HomeScreenSectionsTests : IDisposable
         Bridge.Transform(Stand_ins, Bridge.ScriptPayload());
 
         var payload = JsonNode.Parse(Assert.Single(FileTransformation.PluginInterface.Registered))!;
-        Assert.Equal("index.html", (string?)payload["fileNamePattern"]);
+        Assert.Equal(@"^index\.html$", (string?)payload["fileNamePattern"]);
         Assert.True(Guid.TryParse((string?)payload["id"], out _));
         var type = Type.GetType($"{(string?)payload["callbackClass"]}, {(string?)payload["callbackAssembly"]}");
         Assert.Equal(typeof(WebHomeScript), type);
