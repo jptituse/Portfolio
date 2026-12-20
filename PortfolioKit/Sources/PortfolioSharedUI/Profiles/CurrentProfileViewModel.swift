@@ -47,6 +47,9 @@ public final class CurrentProfileViewModel {
     /// beyond it, which Seerr suggested, from YouTube through the server's Portfolio plugin. The main UI
     /// gives it the engine to play them in, and holds it while the player is up or the app is away.
     public let trailers: TrailerPreviews
+    /// Finding subtitles for what's on the server, from the player and an item's page, or reporting
+    /// them through Seerr for someone the server doesn't let find them (#75).
+    public let subtitles: SubtitleFinding
 
     init(
         client: JellyfinServerClient,
@@ -64,6 +67,7 @@ public final class CurrentProfileViewModel {
         }
         self.preferences = preferences
         movieRequests = MovieRequests(accounts: seerr, client: client, sessionManager: sessionManager, preferences: preferences)
+        subtitles = SubtitleFinding(client: client, sessionManager: sessionManager, movieRequests: movieRequests, preferences: preferences)
         let trailerSources = TrailerSources(client: client, sessionManager: sessionManager, movieRequests: movieRequests)
         trailers = TrailerPreviews(
             findSource: { try await trailerSources.source(for: $0) },
@@ -606,7 +610,8 @@ public final class CurrentProfileViewModel {
                 guard let session else { return [] }
                 return (try? await client.segments(of: item, session: session)) ?? []
             },
-            upNext: item.kind == .episode ? upNext(after: item, autoplays: autoplays, session: session) : nil
+            upNext: item.kind == .episode ? upNext(after: item, autoplays: autoplays, session: session) : nil,
+            subtitleSearch: subtitles.makeSearch(for: item)
         )
     }
 

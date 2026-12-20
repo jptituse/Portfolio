@@ -6,8 +6,9 @@ import SwiftUI
 /// chosen in it under its name. It's the player's Subtitles, Audio and More buttons' menus, and the menu
 /// bar's Playback menu's Subtitles and Audio (`PlaybackCommands`).
 ///
-/// Choosing goes through the player (`PlayerViewModel.choose(_:)`), which makes a choice or flips a
-/// toggle. Submenus open as the system's do, so the player never hears of them opening.
+/// Choosing goes through the player (`PlayerViewModel.chooseFromSystemMenu(_:)`), which makes a choice
+/// or flips a toggle, or opens Find Subtitles' sheet. Submenus open as the system's do, so the player
+/// never hears of them opening.
 struct PlayerMenuContentView: View {
     let menu: PlayerMenu
     /// Whether it's a submenu, whose name its button says already: a header naming it again is left out.
@@ -34,6 +35,13 @@ struct PlayerMenuContentView: View {
         case .choice, .toggle:
             // Checked as the system's menus check a choice made or a setting on.
             Toggle(isOn: Binding(get: { item.isChecked }, set: { _ in choose(item) })) {
+                label(of: item)
+            }
+        case .submenu where item.isSearch:
+            // Opens its sheet.
+            Button {
+                choose(item)
+            } label: {
                 label(of: item)
             }
         case .submenu(let submenu):

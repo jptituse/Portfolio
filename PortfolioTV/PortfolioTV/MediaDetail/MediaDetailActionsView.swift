@@ -3,8 +3,9 @@ import PortfolioSharedUI
 import SwiftUI
 
 /// A card's actions, under its details: Play, or Resume where the user left off (`PlayLabelView`), then
-/// Information, Add to My Watchlist, Mark as Watched or Unwatched, the profile's own rating, and, while
-/// there's somewhere to resume from, Start from the Beginning. Information opens the item's page below the card (`detailPages`)
+/// Information, Add to My Watchlist, Mark as Watched or Unwatched, the profile's own rating, while
+/// there's somewhere to resume from, Start from the Beginning, and where the profile may, Find Subtitles
+/// or Report Subtitles (#75), whose panel grows out of it as Request's choices do. Information opens the item's page below the card (`detailPages`)
 /// scrolled all the way down to its facts, and Down opens it on its first row, unless the page is what
 /// draws them, which then scrolls to its facts itself (`onInformation`). Once the card is full screen and
 /// settled, they build its page ahead, hidden, so it only has to be revealed. Each knows which
@@ -60,12 +61,20 @@ struct MediaDetailActionsView<Focus: Hashable, Trailing: View>: View {
     /// Where the star is among the actions, and how tall they are, to open the panel over it.
     @State private var starFrame: CGRect = .zero
     @State private var height: CGFloat = 0
+    /// Finding the item's subtitles, made as the actions come into use, once the profile may (#75).
+    @State private var subtitleSearch: SubtitleSearchViewModel?
+    /// Its panel showing: open, or once it's closed, until it has shrunk back into its button.
+    @State private var shownSubtitles: SubtitleSearchViewModel?
+    @State private var isFindingSubtitles = false
+    /// Where its button is among the actions, to open the panel above it.
+    @State private var subtitlesFrame: CGRect = .zero
 
     @Environment(\.preparePlayback) private var preparePlayback
     @Environment(\.prepareDetails) private var prepareDetails
     @Environment(\.detailPages) private var detailPages
     @Environment(\.profilePreferences) private var profilePreferences
     @Environment(\.markWatched) private var markWatched
+    @Environment(\.subtitleFinding) private var subtitleFinding
 
     var body: some View {
         let showsActions = banner?.showsActions ?? true
@@ -74,12 +83,12 @@ struct MediaDetailActionsView<Focus: Hashable, Trailing: View>: View {
                 Button { onPlay?(card.playStart) } label: {
                     PlayLabelView(card: card)
                 }
-                .disabled(onPlay == nil || isRating)
+                .disabled(onPlay == nil || isInPanel)
                 .focused(focus, equals: focusValue, isFirst: onPlay != nil)
                 .focused($focusedAction, equals: .play)
                 Button("Information", systemImage: "info.circle", action: information)
                     .labelStyle(.iconOnly)
-                    .disabled(isRating)
+                    .disabled(isInPanel)
                     .focused(focus, equals: banner?.informationFocus ?? focusValue, isFirst: banner != nil || onPlay == nil)
                     .focused($focusedAction, equals: .information)
             }
@@ -103,7 +112,7 @@ struct MediaDetailActionsView<Focus: Hashable, Trailing: View>: View {
                         }
                         .labelStyle(.iconOnly)
                         .contentTransition(.symbolEffect(.replace))
-                        .disabled(isRating)
+                        .disabled(isInPanel)
                         .focused($focusedAction, equals: .watched)
                         .accessibilityIdentifier("detail.watched")
                     }
@@ -114,8 +123,17 @@ struct MediaDetailActionsView<Focus: Hashable, Trailing: View>: View {
                     if card.canResume {
                         Button("Start from the Beginning", systemImage: "arrow.counterclockwise") { onPlay?(.beginning) }
                             .labelStyle(.iconOnly)
-                            .disabled(onPlay == nil || isRating)
+                            .disabled(onPlay == nil || isInPanel)
                             .focused($focusedAction, equals: .startFromBeginning)
+                    }
+                    if let subtitleSearch, let title = subtitleSearch.title {
+                        Button(title, systemImage: "captions.bubble", action: openSubtitles)
+                            .labelStyle(.iconOnly)
+                            // Once focus has moved into its panel, so focus stays there.
+                            .disabled(isRating || isFindingSubtitles && focusedAction != .subtitles)
+                            .focused($focusedAction, equals: .subtitles)
+                            .accessibilityIdentifier("detail.subtitles")
+                            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.space)) } action: { subtitlesFrame = $0 }
                     }
                 }
                 // Under the banner's › until they show, as faint as still keeps focus while they come
@@ -140,6 +158,16 @@ struct MediaDetailActionsView<Focus: Hashable, Trailing: View>: View {
                     .offset(x: starFrame.midX - Menu.width / 2)
             }
         }
+        .overlay(alignment: .bottomLeading) {
+            if let shown = shownSubtitles {
+                SubtitleSearchPanelView(search: shown, isClosing: !isFindingSubtitles || shown !== subtitleSearch) {
+                    if shownSubtitles === shown { shownSubtitles = nil }
+                }
+                // Its bottom above its button, its leading edge on the button's.
+                .padding(.bottom, height - subtitlesFrame.minY + SubtitleSearchPanelView.Metrics.buttonSpacing)
+                .offset(x: subtitlesFrame.minX)
+            }
+        }
         .coordinateSpace(.named(Self.space))
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
         // Inactive, one element that ignores its buttons, hidden: hiding the buttons alone left them
@@ -152,6 +180,13 @@ struct MediaDetailActionsView<Focus: Hashable, Trailing: View>: View {
         }
         .onChange(of: preparesDetails ?? isActive, initial: true) { _, prepares in
             if prepares { prepareDetails(card) }
+        }
+        // Offered once the profile may, which is asked once and kept.
+        .task(id: isActive) {
+            guard isActive, banner == nil, subtitleSearch == nil, let search = subtitleFinding?.makeSearch(for: card.item) else { return }
+            await search.prepare()
+            guard !Task.isCancelled, search.isOffered else { return }
+            subtitleSearch = search
         }
         // Built once the card has stopped growing, so building it doesn't hold up the motion. Only a card
         // builds its page: the page's own actions, at its top, leave it be.
@@ -168,7 +203,10 @@ struct MediaDetailActionsView<Focus: Hashable, Trailing: View>: View {
         .onChange(of: focusedAction) { _, action in onFocusChange?(action) }
         // Put away with its card.
         .onChange(of: isActive) { _, active in
-            if !active { isRating = false; showsRating = false; ratingHoldsFocus = false }
+            if !active {
+                isRating = false; showsRating = false; ratingHoldsFocus = false
+                isFindingSubtitles = false; shownSubtitles = nil
+            }
         }
         .modifier(InitialFocus(focusedAction: $focusedAction, action: initialFocus))
         // Down from a full-screen card goes on to its page, as in the TV app. Always there, as the
@@ -182,7 +220,13 @@ struct MediaDetailActionsView<Focus: Hashable, Trailing: View>: View {
     /// Whether Down opens the item's page: while they're in use on a card, or once Home's banner is its
     /// item's detail view, not on the page that draws them at its top.
     private var opensPage: Bool {
-        isActive && !isRating && onInformation == nil && banner?.onInfo == nil
+        isActive && !isInPanel && onInformation == nil && banner?.onInfo == nil
+    }
+
+    /// Whether a panel is open over them, the rating's or the subtitles': the other actions are disabled
+    /// meanwhile, so focus stays in it.
+    private var isInPanel: Bool {
+        isRating || isFindingSubtitles
     }
 
     /// Information: on Home's banner, until it's the item's detail view, makes it so; otherwise it opens
@@ -220,6 +264,7 @@ struct MediaDetailActionsView<Focus: Hashable, Trailing: View>: View {
         case .watched: markWatched.isAvailable && card.canMarkWatched
         case .rating: profilePreferences != nil
         case .startFromBeginning: onPlay != nil && card.canResume
+        case .subtitles: subtitleSearch?.isOffered == true
         // Only a movie beyond the server has it (`MovieRequestActionsView`), and only a request in
         // Requests these (`MediaRequestReviewActionsView`).
         case .request, .approve, .decline: false
@@ -234,8 +279,8 @@ struct MediaDetailActionsView<Focus: Hashable, Trailing: View>: View {
             Label("Rate", systemImage: stars == nil ? "star" : "star.fill")
                 .labelStyle(.iconOnly)
         }
-        // Once focus is in its panel, so focus stays there.
-        .disabled(ratingHoldsFocus)
+        // Once focus is in its panel, or the subtitles', so focus stays there.
+        .disabled(ratingHoldsFocus || isFindingSubtitles)
         .accessibilityValue(stars.map { "\($0.formatted()) stars" } ?? "Not rated")
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.space)) } action: { starFrame = $0 }
     }
@@ -269,6 +314,22 @@ struct MediaDetailActionsView<Focus: Hashable, Trailing: View>: View {
                 isRating = false
             }
         }
+    }
+
+    /// Grows the subtitles' panel out of its button, on its languages.
+    private func openSubtitles() {
+        guard let subtitleSearch else { return }
+        subtitleSearch.onClose = closeSubtitles
+        subtitleSearch.openPanel()
+        isFindingSubtitles = true
+        shownSubtitles = subtitleSearch
+    }
+
+    /// Gives focus back to the button as the panel starts shrinking back into it, as the rating's star
+    /// takes it back: the panel can't keep it once it's closing.
+    private func closeSubtitles() {
+        isFindingSubtitles = false
+        Task { focusedAction = .subtitles }
     }
 
     private typealias Menu = PlayerMenuView.Metrics
@@ -318,6 +379,8 @@ enum MediaDetailAction: Hashable {
     case watched
     case rating
     case startFromBeginning
+    /// Find Subtitles, or Report Subtitles, where the profile may (#75).
+    case subtitles
     /// Request, in Play's place, on the full-screen card and page of a movie beyond the server
     /// (`MovieRequestActionsView`).
     case request

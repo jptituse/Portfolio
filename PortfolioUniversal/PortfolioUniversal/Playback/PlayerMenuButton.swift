@@ -52,6 +52,9 @@ struct PlayerMenuButton: UIViewRepresentable {
 
     private static func element(for item: PlayerMenu.Item, choose: @escaping (PlayerMenu.Item) -> Void) -> UIMenuElement {
         switch item.kind {
+        case .submenu where item.isSearch:
+            // Opens its sheet.
+            UIAction(title: item.title, subtitle: item.detail, attributes: item.isEnabled ? [] : .disabled) { _ in choose(item) }
         case .submenu(let submenu):
             UIMenu(title: item.title, subtitle: item.detail, children: menu(submenu, isSubmenu: true, choose: choose).children)
         case .choice, .toggle, .button:

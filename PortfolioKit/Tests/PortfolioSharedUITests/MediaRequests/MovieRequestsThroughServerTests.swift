@@ -82,6 +82,23 @@ struct MovieRequestsThroughServerTests {
         #expect(seerr.movieRequests.map(\.tmdbID) == [3])
     }
 
+    @Test func reportsSubtitlesThroughTheServerAsTheProfilesOwnSeerrAccount() async throws {
+        seerr.movies[0].mediaStatus = 5
+        seerr.permissions = ["alex": MockSeerrServer.createIssuesPermission]
+        jellyfin.portfolioPlugin = .init(seerr: seerr)
+        let (_, requests) = try await open()
+        await requests.findSeerrThroughServer(waitingAtMost: .seconds(10))
+        let arrival = try await watched()
+
+        #expect(await requests.canReportSubtitles())
+        let target = try #require(try await requests.subtitleReportTarget(for: arrival))
+        try await requests.reportSubtitles(of: target, in: "English")
+
+        #expect(seerr.issues.map(\.issueType) == [3])
+        #expect(seerr.issues.map(\.reportedBy) == ["alex"])
+        #expect(throughServer().contains { $0.httpMethod == "POST" && $0.url?.path == "/Portfolio/Seerr/api/v1/issue" })
+    }
+
     @Test func asksTheServerOnceWhileItsWordStands() async throws {
         jellyfin.portfolioPlugin = .init(seerr: seerr)
         let (_, requests) = try await open()

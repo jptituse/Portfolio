@@ -134,6 +134,17 @@ struct PlayerView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { enteredBackground() }
         }
+        // Find Subtitles, from Subtitles › Language: a sheet, as the system's menus can't fill in as the
+        // server answers. Playback plays on under it.
+        .sheet(isPresented: Binding(get: { player.showsSubtitleSearch }, set: { player.showSubtitleSearch($0) })) {
+            if let search = player.subtitleSearch {
+                FindSubtitlesView(search: search, isOverPlayer: true)
+            }
+        }
+        // And keys once it has gone.
+        .onChange(of: player.showsSubtitleSearch) { _, shows in
+            if !shows { hasKeyFocus = true }
+        }
     }
 
     private var controlsView: some View {

@@ -262,7 +262,7 @@ extension MockSeerrServer {
         json["firstAirDate"] = show.firstAirDate ?? ""
         if hasRecord(show) {
             json["mediaInfo"] = [
-                "id": show.id,
+                "id": Self.recordID(ofShow: show.id),
                 "tmdbId": show.id,
                 "mediaType": "tv",
                 "status": show.mediaStatus ?? 1,
@@ -277,7 +277,7 @@ extension MockSeerrServer {
     func showMediaInfoJSON(_ show: Show, requests: [MovieRequest]? = nil) -> [String: Any] {
         let numbers = Set(show.seasonStatuses.keys).union(show.seasonStatuses4k.keys).sorted()
         var json: [String: Any] = [
-            "id": show.id,
+            "id": Self.recordID(ofShow: show.id),
             "tmdbId": show.id,
             "mediaType": "tv",
             "status": show.mediaStatus ?? 1,

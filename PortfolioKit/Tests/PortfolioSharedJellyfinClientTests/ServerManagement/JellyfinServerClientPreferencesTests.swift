@@ -20,9 +20,9 @@ struct JellyfinServerClientPreferencesTests {
         let languages = try await client.languages(for: session)
 
         #expect(languages == [
-            Language(code: "eng", name: "English"),
-            Language(code: "fre", name: "French"),
-            Language(code: "spa", name: "Spanish"),
+            Language(code: "eng", name: "English", twoLetterCode: "en"),
+            Language(code: "fre", name: "French", twoLetterCode: "fr"),
+            Language(code: "spa", name: "Spanish", twoLetterCode: "es"),
         ])
     }
 
