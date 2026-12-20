@@ -3,8 +3,8 @@ using Jellyfin.Plugin.Portfolio.Home;
 namespace Jellyfin.Plugin.Portfolio.Tests.Home;
 
 /// <summary>How well each of Home's rows suits the profile (<see cref="HomeRowRanking"/>): by its titles' genres, how
-/// full it is, and for a collection, how recently it was added. The app's own cases (<c>HomeRowRankingTests</c>), every
-/// one, so the two rank alike.</summary>
+/// full it is, and for a collection, how recently it was added: the app's own cases (<c>HomeRowRankingTests</c>), from
+/// before Home's ranking moved to the server, and the server's since.</summary>
 public sealed class HomeRowRankingTests
 {
     private static readonly DateTimeOffset Now = DateTimeOffset.FromUnixTimeSeconds(1_780_000_000);
@@ -89,6 +89,21 @@ public sealed class HomeRowRankingTests
         // Full at 15.
         Assert.Equal(many, more);
         Assert.Equal(HomeRowRanking.EmptyRowWeight, HomeRowRanking.SizeWeight(Row([])));
+    }
+
+    [Theory]
+    [InlineData(HomeRowKind.TopMovies)]
+    [InlineData(HomeRowKind.TopShows)]
+    public void CountsATop10AsFull(HomeRowKind kind)
+    {
+        var topTen = Row(Movies(10, ["Science Fiction"], isOnServer: false), kind);
+        var toRequest = Row(Movies(15, ["Science Fiction"], isOnServer: false), HomeRowKind.PopularMoviesToRequest);
+
+        Assert.Equal(1, HomeRowRanking.SizeWeight(topTen));
+        Assert.Equal(1, HomeRowRanking.SizeWeight(Row(Movies(4, ["Science Fiction"]), kind)));
+        // Of the same taste, it scores as a full row of Seerr's titles to request, where it scored two thirds of one.
+        Assert.Equal(_ranking.Score(toRequest), _ranking.Score(topTen));
+        Assert.True(_ranking.Score(topTen) > _ranking.Score(Row(Movies(10, ["Science Fiction"], isOnServer: false))));
     }
 
     [Fact]

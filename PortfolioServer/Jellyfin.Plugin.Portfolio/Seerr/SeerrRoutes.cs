@@ -17,7 +17,7 @@ internal static partial class SeerrRoutes
     public static bool IsAllowed(string method, string path) => method.ToUpperInvariant() switch
     {
         "GET" => ReadRoute().IsMatch(path),
-        "POST" => RequestRoute().IsMatch(path) || DecisionRoute().IsMatch(path),
+        "POST" => RequestRoute().IsMatch(path) || DecisionRoute().IsMatch(path) || IssueRoute().IsMatch(path),
         "PUT" => EditRoute().IsMatch(path),
         _ => false,
     };
@@ -36,6 +36,10 @@ internal static partial class SeerrRoutes
     /// <summary>Approving or declining a request.</summary>
     [GeneratedRegex(@"^request/\d+/(approve|decline)$", RegexOptions.CultureInvariant)]
     private static partial Regex DecisionRoute();
+
+    /// <summary>Reporting a title's missing or wrong subtitles, as an issue for whoever runs Seerr.</summary>
+    [GeneratedRegex(@"^issue$", RegexOptions.CultureInvariant)]
+    private static partial Regex IssueRoute();
 
     /// <summary>Changing where a pending request goes before approving it.</summary>
     [GeneratedRegex(@"^request/\d+$", RegexOptions.CultureInvariant)]

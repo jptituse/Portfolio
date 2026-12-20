@@ -5,8 +5,8 @@ namespace Jellyfin.Plugin.Portfolio.Home;
 /// <summary>
 /// How well each of Home's rows after Continue Watching suits the profile, which Home places them by (the owner's
 /// ask: "rank by taste with a heavy lean on new collections", "give a higher weight to rows that have more results,
-/// but all sections should also be ranked by taste"). It follows the app's word for word (<c>HomeRowRanking</c>, in
-/// PortfolioSharedUI's <c>Home/HomeRowRanking.swift</c>), so the two are changed together:
+/// but all sections should also be ranked by taste"). It was the app's (<c>HomeRowRanking</c>, in PortfolioSharedUI)
+/// until Home's ranking moved to the server, and is the server's alone now:
 /// <list type="bullet">
 /// <item><description>A title's taste is how much its two strongest genres count with the profile, each from 0 to 1
 /// (<c>Taste.genreAffinities</c> for a movie, <c>ShowTaste.genreAffinities</c> for a show or an episode, by name,
@@ -18,7 +18,9 @@ namespace Jellyfin.Plugin.Portfolio.Home;
 /// have more weight than seerr movies").</description></item>
 /// <item><description>A row's score is its titles', on average, times how full it is (<see cref="SizeWeight"/>): from
 /// <see cref="EmptyRowWeight"/> toward 1 at <see cref="FullRowCount"/> titles, so a row with more to choose from
-/// counts more.</description></item>
+/// counts more. A Top 10 counts as full however many it has (the owner's ask: "give the top 10 sections a little more
+/// weight … a top 10 row should count as having a lot of items in it"), since 10 is all it can have: it counted as
+/// two thirds full, below a row of Seerr's titles to request of the same taste.</description></item>
 /// </list>
 /// So a row of the server's titles scores at least <see cref="OnServerFloor"/> times a row of one title's
 /// <see cref="SizeWeight"/>, 0.27, above the 0.25 a row of titles beyond it can reach at most, however full and to
@@ -94,11 +96,16 @@ internal sealed class HomeRowRanking
         isOnServer ? OnServerFloor + ((1 - OnServerFloor) * taste) : BeyondServerCeiling * taste;
 
     /// <summary>How much how full <paramref name="row"/> is counts: <see cref="EmptyRowWeight"/> for none, rising evenly
-    /// to 1 at <see cref="FullRowCount"/> titles and staying there.</summary>
+    /// to 1 at <see cref="FullRowCount"/> titles and staying there, and 1 for a Top 10 whatever it has.</summary>
     /// <param name="row">The row.</param>
     /// <returns>How much it counts.</returns>
     internal static double SizeWeight(HomeRow row)
     {
+        if (row.Kind is HomeRowKind.TopMovies or HomeRowKind.TopShows)
+        {
+            return 1;
+        }
+
         var fullness = (double)Math.Min(row.Titles.Count, FullRowCount) / FullRowCount;
         return EmptyRowWeight + ((1 - EmptyRowWeight) * fullness);
     }

@@ -108,11 +108,13 @@ public sealed class HomeRowCollisionsTests
     [InlineData(HomeRowKind.Collection)]
     public void NeverCutsDownASpecialSection(HomeRowKind kind)
     {
-        var home = PlacedRows([[Row("a", ["1", "2", "3"])], [Row("special", ["1", "7", "8"], kind)]], fewestToShow: 1);
+        // A full row to the profile's taste, so it goes first: a Top 10 counts as full.
+        string[] full = [.. Enumerable.Range(1, HomeRowRanking.FullRowCount).Select(number => $"{number}")];
+        var home = PlacedRows([[Row("a", full, genre: "Liked")], [Row("special", ["1", "77", "78"], kind)]], fewestToShow: 1);
 
         // A Top 10's places and a collection's movies are what they are.
         Assert.Equal(["a", "special"], home.Placed.Select(row => row.Id));
-        Assert.Equal(["1", "7", "8"], Titles(home.Placed)["special"]);
+        Assert.Equal(["1", "77", "78"], Titles(home.Placed)["special"]);
     }
 
     [Fact]
@@ -165,7 +167,7 @@ public sealed class HomeRowCollisionsTests
     public void KeepsTheRowsOfAWatchedMovieAndItsDirectorApart()
     {
         // As the owner saw: a movie's recommendations and its director's sharing two movies, and the Top 10 the movie
-        // itself, both suiting the profile best.
+        // itself.
         var home = Placed([
             [Row("top-movies", ["matrix", "dune"], HomeRowKind.TopMovies, genre: "Fine")],
             [Row("because-reloaded", ["matrix", "revolutions", "speed-racer", "dark-city"], genre: "Liked")],
@@ -174,9 +176,9 @@ public sealed class HomeRowCollisionsTests
             [Row("favorites", ["heat"], genre: "Fine")],
         ]);
 
-        // Because You Watched suits them as well as the director's row and loaded first, so it goes first; the
-        // director's row and the Top 10, which share titles with it, wait for two rows that don't.
-        Assert.Equal(["because-reloaded", "latest", "favorites", "directed-by-wachowski", "top-movies"], home.Placed);
+        // The Top 10, which counts as full, suits them best, so it goes first, and the director's row, which shares
+        // nothing with it; Because You Watched, which shares a movie with each, waits for two rows that don't.
+        Assert.Equal(["top-movies", "directed-by-wachowski", "latest", "favorites", "because-reloaded"], home.Placed);
     }
 
     // Ranking
