@@ -4,11 +4,11 @@ import PortfolioSharedJellyfinClient
 import PortfolioSharedPlaybackEngine
 
 /// Where the open profile's trailers play from, for `TrailerPreviews`: movies and shows only.
-/// - A title on the server plays its own local trailer, else its clip, such as Portfolio's plugin makes
-///   where there's no trailer.
-/// - A title beyond it, which Seerr suggested, plays its trailer on YouTube, as Seerr lists it, streamed
-///   through the server by Portfolio's plugin, where the server has it with trailer streams on. Asked to
-///   find one, the server starts getting it ready.
+/// - A title on one of the profile's servers plays its own local trailer, else its clip, such as
+///   Portfolio's plugin makes where there's no trailer, from that server, as the profile's account there.
+/// - A title beyond them, which Seerr suggested, plays its trailer on YouTube, as Seerr lists it, streamed
+///   by Portfolio's plugin through the server the profile's Seerr goes with (its first account's), where
+///   that server has it with trailer streams on. Asked to find one, the server starts getting it ready.
 @MainActor
 final class TrailerSources {
     private let client: JellyfinServerClient
@@ -17,8 +17,8 @@ final class TrailerSources {
     private let preferences: ProfilePreferences?
     /// Whether the profile's server streams trailers, as it last said, and when it was asked.
     private var streams: (session: UserSession, asked: ContinuousClock.Instant, answer: Task<Bool?, Never>)?
-    /// The account's subtitle language on its server, as it said.
-    private var accountLanguage: (session: UserSession, answer: Task<String?, Never>)?
+    /// Each account's subtitle language on its server, as it said.
+    private var accountLanguages: [UserSession: Task<String?, Never>] = [:]
 
     /// How long what the server said of streaming trailers is kept, for an admin who installs Portfolio's
     /// plugin or turns its streams on or off meanwhile: mine.
@@ -35,11 +35,15 @@ final class TrailerSources {
     ///
     /// - Throws: if the server or Seerr can't say, so it's asked again next time.
     func source(for item: MediaItem) async throws -> PlaybackSource? {
-        guard item.kind == .movie || item.kind == .series, let session = sessionManager.state.session else { return nil }
-        let language = await subtitleLanguage(session)
+        guard item.kind == .movie || item.kind == .series, let profile = sessionManager.state.profile else { return nil }
         if item.isOnServer {
+            // From the item's own server: asked of another, it isn't there.
+            guard let session = profile.session(for: item) else { return nil }
+            let language = await subtitleLanguage(session)
             return try await client.previewSource(for: item, session: session, subtitleLanguage: language)
         }
+        let session = profile.session
+        let language = await subtitleLanguage(session)
         guard movieRequests.isAvailable, await streamsTrailers(session) else { return nil }
         guard let video = try await movieRequests.details(of: item).details.youTubeTrailerID,
               try await client.prepareTrailer(video, session: session, subtitleLanguage: language) else { return nil }
@@ -47,15 +51,15 @@ final class TrailerSources {
     }
 
     /// The language trailers' subtitles show in (the owner's call: they always show): Settings' Subtitle
-    /// Language, else the account's on its server, else English, as a player shows subtitles in without
-    /// one.
+    /// Language, else that of the account `session` is, on its server, asked once, else English, as a
+    /// player shows subtitles in without one.
     private func subtitleLanguage(_ session: UserSession) async -> String {
         if let language = preferences?.subtitleLanguage { return language }
-        if let accountLanguage, accountLanguage.session == session {
-            return await accountLanguage.answer.value ?? Self.defaultSubtitleLanguage
+        if let answer = accountLanguages[session] {
+            return await answer.value ?? Self.defaultSubtitleLanguage
         }
         let answer = Task { [client] in try? await client.languagePreferences(for: session).subtitle }
-        accountLanguage = (session, answer)
+        accountLanguages[session] = answer
         return await answer.value ?? Self.defaultSubtitleLanguage
     }
 

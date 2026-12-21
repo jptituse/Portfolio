@@ -322,6 +322,20 @@ struct TrailerPreviewsTests {
         #expect(setup.engine.loads.count == 2)
     }
 
+    @Test func findsWhereTheSameIDOnTwoServersPlaysFromApart() async {
+        // Jellyfin makes an item's ID from its file's path, so two servers reading the same folders
+        // give it the same ID.
+        let setup = Setup(source: source)
+        let home = MediaItem(id: "arrival", name: "Arrival", kind: .movie, serverID: "home")
+        let office = MediaItem(id: "arrival", name: "Arrival", kind: .movie, serverID: "office")
+
+        setup.trailers.prepare(home)
+        setup.trailers.prepare(office)
+        await waitUntil { setup.lookups.count == 2 }
+
+        #expect(setup.lookups == ["arrival", "arrival"])
+    }
+
     @Test func asksAgainWhereALookupFailed() async {
         let setup = Setup(source: source, failing: ["arrival"])
         let card = MediaCardViewModel(item: arrival)

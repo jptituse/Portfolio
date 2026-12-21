@@ -91,6 +91,42 @@ struct TrailerSourcesTests {
         #expect(source?.showingSubtitleTrack?.language == "eng")
     }
 
+    @Test func playsATitleOnAnotherOfTheProfilesServersFromThatServer() async throws {
+        let home = MockJellyfinServer(name: "Home")
+        var account = MockJellyfinServer.Account(name: "alex", password: "hunter2")
+        account.subtitleLanguage = "jpn"
+        let office = MockJellyfinServer(name: "Office", accounts: [account], items: [captionedArrival()])
+        let sources = try await sources(jellyfin: home)
+        // The profile's account on the Office server joins it.
+        let officeInfo = try await client.validateServer(at: office.url)
+        let officeSession = try await client.signIn(to: officeInfo, username: "alex", password: "hunter2")
+        try sessionManager.add(officeSession, joining: try #require(sessionManager.state.profile?.id))
+        let arrival = MediaItem(id: office.items[0].id, name: "Arrival", kind: .movie, serverID: officeInfo.id)
+
+        let source = try await sources.source(for: arrival)
+
+        let url = try #require(source?.url)
+        #expect(url.host() == office.url.host() && url.port == office.url.port)
+        #expect(url.path == "/Videos/\(office.items[0].extras[0].id)/stream")
+        // In that account's language on its server.
+        #expect(source?.showingSubtitleTrack?.language == "jpn")
+        #expect(!home.requests.contains { $0.url?.path.contains("/LocalTrailers") == true })
+    }
+
+    @Test func playsNothingForATitleOnAServerTheProfileHasNoAccountOn() async throws {
+        let home = MockJellyfinServer(name: "Home", items: [captionedArrival()])
+        let office = MockJellyfinServer(name: "Office")
+        let sources = try await sources(jellyfin: home)
+        let officeSession = try await client.signIn(to: try await client.validateServer(at: office.url), username: "alex", password: "hunter2")
+        try sessionManager.add(officeSession, joining: try #require(sessionManager.state.profile?.id))
+        // With one account, whatever doesn't say which server it's from is its; with two, a third's isn't.
+        let elsewhere = MediaItem(id: home.items[0].id, name: "Arrival", kind: .movie, serverID: "another-server")
+
+        #expect(try await sources.source(for: elsewhere) == nil)
+        #expect(!home.requests.contains { $0.url?.path.contains("/LocalTrailers") == true })
+        #expect(!office.requests.contains { $0.url?.path.contains("/LocalTrailers") == true })
+    }
+
     @Test func playsNothingButMoviesAndShows() async throws {
         var episode = MockJellyfinServer.Item(name: "Pilot", type: "Episode")
         episode.extras = [.init(name: "Trailer", extraType: "Trailer")]
