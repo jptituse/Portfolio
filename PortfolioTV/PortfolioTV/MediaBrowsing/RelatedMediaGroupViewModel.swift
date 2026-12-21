@@ -157,6 +157,7 @@ final class RelatedMediaGroupViewModel: Identifiable {
         if isRanked, let index = group.items.firstIndex(where: { $0.id == item.id }) {
             card.rank = index + 1
         }
+        card.hasLargePoster = hasLargePosters
         cards[item.id] = card
         setArtworkSizes(of: card)
         return card

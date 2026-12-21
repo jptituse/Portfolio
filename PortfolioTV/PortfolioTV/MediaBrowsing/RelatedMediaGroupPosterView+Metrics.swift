@@ -1,3 +1,4 @@
+import PortfolioShared
 import SwiftUI
 
 extension RelatedMediaGroupPosterView {
@@ -18,6 +19,8 @@ extension RelatedMediaGroupPosterView {
         /// (`RelatedMediaGroupCarouselView.Metrics.liftScale(for:)`).
         static let titleSpacing: CGFloat = 4
         static let verticalPadding: CGFloat = 32
+        /// A row's strip of posters, which the page scrolls to the screen's middle for a special section.
+        static func postersID(_ row: RelatedMediaGroup.ID) -> String { "browsing.posters.\(row)" }
 
         /// A ranking's posters (today's Top 10s): twice as tall as a row's, and twice as far apart (the
         /// owner's ask: "about 2 times the amount of vertical space normal rows take", with

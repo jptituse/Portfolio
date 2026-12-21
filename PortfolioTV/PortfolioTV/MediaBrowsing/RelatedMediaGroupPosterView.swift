@@ -79,6 +79,14 @@ struct RelatedMediaGroupPosterView: View, Equatable {
                     .offset(x: -viewModel.widenShift)
                 }
                 .scrollClipDisabled()
+                // Its posters' middle, as its padding above and below is the same: what the page scrolls
+                // to the screen's middle for a special section (`BrowsingScrollSpan`).
+                .overlay {
+                    Color.clear
+                        .frame(width: 0, height: 0)
+                        .id(Metrics.postersID(viewModel.group.id))
+                        .accessibilityHidden(true)
+                }
                 // Moving on from a wide poster, the row scrolls where tvOS would with the poster narrow.
                 .scrollTargetBehavior(ScrollBehavior(viewModel: viewModel))
                 .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { _, geometry in

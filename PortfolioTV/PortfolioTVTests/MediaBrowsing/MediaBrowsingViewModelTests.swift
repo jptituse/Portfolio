@@ -1,6 +1,7 @@
 import Foundation
 import PortfolioShared
 import PortfolioSharedUI
+import SwiftUI
 import Testing
 
 @testable import PortfolioTV
@@ -318,6 +319,34 @@ struct MediaBrowsingViewModelTests {
         viewModel.scrolledToTop()
 
         #expect(viewModel.scrollsToFirstRow(from: nil, to: firstRow))
+    }
+
+    @Test func focusComingIntoATop10OrACollectionsRowScrollsItsPostersToTheMiddle() {
+        let ranked = RelatedMediaGroup(id: "ranked", title: "Top 10", items: Array(MediaItem.samples.prefix(3)), style: .ranked)
+        let collection = RelatedMediaGroup(id: "collection", title: "Collection", items: Array(MediaItem.samples.suffix(2)), style: .collection(MediaItem.samples[0]))
+        let viewModel = MediaBrowsingViewModel(groups: [group, ranked, collection, other])
+
+        // Down into each, and up into each from below.
+        #expect(viewModel.specialSectionEntered(from: .poster(group.items[0].id, group: group.id), to: .poster(ranked.items[0].id, group: ranked.id)) == ranked.id)
+        #expect(viewModel.specialSectionEntered(from: .poster(ranked.items[0].id, group: ranked.id), to: .poster(collection.items[0].id, group: collection.id)) == collection.id)
+        #expect(viewModel.specialSectionEntered(from: .poster(other.items[0].id, group: other.id), to: .poster(collection.items[1].id, group: collection.id)) == collection.id)
+        // From outside the rows, such as the header.
+        #expect(viewModel.specialSectionEntered(from: nil, to: .poster(ranked.items[1].id, group: ranked.id)) == ranked.id)
+        // Not along the row, nor into another row.
+        #expect(viewModel.specialSectionEntered(from: .poster(ranked.items[0].id, group: ranked.id), to: .poster(ranked.items[1].id, group: ranked.id)) == nil)
+        #expect(viewModel.specialSectionEntered(from: .poster(collection.items[0].id, group: collection.id), to: .poster(other.items[0].id, group: other.id)) == nil)
+    }
+
+    @Test func aViewOfNoHeightGoesToTheScreensMiddleByTheScrollViewsFrame() {
+        // Home's at 1080p, measured in the simulator: inside the safe area and under the sidebar's pill.
+        let home = BrowsingScrollSpan(frame: CGRect(x: 80, y: 120, width: 1760, height: 900), screenHeight: 1080)
+        #expect(abs(home.screenMiddle.y - 420.0 / 900) < 0.0001)
+        // A frame the screen's own size, centered.
+        #expect(BrowsingScrollSpan(frame: CGRect(x: 0, y: 0, width: 1920, height: 1080), screenHeight: 1080).screenMiddle.y == 0.5)
+        // Until both are known, its middle.
+        #expect(BrowsingScrollSpan().screenMiddle == .center)
+        // Never past the frame's edges.
+        #expect(BrowsingScrollSpan(frame: CGRect(x: 0, y: 600, width: 1920, height: 300), screenHeight: 1080).screenMiddle.y == 0)
     }
 
     @Test func comingBackFromTheNextRowLandsOnThePosterFocusLeft() {
