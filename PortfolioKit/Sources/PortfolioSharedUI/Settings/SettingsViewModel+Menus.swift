@@ -29,6 +29,7 @@ extension SettingsViewModel {
         case .segment(let kind): segment(kind)
         case .credits: credits
         case .accounts: accounts
+        case .servers: profileServers
         case .server(let serverID): server(serverID)
         case .picture(let id): picture(id)
         case .seerr(let account): seerrMenu(account)
@@ -59,6 +60,7 @@ extension SettingsViewModel {
         case .audio: "Audio"
         case .playback: "Playback"
         case .accounts: "Profile & Accounts"
+        case .servers: "Servers"
         case .developer: "Developer"
         case .about: "About"
         default: "Settings"
@@ -72,7 +74,7 @@ extension SettingsViewModel {
         case .audio, .objectAudio, .losslessAudio, .audioDelay: "hifispeaker.2"
         case .playback, .minimumQuality, .maximumQuality, .audioLanguage, .subtitleLanguage, .skipForward, .skipBack, .segment, .credits:
             "play.rectangle"
-        case .server: "server.rack"
+        case .servers, .server: "server.rack"
         case .accounts, .picture: "person.2"
         case .seerr, .seerrAddress: "film.stack"
         case .developer: "hammer"
@@ -88,6 +90,7 @@ extension SettingsViewModel {
         case .audio: "How Portfolio plays sound, for your speakers and your room."
         case .playback: "Streaming quality, languages, and skipping, for this profile."
         case .accounts: "Your profile and its servers, and switching to another profile."
+        case .servers: "The servers this profile has accounts on, each with its address and services, and adding another."
         case .developer: "What Portfolio shows to help work on it."
         case .about: "Portfolio, its playback engine, and your servers."
         default: nil
@@ -534,13 +537,13 @@ extension SettingsViewModel {
     /// server's name (the owner's ask: "a profile doesn't belong to a server"), which closes it for the
     /// profile picker (the owner's call). Then Servers, each opening its settings and services, with Add
     /// Server at its header's end (the owner's ask: "a trailing aligned button in the header section"),
-    /// and last, Delete Profile (the owner's ask: "there should be a Delete Profile button. Maybe in a
-    /// addition to actually") and Remove All Servers (the owner's call). Until a profile holds several accounts (#29), its
+    /// or on the TV a row opening them as a menu of their own (`profileServers`), and last, Delete
+    /// Profile (the owner's ask: "there should be a Delete Profile button. Maybe in a addition to
+    /// actually") and Remove All Servers (the owner's call). Until a profile holds several accounts (#29), its
     /// servers are its account's one.
     private var accounts: SettingsMenu {
         let tile = SettingsMenu.Tile.symbol(Self.symbol(of: .accounts))
         var sections = [SettingsMenu.Section]()
-        var servers = [SettingsMenu.Row]()
         if let session, let (saved, user) = person(ProfileID(serverID: session.server.id, userID: session.user.id)) {
             let profile = ProfileID(serverID: saved.id, userID: user.id)
             let isSaving = savingProfile == profile
@@ -569,20 +572,19 @@ extension SettingsViewModel {
                 self?.switchProfile()
             })
             sections.append(SettingsMenu.Section(id: "profile", rows: rows))
-            servers = openProfileAccounts.compactMap { account in
-                sessionManager.servers.first { $0.id == account.serverID }.map { saved in
-                    let isSignedIn = saved.isSignedIn(account.userID)
-                    return submenu(.server(saved.id), row: saved.id, title: saved.server.name,
-                                   value: isSignedIn ? Self.address(of: saved.server.url) : "Signed Out",
-                                   description: isSignedIn ? "Jellyfin \(saved.server.version)." : "Signed out on this \(Self.device). Add it again to sign in.")
-                }
-            }
         }
-        let addServer = SettingsMenu.Row(id: "addServer", title: "Add Server",
-                                         description: "Adds a server to this profile by its address, signing in to it with its account there, which can have another name and password.") { [weak self] in
-            self?.add(.server, joining: self?.sessionManager.state.profile?.id)
-        }
-        sections.append(SettingsMenu.Section(id: "servers", header: "Servers", accessory: addServer, rows: servers))
+        #if os(tvOS)
+        // A button in a section's header couldn't take focus there reliably (the owner's ask: "make the
+        // server's table a menu to go into and it presents the list in the next view and there's a button
+        // at the bottom there to add a server").
+        let servers = profileServerRows
+        sections.append(SettingsMenu.Section(id: "servers", rows: [
+            submenu(.servers, row: "servers", title: Self.title(of: .servers), value: servers.count == 1 ? servers[0].title : servers.isEmpty ? nil : "\(servers.count)",
+                    description: Self.summary(of: .servers)),
+        ]))
+        #else
+        sections.append(SettingsMenu.Section(id: "servers", header: "Servers", accessory: addServerRow, rows: profileServerRows))
+        #endif
         var removals = [SettingsMenu.Row]()
         if let open = sessionManager.state.profile {
             removals.append(SettingsMenu.Row(
@@ -595,6 +597,37 @@ extension SettingsViewModel {
                                          kind: .destructive) { [weak self] in self?.confirmRemovingAll() })
         sections.append(SettingsMenu.Section(id: "remove", rows: removals))
         return SettingsMenu(id: .accounts, title: Self.title(of: .accounts), tile: tile, summary: Self.summary(of: .accounts), sections: sections)
+    }
+
+    /// The open profile's servers, each opening its settings and services, then Add Server: on the TV, a
+    /// menu of its own (`SettingsMenu.ID.servers`), whose button can take focus as a row, where one in a
+    /// section's header couldn't reliably.
+    private var profileServers: SettingsMenu {
+        SettingsMenu(id: .servers, title: Self.title(of: .servers), tile: .symbol(Self.symbol(of: .servers)), summary: Self.summary(of: .servers), sections: [
+            SettingsMenu.Section(id: "servers", rows: profileServerRows),
+            SettingsMenu.Section(id: "add", rows: [addServerRow]),
+        ])
+    }
+
+    /// A row for each of the open profile's servers, each opening its settings and services, saying where
+    /// it is, or that it's signed out here.
+    private var profileServerRows: [SettingsMenu.Row] {
+        openProfileAccounts.compactMap { account in
+            sessionManager.servers.first { $0.id == account.serverID }.map { saved in
+                let isSignedIn = saved.isSignedIn(account.userID)
+                return submenu(.server(saved.id), row: saved.id, title: saved.server.name,
+                               value: isSignedIn ? Self.address(of: saved.server.url) : "Signed Out",
+                               description: isSignedIn ? "Jellyfin \(saved.server.version)." : "Signed out on this \(Self.device). Add it again to sign in.")
+            }
+        }
+    }
+
+    /// Adds a server to the open profile, by onboarding's steps.
+    private var addServerRow: SettingsMenu.Row {
+        SettingsMenu.Row(id: "addServer", title: "Add Server",
+                         description: "Adds a server to this profile by its address, signing in to it with its account there, which can have another name and password.") { [weak self] in
+            self?.add(.server, joining: self?.sessionManager.state.profile?.id)
+        }
     }
 
     /// The pictures someone can choose, each shown beside the menu while it has focus.

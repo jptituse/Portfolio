@@ -54,9 +54,8 @@ class PortfolioUITestCase: XCTestCase {
     func signOut() {
         goToTab("Settings")
         openSettings("Profile & Accounts")
-        // The profile's server, under Servers, which signs its account out.
-        focus(settingsRow("Preview Server"), moving: .down)
-        press(.select)
+        // The profile's server, which signs its account out.
+        openProfileServer()
         focus(settingsRow("Sign Out"), moving: .down)
         press(.select)
         let signOutOnly = app.alerts.buttons["Sign Out Only"].firstMatch
@@ -75,6 +74,15 @@ class PortfolioUITestCase: XCTestCase {
     /// Whether a Settings row shows `value`.
     func settingsRow(_ title: String, shows value: String) -> Bool {
         settingsRow(title).label == "\(title), \(value)"
+    }
+
+    /// From Profile & Accounts, opens Servers, then the sample profile's server's page.
+    func openProfileServer() {
+        focus(settingsRow("Servers"), moving: .down)
+        press(.select)
+        let server = settingsRow("Preview Server")
+        XCTAssertTrue(waitForFocus(server), "Focus didn't land on the profile's server in Servers")
+        press(.select)
     }
 
     /// Moves focus to a Settings row, by its title, and selects it, then lets the next menu arrive. Right

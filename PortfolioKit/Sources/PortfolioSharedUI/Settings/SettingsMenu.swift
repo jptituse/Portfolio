@@ -66,6 +66,9 @@ public struct SettingsMenu: Identifiable {
         case segment(MediaSegmentKind), credits
         /// The open profile, and its servers.
         case accounts
+        /// The open profile's servers as a menu of their own, with Add Server at its bottom: the TV's, whose
+        /// Profile & Accounts opens it from a row in place of their section.
+        case servers
         /// One of the open profile's servers: its settings, and its services.
         case server(MediaServer.ID)
         case picture(ProfileID)

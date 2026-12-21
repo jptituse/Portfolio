@@ -105,8 +105,10 @@ final class AppNavigationUITests: PortfolioUITestCase {
         let name = app.textFields["settings.name"]
         focus(name, moving: .down)
         XCTAssertEqual(name.value as? String, "Preview User")
-        XCTAssertTrue(settingsRow("Preview Server").exists, "Its server should be listed under Servers")
-        XCTAssertTrue(app.buttons["settings.addServer"].exists, "Add Server should end the Servers header")
+        // The name alone is centered under the picture, its pencil at its trailing end.
+        XCTAssertEqual(name.frame.midX, app.buttons["settings.profile"].frame.midX, accuracy: 2, "The name isn't centered under the picture")
+        // Its servers are a row of their own, saying which, opening them as a menu.
+        XCTAssertTrue(settingsRow("Servers", shows: "Preview Server"), "Servers should say its one server. Hierarchy:\n\(app.debugDescription)")
         XCTAssertTrue(settingsRow("Delete Profile").exists)
         focus(app.buttons["settings.switchProfile"], moving: .down)
         press(.select)
@@ -143,9 +145,7 @@ final class AppNavigationUITests: PortfolioUITestCase {
         goToTab("Settings")
 
         openSettings("Profile & Accounts")
-        // The profile's server, under Servers.
-        focus(settingsRow("Preview Server"), moving: .down)
-        press(.select)
+        openProfileServer()
         focus(settingsRow("Seerr"), moving: .down)
         XCTAssertTrue(settingsRow("Seerr", shows: "Off"), "Seerr should be off until it's connected")
 
@@ -225,6 +225,32 @@ final class AppNavigationUITests: PortfolioUITestCase {
         XCTAssertTrue(app.secureTextFields["onboarding.password"].waitForExistence(timeout: 10), "No password field")
         XCTAssertFalse(app.textFields["onboarding.username"].exists, "The username is known already")
         XCTAssertTrue(app.staticTexts["Preview User"].exists)
+    }
+
+    @MainActor
+    func testProfilesServersAreAMenuOfTheirOwnWithAddServerAtItsBottom() throws {
+        signInWithSampleSession()
+        goToTab("Settings")
+        openSettings("Profile & Accounts")
+        XCTAssertTrue(waitForFocus(app.buttons["settings.profile"]), "Focus didn't land on the profile")
+
+        // Down to Servers, a row that opens them.
+        focus(settingsRow("Servers"), moving: .down)
+        press(.select)
+        let server = settingsRow("Preview Server")
+        XCTAssertTrue(server.waitForExistence(timeout: 5), "The Servers menu didn't open. Hierarchy:\n\(app.debugDescription)")
+        XCTAssertTrue(waitForFocus(server), "Focus didn't start on the profile's server")
+
+        // Add Server at the bottom takes focus as a row, and starts at the welcome screen.
+        focus(settingsRow("Add Server"), moving: .down)
+        press(.select)
+        XCTAssertTrue(app.buttons["Sign In on This TV"].waitForExistence(timeout: 10), "Add Server didn't start adding one")
+        press(.menu)
+        XCTAssertTrue(waitForFocus(settingsRow("Add Server"), timeout: 10), "Menu should go back to Add Server")
+
+        // Back out to Profile & Accounts, on Servers.
+        press(.menu)
+        XCTAssertTrue(waitForFocus(settingsRow("Servers"), timeout: 5), "Menu should go back to Servers")
     }
 
     @MainActor
