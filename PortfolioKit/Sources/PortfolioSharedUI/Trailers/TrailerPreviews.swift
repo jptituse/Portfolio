@@ -48,7 +48,9 @@ public final class TrailerPreviews {
     @ObservationIgnored private let findSource: FindSource
     @ObservationIgnored private let readsMuted: @MainActor () -> Bool
     @ObservationIgnored private let savesMuted: (@MainActor (Bool) -> Void)?
-    @ObservationIgnored private var sources: [MediaItem.ID: Lookup] = [:]
+    /// Where each item's trailer plays from, by its server too: Jellyfin makes an item's ID from its
+    /// file's path, so two servers reading the same folders give their items the same IDs.
+    @ObservationIgnored private var sources: [MediaItem.Key: Lookup] = [:]
     @ObservationIgnored private var engine: (any PlaybackEngine)?
     /// The card a trailer plays in, or is about to.
     @ObservationIgnored private weak var card: MediaCardViewModel?
@@ -160,20 +162,20 @@ public final class TrailerPreviews {
     // MARK: Private
 
     private func lookup(for item: MediaItem) -> Task<PlaybackSource?, Never> {
-        if let known = sources[item.id], known.asked.duration(to: .now) < Metrics.sourceLifetime {
+        if let known = sources[item.key], known.asked.duration(to: .now) < Metrics.sourceLifetime {
             return known.task
         }
-        let id = item.id
+        let key = item.key
         let task = Task { [weak self, findSource] () -> PlaybackSource? in
             do {
                 return try await findSource(item)
             } catch {
                 // Asked again next time.
-                self?.sources[id] = nil
+                self?.sources[key] = nil
                 return nil
             }
         }
-        sources[id] = Lookup(task: task, asked: .now)
+        sources[key] = Lookup(task: task, asked: .now)
         return task
     }
 
@@ -240,7 +242,7 @@ public final class TrailerPreviews {
     /// The trailer in `card` couldn't play: it ends, and where it plays from is asked again next time, as
     /// a trailer the server had may have gone since.
     private func failed(_ card: MediaCardViewModel) {
-        sources[card.item.id] = nil
+        sources[card.item.key] = nil
         finish(in: card)
     }
 
