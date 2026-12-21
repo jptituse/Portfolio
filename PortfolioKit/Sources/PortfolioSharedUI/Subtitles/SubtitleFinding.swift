@@ -2,9 +2,10 @@ import Foundation
 import PortfolioShared
 import PortfolioSharedJellyfinClient
 
-/// Finding subtitles for what's on the profile's server, or, for someone who can't, reporting them
+/// Finding subtitles for what's on the profile's servers, or, for someone who can't, reporting them
 /// missing or wrong through Seerr (#75): whether the profile may do either, the server's languages, and a
-/// search for each item (`makeSearch(for:)`).
+/// search for each item (`makeSearch(for:)`). Each item's are found on its own server, as the profile's
+/// account there.
 ///
 /// Finding them is the server's: its subtitle providers, such as OpenSubtitles' plugin, search for an
 /// item's file and download what's chosen beside it. Jellyfin lets only an account with subtitle
@@ -21,10 +22,10 @@ public final class SubtitleFinding {
     /// How often the server is asked whether subtitles downloaded are listed yet, and for how long.
     let pollInterval: Duration
     let pollLimit: Duration
-    /// Whether the profile may have the server find subtitles, asked once per sign-in.
-    private var finding: (signIn: String, asking: Task<Bool, Never>)?
-    /// The server's languages, asked once per sign-in.
-    private var languages: (signIn: String, asking: Task<[Language], Never>)?
+    /// Whether each of the profile's accounts may have its server find subtitles, asked once per sign-in.
+    private var finding: [String: Task<Bool, Never>] = [:]
+    /// Each server's languages, asked once per sign-in.
+    private var languages: [String: Task<[Language], Never>] = [:]
 
     init(
         client: JellyfinServerClient,
@@ -56,50 +57,53 @@ public final class SubtitleFinding {
         item.isOnServer && (item.kind == .movie || item.kind == .episode)
     }
 
-    /// What the profile may do for `item`: find subtitles on the server if it lets them, else report them
-    /// through Seerr, else nothing.
+    /// What the profile may do for `item`: find subtitles on its server if that lets them, else report
+    /// them through Seerr, else nothing. Only a title on the server the profile's Seerr goes with, its
+    /// first account's, can be reported: Seerr keeps issues for what's on its own media server.
     func offer(for item: MediaItem) async -> SubtitleSearchViewModel.Offer? {
-        if await canFind() { return .find }
-        if MovieRequests.mightReportSubtitles(of: item), await movieRequests.canReportSubtitles() { return .report }
+        guard let profile = sessionManager.state.profile, let session = profile.session(for: item) else { return nil }
+        if await canFind(as: session) { return .find }
+        if session == profile.session, MovieRequests.mightReportSubtitles(of: item), await movieRequests.canReportSubtitles() {
+            return .report
+        }
         return nil
     }
 
-    /// Whether the server lets the profile find subtitles, and has a provider to find them with. One it
-    /// couldn't say is asked again next time.
-    private func canFind() async -> Bool {
-        guard let session = sessionManager.state.session else { return false }
+    /// Whether `session`'s server lets its account find subtitles, and has a provider to find them with.
+    /// One it couldn't say is asked again next time.
+    private func canFind(as session: UserSession) async -> Bool {
         let signIn = Self.signIn(of: session)
-        if let finding, finding.signIn == signIn { return await finding.asking.value }
+        if let asking = finding[signIn] { return await asking.value }
         let asking = Task { [weak self, client] () -> Bool in
             do {
                 return try await client.canFindSubtitles(session: session)
             } catch {
-                if self?.finding?.signIn == signIn { self?.finding = nil }
+                self?.finding[signIn] = nil
                 return false
             }
         }
-        finding = (signIn, asking)
+        finding[signIn] = asking
         return await asking.value
     }
 
-    /// The languages to find or report subtitles in: those the profile would want first (Settings'
-    /// subtitle language, else this device's, then English), then every language the server knows, by
-    /// name, each once.
-    func languages() async -> (suggested: [Language], all: [Language]) {
-        guard let session = sessionManager.state.session else { return ([], []) }
+    /// The languages to find or report `item`'s subtitles in: those the profile would want first
+    /// (Settings' subtitle language, else this device's, then English), then every language its server
+    /// knows, by name, each once.
+    func languages(for item: MediaItem) async -> (suggested: [Language], all: [Language]) {
+        guard let session = sessionManager.state.profile?.session(for: item) else { return ([], []) }
         let signIn = Self.signIn(of: session)
         let asking: Task<[Language], Never>
-        if let languages, languages.signIn == signIn {
-            asking = languages.asking
+        if let known = languages[signIn] {
+            asking = known
         } else {
             asking = Task { [weak self, client] () -> [Language] in
                 guard let found = try? await client.languages(for: session), !found.isEmpty else {
-                    if self?.languages?.signIn == signIn { self?.languages = nil }
+                    self?.languages[signIn] = nil
                     return []
                 }
                 return found
             }
-            languages = (signIn, asking)
+            languages[signIn] = asking
         }
         return Self.ordered(await asking.value, preferring: preferences?.subtitleLanguage, device: Locale.current.language.languageCode?.identifier)
     }
@@ -125,25 +129,28 @@ public final class SubtitleFinding {
 
     // MARK: Asking the server
 
-    func search(_ itemID: String, in language: String) async throws -> [FoundSubtitle] {
-        try await client.findSubtitles(for: itemID, in: language, session: try session())
+    /// Searches for subtitles for `item`'s version `versionID`, else its first, in `language`.
+    func search(for item: MediaItem, version versionID: String?, in language: String) async throws -> [FoundSubtitle] {
+        try await client.findSubtitles(for: versionID ?? item.id, in: language, session: try session(for: item))
     }
 
-    func download(_ subtitleID: FoundSubtitle.ID, for itemID: String) async throws {
-        try await client.downloadSubtitles(subtitleID, for: itemID, session: try session())
+    /// Has `item`'s server download `subtitleID` for its version `versionID`, else its first.
+    func download(_ subtitleID: FoundSubtitle.ID, for item: MediaItem, version versionID: String?) async throws {
+        try await client.downloadSubtitles(subtitleID, for: versionID ?? item.id, session: try session(for: item))
     }
 
     func streams(of item: MediaItem, version: String?) async throws -> VersionStreams {
-        try await client.streams(of: item, version: version, session: try session())
+        try await client.streams(of: item, version: version, session: try session(for: item))
     }
 
-    /// The name of the profile's server, for what's said when it can't answer.
-    var serverName: String {
-        sessionManager.state.session?.server.name ?? String(localized: "The server")
+    /// The name of `item`'s server, for what's said when it can't answer.
+    func serverName(of item: MediaItem) -> String {
+        sessionManager.state.profile?.session(for: item)?.server.name ?? String(localized: "The server")
     }
 
-    private func session() throws -> UserSession {
-        guard let session = sessionManager.state.session else { throw JellyfinError.unauthorized }
+    /// The session `item` is asked about with: its own server's.
+    private func session(for item: MediaItem) throws -> UserSession {
+        guard let session = sessionManager.state.profile?.session(for: item) else { throw JellyfinError.unauthorized }
         return session
     }
 

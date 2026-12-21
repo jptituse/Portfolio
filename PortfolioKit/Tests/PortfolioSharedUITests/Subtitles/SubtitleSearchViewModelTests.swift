@@ -63,17 +63,30 @@ struct SubtitleSearchViewModelTests {
 
     /// Finding subtitles for Arrival as `profile` may, asking the server again every few milliseconds
     /// for what it's downloaded, for at most `pollLimit`.
-    func search(for profile: CurrentProfileViewModel, pollLimit: Duration = .seconds(2)) async throws -> SubtitleSearchViewModel {
+    func search(for profile: CurrentProfileViewModel, of item: MediaItem? = nil, pollLimit: Duration = .seconds(2)) async throws -> SubtitleSearchViewModel {
         let finding = SubtitleFinding(
             client: client, sessionManager: sessionManager, movieRequests: profile.movieRequests, preferences: profile.preferences,
             pollInterval: .milliseconds(10), pollLimit: pollLimit
         )
-        let search = try #require(finding.makeSearch(for: arrival))
+        let search = try #require(finding.makeSearch(for: item ?? arrival))
         await search.prepare()
         return search
     }
 
     var arrival: MediaItem { MediaItem(id: film.id, name: film.name, kind: .movie, tmdbID: 329_865) }
+
+    /// Arrival as the server with `serverID` lists it.
+    func arrival(on serverID: String) -> MediaItem {
+        MediaItem(id: film.id, name: film.name, kind: .movie, tmdbID: 329_865, serverID: serverID)
+    }
+
+    /// Joins the open profile's account on `mock` to it, giving that server's ID.
+    func join(_ mock: MockJellyfinServer) async throws -> String {
+        let info = try await client.validateServer(at: mock.url)
+        let session = try await client.signIn(to: info, username: "alex", password: "hunter2")
+        try sessionManager.add(session, joining: try #require(sessionManager.state.profile?.id))
+        return info.id
+    }
 
     var english: Language { Language(code: "eng", name: "English", twoLetterCode: "en") }
 
@@ -366,5 +379,46 @@ struct SubtitleSearchViewModelTests {
 
         #expect(search.reports["eng"] == .failed("Seerr doesn't know Arrival yet, so it can't be reported there."))
         #expect(seerrServer.issues.isEmpty)
+    }
+
+    // MARK: Another of the profile's servers
+
+    @Test func findsAndDownloadsSubtitlesOnTheServerATitleIsOn() async throws {
+        // The profile's first server doesn't let them; the one Arrival is on does.
+        let home = server(managesSubtitles: false)
+        let office = server()
+        let profile = try await profile(on: home)
+        let officeID = try await join(office)
+        let search = try await search(for: profile, of: arrival(on: officeID))
+        #expect(search.offer == .find)
+
+        search.open(english)
+        await waitUntil { search.searches["eng"] != .searching }
+        guard case .found(let found) = search.searches["eng"], let subtitle = found.first(where: { $0.id == "os-1" }) else {
+            Issue.record("Found nothing")
+            return
+        }
+        search.download(subtitle)
+        await waitUntil { search.downloads["os-1"] != .downloading }
+
+        #expect(search.downloads["os-1"] == .added)
+        #expect(office.downloadedSubtitles.map(\.subtitle) == ["os-1"])
+        #expect(home.downloadedSubtitles.isEmpty)
+        #expect(!home.requests.contains { $0.url?.path.contains("RemoteSearch") == true })
+    }
+
+    @Test func reportsThroughSeerrOnlyWhatsOnTheServerItGoesWith() async throws {
+        // Seerr goes with the profile's first server, and holds issues only for what's on it.
+        let home = server(managesSubtitles: false)
+        let office = server(managesSubtitles: false)
+        let seerrServer = makeSeerr(on: home)
+        let profile = try await profile(on: home, seerr: seerrServer)
+        let officeID = try await join(office)
+
+        let onHome = try await search(for: profile)
+        let onOffice = try await search(for: profile, of: arrival(on: officeID))
+
+        #expect(onHome.offer == .report)
+        #expect(onOffice.offer == nil)
     }
 }

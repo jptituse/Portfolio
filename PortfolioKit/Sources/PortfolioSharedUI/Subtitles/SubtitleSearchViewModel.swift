@@ -105,7 +105,7 @@ public final class SubtitleSearchViewModel {
             preparing = Task { [weak self, finding, item] in
                 let offer = await finding.offer(for: item)
                 guard let self, let offer else { return }
-                let languages = await finding.languages()
+                let languages = await finding.languages(for: item)
                 guard !languages.all.isEmpty else { return }
                 suggestedLanguages = languages.suggested
                 allLanguages = languages.all
@@ -140,15 +140,15 @@ public final class SubtitleSearchViewModel {
         case .failed, nil: break
         }
         searches[language.id] = .searching
-        let itemID = versionID ?? item.id
-        tasks["search.\(language.id)"] = Task { [weak self, finding] in
+        let versionID = versionID
+        tasks["search.\(language.id)"] = Task { [weak self, finding, item] in
             do {
-                let found = try await finding.search(itemID, in: language.code)
+                let found = try await finding.search(for: item, version: versionID, in: language.code)
                 self?.searches[language.id] = .found(found)
             } catch is CancellationError {
                 self?.searches[language.id] = nil
             } catch {
-                self?.searches[language.id] = .failed(LoadingFailure.message(for: error, server: finding.serverName, activity: "finding subtitles"))
+                self?.searches[language.id] = .failed(LoadingFailure.message(for: error, server: finding.serverName(of: item), activity: "finding subtitles"))
             }
         }
     }
@@ -168,7 +168,7 @@ public final class SubtitleSearchViewModel {
         tasks["download.\(subtitle.id)"] = Task { [weak self, finding, item] in
             do {
                 let before = try await finding.streams(of: item, version: versionID)
-                try await finding.download(subtitle.id, for: versionID ?? item.id)
+                try await finding.download(subtitle.id, for: item, version: versionID)
                 let deadline = ContinuousClock.now + finding.pollLimit
                 while true {
                     let after = try await finding.streams(of: item, version: versionID)
@@ -185,9 +185,9 @@ public final class SubtitleSearchViewModel {
             } catch is CancellationError {
                 self?.downloads[subtitle.id] = nil
             } catch SubtitleSearchError.notListed {
-                self?.downloads[subtitle.id] = .failed(String(localized: "\(finding.serverName) couldn't download these subtitles."))
+                self?.downloads[subtitle.id] = .failed(String(localized: "\(finding.serverName(of: item)) couldn't download these subtitles."))
             } catch {
-                self?.downloads[subtitle.id] = .failed(LoadingFailure.message(for: error, server: finding.serverName, activity: "downloading subtitles"))
+                self?.downloads[subtitle.id] = .failed(LoadingFailure.message(for: error, server: finding.serverName(of: item), activity: "downloading subtitles"))
             }
         }
     }
