@@ -77,7 +77,8 @@ public struct MediaCardView: View {
             .overlay(alignment: .bottomLeading) {
                 // Drawn ahead of time along with the landscape art, so it's there as the poster widens.
                 if viewModel.loadsLandscapeArtwork(in: layer) {
-                    let logoSize = viewModel.showsProgress ? Metrics.compactLogoSize : Metrics.logoSize
+                    let logoSize = viewModel.showsProgress ? Metrics.compactLogoSize
+                        : viewModel.hasLargePoster ? Metrics.largePosterLogoSize : Metrics.logoSize
                     VStack(alignment: .leading, spacing: Metrics.progressSpacing) {
                         logo
                             .frame(width: logoSize.width, height: logoSize.height, alignment: .bottomLeading)
@@ -91,7 +92,7 @@ public struct MediaCardView: View {
                             .opacity(viewModel.showsProgressIndicator(in: layer) ? 1 : 0)
                         }
                     }
-                    .padding(Metrics.logoPadding)
+                    .padding(viewModel.hasLargePoster ? Metrics.largePosterLogoPadding : Metrics.logoPadding)
                     // The poster already reads as its title. Text appearing and disappearing inside it
                     // took the focused poster out of the accessibility tree's focus.
                     .accessibilityHidden(true)
@@ -269,7 +270,7 @@ public struct MediaCardView: View {
             }
         } else {
             Text(viewModel.title)
-                .font(.caption)
+                .font(viewModel.hasLargePoster ? .title3 : .caption)
                 .bold()
                 .lineLimit(Metrics.titleLineLimit)
                 .shadow(color: .black.opacity(Metrics.logoShadowOpacity), radius: Metrics.logoShadowRadius)

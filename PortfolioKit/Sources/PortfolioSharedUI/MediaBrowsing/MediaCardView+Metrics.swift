@@ -64,6 +64,14 @@ extension MediaCardView {
         static let titleLineLimit = 2
         /// The most a wide poster's logo takes up, at its bottom-leading corner.
         public static let logoSize = CGSize(width: 240, height: 90)
+        /// The most a special section's wide poster's logo takes up (a Top 10's or a collection's, 1333 by
+        /// 750 once widened): two and a half times a row's, a logo 4 times as wide as it's tall about as
+        /// big as the platter's details then show it (the owner's ask: "make the logos on expanded big
+        /// posters on tvOS way bigger"; the amount mine). Within `detailsLogoSize`, which logos are
+        /// fetched at, so it's the very image.
+        public static let largePosterLogoSize = CGSize(width: 600, height: 225)
+        /// Its room from the poster's edges: twice a row's, as its poster is twice as tall.
+        public static let largePosterLogoPadding: CGFloat = 40
         /// The most a logo takes up on a card that shows its progress, which also has to fit.
         public static let compactLogoSize = CGSize(width: 180, height: 60)
         public static let progressSpacing: CGFloat = 10

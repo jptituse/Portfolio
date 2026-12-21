@@ -31,9 +31,12 @@ struct MediaBrowsingView<Header: View>: View {
     /// Goes up each time focus comes down into the first row from the header, which scrolls the row up
     /// to `firstRowTop`: a request each time, as `scrollToTopRequests`.
     @State private var firstRowRequests = 0
-    /// Asks the page to scroll a collection's row to fill the screen, as focus comes into it: a request
-    /// each time, as `firstRowRequests`.
-    @State private var collectionRowRequest = CollectionRowRequest()
+    /// Asks the page to scroll a special section's posters to the screen's middle, as focus comes into
+    /// it: a request each time, as `firstRowRequests`.
+    @State private var specialSectionRequest = SpecialSectionRequest()
+    /// Where the scroll view is, which says how to scroll to the screen's middle. Changes only as its
+    /// frame does, never as it scrolls.
+    @State private var scrollSpan = BrowsingScrollSpan()
     /// The row focus is in, or was in last.
     @State private var focusedRow = 0
     @Environment(\.displayScale) private var displayScale
@@ -142,6 +145,7 @@ struct MediaBrowsingView<Header: View>: View {
             .ignoresSafeArea()
             .onGeometryChange(for: CGSize.self, of: \.screenSize) { size in
                 viewModel.setScreen(scale: displayScale, size: size)
+                scrollSpan.screenHeight = size.height
             }
         }
         .environment(\.viewState, viewModel.viewState)
@@ -150,9 +154,10 @@ struct MediaBrowsingView<Header: View>: View {
             // Down from the header into the first row, the page scrolls on, past where tvOS's own focus
             // scroll stops, until the row is at `firstRowTop`; up from the next row, it stops there too.
             let scrollsToFirstRow = firstRowTop != nil && viewModel.scrollsToFirstRow(from: oldValue, to: newValue)
-            // Into a collection's row, the page scrolls on until its section fills the screen.
-            if let row = viewModel.collectionRowEntered(from: oldValue, to: newValue) {
-                collectionRowRequest = CollectionRowRequest(row: row, number: collectionRowRequest.number + 1)
+            // Into a Top 10 or a collection's row, the page scrolls on until its posters are in the
+            // screen's middle, so a collection's section fills the screen.
+            if let row = viewModel.specialSectionEntered(from: oldValue, to: newValue) {
+                specialSectionRequest = SpecialSectionRequest(row: row, number: specialSectionRequest.number + 1)
             } else if scrollsToFirstRow {
                 firstRowRequests += 1
             }
@@ -215,10 +220,13 @@ struct MediaBrowsingView<Header: View>: View {
                 .onChange(of: firstRowRequests) {
                     withAnimation(Metrics.scrollToFirstRow) { scroller.scrollTo(Metrics.firstRowID, anchor: .top) }
                 }
-                // As tall as the screen, a collection's section fills it centered, whatever the safe area.
-                .onChange(of: collectionRowRequest) { _, request in
+                // A special section's posters go to the screen's middle, whatever the safe area. A
+                // collection's are in the middle of its section, as tall as the screen, which fills it.
+                .onChange(of: specialSectionRequest) { _, request in
                     guard let row = request.row else { return }
-                    withAnimation(Metrics.scrollToFirstRow) { scroller.scrollTo(Metrics.rowID(row), anchor: .center) }
+                    withAnimation(Metrics.scrollToFirstRow) {
+                        scroller.scrollTo(RelatedMediaGroupPosterView.Metrics.postersID(row), anchor: scrollSpan.screenMiddle)
+                    }
                 }
         }
     }
@@ -257,6 +265,7 @@ struct MediaBrowsingView<Header: View>: View {
         // Content scrolls on past the safe area, up to the screen's edges.
         .scrollClipDisabled()
         .scrollDisabled(!canScroll)
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { scrollSpan.frame = $0 }
     }
 
     /// What the page scrolls to the top as focus comes down into the first row from the header: unseen,
@@ -272,8 +281,8 @@ struct MediaBrowsingView<Header: View>: View {
 }
 
 extension MediaBrowsingView {
-    /// A request to scroll a collection's row to fill the screen.
-    struct CollectionRowRequest: Equatable {
+    /// A request to scroll a special section's posters to the screen's middle.
+    struct SpecialSectionRequest: Equatable {
         var row: RelatedMediaGroup.ID?
         var number = 0
     }

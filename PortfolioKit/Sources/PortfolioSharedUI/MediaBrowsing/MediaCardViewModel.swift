@@ -77,6 +77,9 @@ public final class MediaCardViewModel {
     /// Its place in a ranking, such as today's Top 10, from 1, which its poster shows in its top-leading
     /// corner. Nil outside one.
     public var rank: Int?
+    /// Whether its poster is a special section's, a Top 10's or a collection's, twice as tall as a row's,
+    /// whose logo is bigger once it has widened (`MediaCardView.Metrics.largePosterLogoSize`).
+    public var hasLargePoster = false
     /// The logo TMDb has for an item beyond the server, which the request service's answers leave out:
     /// its path, once it's known and the card isn't moving.
     private var foundLogo: String? {

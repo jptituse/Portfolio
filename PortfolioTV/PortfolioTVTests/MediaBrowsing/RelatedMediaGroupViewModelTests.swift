@@ -274,6 +274,12 @@ extension RelatedMediaGroupViewModelTests {
         #expect(card(0, in: makeViewModel()).posterLabel == group.items[0].name)
     }
 
+    @Test func marksASpecialSectionsCardsAsLarge() {
+        // Their logo is bigger once they've widened.
+        #expect(ranked().card(for: group.items[0]).hasLargePoster)
+        #expect(!card(0, in: makeViewModel()).hasLargePoster)
+    }
+
     @Test func widensARankingsPostersAtTheirOwnHeight() async throws {
         let viewModel = ranked()
         let card = viewModel.card(for: group.items[0])

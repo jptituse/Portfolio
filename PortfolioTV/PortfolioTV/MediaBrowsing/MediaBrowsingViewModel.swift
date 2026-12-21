@@ -270,14 +270,16 @@ final class MediaBrowsingViewModel {
         group.trailers?.play(in: card, after: Self.platterTrailerDelay)
     }
 
-    /// The collection's row focus moving from `old` to `new` comes into from another row or from outside
-    /// the rows, which the page scrolls to fill the screen (#107; the owner's ask: "they should occupy
-    /// the entire height of the window"): tvOS's own focus scroll only brings the poster into view,
-    /// leaving part of the row's section off the screen. Not as cards close back onto a poster, nor
-    /// moving along the row.
-    func collectionRowEntered(from old: BrowsingFocus?, to new: BrowsingFocus?) -> RelatedMediaGroup.ID? {
+    /// The special section (a Top 10 or a collection's row, `RelatedMediaGroup.Style.isSpecialSection`)
+    /// focus moving from `old` to `new` comes into from another row or from outside the rows, whose
+    /// posters the page scrolls to the screen's middle (the owner's ask: "when you select a special
+    /// section like a collection we scroll the posters to the center"), so a collection's section fills
+    /// the screen (#107; "they should occupy the entire height of the window"): tvOS's own focus scroll
+    /// only brings the poster into view, leaving a Top 10's posters low and part of a collection's
+    /// section off the screen. Not as cards close back onto a poster, nor moving along the row.
+    func specialSectionEntered(from old: BrowsingFocus?, to new: BrowsingFocus?) -> RelatedMediaGroup.ID? {
         guard !isReturningFocusToPoster, openGroup == nil, let row = rowEntered(from: old, to: new),
-              groups.first(where: { $0.id == row })?.collection != nil else { return nil }
+              groups.first(where: { $0.id == row })?.group.style.isSpecialSection == true else { return nil }
         switch old {
         case nil, .poster: return row
         case .platter, .detail: return nil
