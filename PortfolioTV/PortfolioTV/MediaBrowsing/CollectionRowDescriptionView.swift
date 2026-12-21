@@ -56,7 +56,9 @@ extension CollectionRowDescriptionView {
     }
 }
 
+#if DEBUG
 #Preview {
     CollectionRowDescriptionView(description: CollectionRowDescription(.sampleCollection)!, logoURL: nil)
         .frame(width: 500)
 }
+#endif
