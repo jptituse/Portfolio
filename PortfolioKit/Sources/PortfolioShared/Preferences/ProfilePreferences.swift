@@ -71,6 +71,11 @@ public final class ProfilePreferences {
     public private(set) var ratings: [String: Double] {
         didSet { save(ratings, Key.ratings) }
     }
+    /// The titles' audio and subtitles the profile reported missing or wrong from this device, and where
+    /// each has got to, oldest first. Kept on this device only.
+    public var trackReports: [TrackReport] {
+        didSet { save(trackReports, Key.trackReports) }
+    }
 
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let prefix: String
@@ -95,6 +100,7 @@ public final class ProfilePreferences {
         usesSeerr = load(Key.usesSeerr, or: true)
         hidesAdultContent = load(Key.hidesAdultContent, or: true)
         ratings = load(Key.ratings, or: [:])
+        trackReports = load(Key.trackReports, or: [])
     }
 
     /// How many stars the profile gave `item`, if it rated it: 0.5 to 5, in halves.
@@ -166,6 +172,7 @@ public final class ProfilePreferences {
         static let usesSeerr = "usesSeerr"
         static let hidesAdultContent = "hidesAdultContent"
         static let ratings = "ratings"
+        static let trackReports = "trackReports"
         static let originalSubtitles = "originalSubtitles"
         static func item(_ id: String, _ setting: String) -> String { "items/\(id)/\(setting)" }
         static func group(_ id: String, _ setting: String) -> String { "groups/\(id)/\(setting)" }

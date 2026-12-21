@@ -56,9 +56,9 @@ public final class MovieRequests {
     var requestOffer: (signIn: String, finding: Task<MovieRequestOffer?, Never>)?
     /// The same for a show (`MovieRequests+Shows.swift`).
     var showRequestOffer: (signIn: String, finding: Task<MovieRequestOffer?, Never>)?
-    /// Whether Seerr lets the profile report a title's subtitles, asked once per sign-in
-    /// (`MovieRequests+Subtitles.swift`).
-    var subtitleReporting: (signIn: String, finding: Task<Bool, Never>)?
+    /// Whether Seerr lets the profile report a title's audio or subtitles, asked once per sign-in
+    /// (`MovieRequests+Issues.swift`).
+    var issueReporting: (signIn: String, finding: Task<Bool, Never>)?
     /// The TMDb IDs of the shows the profile can see on their server, by each show's identifier there,
     /// asked at most every `serverMoviesLifetime`, as the movies are (`MovieRequests+Shows.swift`).
     var serverShows: (asked: ContinuousClock.Instant, finding: Task<[MediaItem.ID: Int], any Error>)?

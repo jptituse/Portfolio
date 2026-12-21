@@ -65,7 +65,7 @@ struct SubtitleSearchViewModelTests {
     /// for what it's downloaded, for at most `pollLimit`.
     func search(for profile: CurrentProfileViewModel, of item: MediaItem? = nil, pollLimit: Duration = .seconds(2)) async throws -> SubtitleSearchViewModel {
         let finding = SubtitleFinding(
-            client: client, sessionManager: sessionManager, movieRequests: profile.movieRequests, preferences: profile.preferences,
+            client: client, sessionManager: sessionManager, movieRequests: profile.movieRequests, reports: profile.trackReports, preferences: profile.preferences,
             pollInterval: .milliseconds(10), pollLimit: pollLimit
         )
         let search = try #require(finding.makeSearch(for: item ?? arrival))
@@ -323,10 +323,10 @@ struct SubtitleSearchViewModelTests {
         let search = try await search(for: try await profile(on: mock, seerr: seerrServer))
 
         search.report(in: english)
-        #expect(search.reports["eng"] == .reporting)
-        await waitUntil { search.reports["eng"] != .reporting }
+        #expect(search.reportStatus(in: english) == .reporting)
+        await waitUntil { search.reportStatus(in: english) != .reporting }
 
-        #expect(search.reports["eng"] == .reported)
+        #expect(search.reportStatus(in: english) == .reported)
         #expect(search.reportDetail(in: english) == "Reported")
         let issue = try #require(seerrServer.issues.first)
         #expect(issue.issueType == 3)
@@ -338,6 +338,33 @@ struct SubtitleSearchViewModelTests {
         // The menu shows it reported, in place.
         let row = try #require(search.menu(inPlayer: true)?.sections.flatMap(\.items).first { $0.id == "eng" })
         #expect(row.isChecked)
+    }
+
+    @Test func saysItsReportedUntilItsMarkedFixedThenReportsAgain() async throws {
+        let mock = server(managesSubtitles: false)
+        let seerrServer = makeSeerr(on: mock)
+        let profile = try await profile(on: mock, seerr: seerrServer)
+        let search = try await search(for: profile)
+        search.report(in: english)
+        await waitUntil { search.reportStatus(in: english) != .reporting }
+
+        // Kept on this device: another search for it, as the player next opens, says so too.
+        let again = try await self.search(for: profile)
+        #expect(again.reportStatus(in: english) == .reported)
+        #expect(again.reportDetail(in: english) == "Reported")
+
+        seerrServer.resolveIssue(1, reply: "Replaced them.", by: "Admin")
+        await profile.trackReports.check()
+
+        #expect(search.reportStatus(in: english) == .fixed)
+        #expect(search.reportDetail(in: english) == "Marked fixed")
+        let row = try #require(search.menu(inPlayer: true)?.sections.flatMap(\.items).first { $0.id == "eng" })
+        #expect(!row.isChecked)
+        // Fixed, it can be reported again.
+        search.report(in: english)
+        await waitUntil { search.reportStatus(in: english) != .reporting }
+        #expect(search.reportStatus(in: english) == .reported)
+        #expect(seerrServer.issues.count == 2)
     }
 
     @Test func reportsAnEpisodeBySeasonAndNumberInItsShow() async throws {
@@ -360,9 +387,9 @@ struct SubtitleSearchViewModelTests {
         await search.prepare()
 
         search.report(in: english)
-        await waitUntil { search.reports["eng"] != .reporting }
+        await waitUntil { search.reportStatus(in: english) != .reporting }
 
-        #expect(search.reports["eng"] == .reported)
+        #expect(search.reportStatus(in: english) == .reported)
         #expect(seerrServer.issues.map(\.mediaID) == [MockSeerrServer.recordID(ofShow: 95_396)])
         #expect(seerrServer.issues.map(\.season) == [1])
         #expect(seerrServer.issues.map(\.episode) == [3])
@@ -375,9 +402,9 @@ struct SubtitleSearchViewModelTests {
         let search = try await search(for: try await profile(on: mock, seerr: seerrServer))
 
         search.report(in: english)
-        await waitUntil { search.reports["eng"] != .reporting }
+        await waitUntil { search.reportStatus(in: english) != .reporting }
 
-        #expect(search.reports["eng"] == .failed("Seerr doesn't know Arrival yet, so it can't be reported there."))
+        #expect(search.reportStatus(in: english) == .failed("Seerr doesn't know Arrival yet, so it can't be reported there."))
         #expect(seerrServer.issues.isEmpty)
     }
 

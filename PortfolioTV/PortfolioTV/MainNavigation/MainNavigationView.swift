@@ -200,6 +200,9 @@ struct MainNavigationView: View {
         }
         .overlay { RemoteControlMessageView(viewModel: currentProfile.remoteControl) }
         .onAppear(perform: currentProfile.remoteControl.start)
+        // Reports of audio and subtitles are followed while the profile is open, a notice saying when
+        // one's marked fixed.
+        .onAppear(perform: currentProfile.trackReports.start)
         // The profile picker's Profile Settings opens the profile onto Settings › Profile & Accounts.
         .onAppear {
             guard currentProfile.takeOpensOnSettings() else { return }
@@ -212,6 +215,7 @@ struct MainNavigationView: View {
         .onChange(of: viewModel.listsRequests) { viewModel.requestsListingChanged() }
         .onChange(of: scenePhase) { _, phase in
             currentProfile.remoteControl.scenePhaseChanged(to: phase)
+            currentProfile.trackReports.scenePhaseChanged(to: phase)
         }
         .onChange(of: currentProfile.remoteControl.playRequest) { _, request in
             if let request { play(asked: request) }

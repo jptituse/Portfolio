@@ -422,4 +422,27 @@ enum SeerrAPI {
         let message: String?
         let error: String?
     }
+
+    /// An issue someone reported (`server/entity/Issue.ts` at v3.5.2), as `POST /issue` and
+    /// `GET /issue/{id}` answer with it: what the client reads of it.
+    struct Issue: Decodable {
+        let id: Int
+        /// `IssueStatus`: 1 open, 2 resolved.
+        let status: Int?
+        let createdBy: User?
+        /// Its comments, oldest first, the first what its reporter wrote.
+        let comments: [Comment]?
+
+        struct Comment: Decodable {
+            let id: Int
+            let message: String?
+            let user: User?
+        }
+
+        /// `IssueStatus.RESOLVED`.
+        static let resolved = 2
+    }
+
+    /// What `GET /issue/{id}` says with 500 of an issue Seerr doesn't have, as `getOneOrFail` fails.
+    static let issueNotFound = "Issue not found."
 }

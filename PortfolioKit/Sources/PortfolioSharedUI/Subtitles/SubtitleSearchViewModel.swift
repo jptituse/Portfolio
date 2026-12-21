@@ -8,7 +8,7 @@ import PortfolioSharedJellyfinClient
 /// providers find in each, those matching its file first, and downloading one, which the server saves
 /// beside the media and lists among its streams once it has looked at the item again. Or, for someone the
 /// server doesn't let find them, reporting them missing or wrong in a language through Seerr, as an issue
-/// for whoever runs it.
+/// for whoever runs it, saying once it's reported and once it's marked fixed (`TrackReports`).
 ///
 /// What it offers is found out as it's prepared (`prepare()`), so it offers nothing until then. Drawn as
 /// the player's menus on a TV (`menu(inPlayer:)`, and as a panel of its own on the item's page, with
@@ -39,13 +39,6 @@ public final class SubtitleSearchViewModel {
         case failed(String)
     }
 
-    /// A report, in one language.
-    public enum Report: Hashable, Sendable {
-        case reporting
-        case reported
-        case failed(String)
-    }
-
     /// Subtitles downloaded and listed: the version's streams before and after, and theirs, for the
     /// player to play them from where playback is, its streams numbered anew.
     public struct Added: Sendable {
@@ -68,8 +61,6 @@ public final class SubtitleSearchViewModel {
     public private(set) var searches: [Language.ID: Search] = [:]
     /// What's become of each download.
     public private(set) var downloads: [FoundSubtitle.ID: Download] = [:]
-    /// What's become of each report, by language.
-    public private(set) var reports: [Language.ID: Report] = [:]
     /// The language whose results show: on a sheet, the one chosen.
     public private(set) var chosenLanguage: Language?
     /// Run as subtitles downloaded are listed, as the player plays them.
@@ -85,13 +76,13 @@ public final class SubtitleSearchViewModel {
     @ObservationIgnored private let finding: SubtitleFinding
     @ObservationIgnored private var preparing: Task<Void, Never>?
     @ObservationIgnored private var tasks: [String: Task<Void, Never>] = [:]
-    /// Where reports go in Seerr, found once.
-    @ObservationIgnored private var reportTarget: SubtitleReportTarget?
+    private let reporter: TrackReporter
 
     init(item: MediaItem, versionID: String?, finding: SubtitleFinding) {
         self.item = item
         self.versionID = versionID
         self.finding = finding
+        reporter = TrackReporter(item: item, kind: .subtitles, reports: finding.reports)
     }
 
     isolated deinit {
@@ -110,6 +101,7 @@ public final class SubtitleSearchViewModel {
                 suggestedLanguages = languages.suggested
                 allLanguages = languages.all
                 self.offer = offer
+                if offer == .report { reporter.refresh() }
             }
         }
         await preparing?.value
@@ -194,37 +186,16 @@ public final class SubtitleSearchViewModel {
 
     // MARK: Reporting
 
-    /// Reports the subtitles in `language` missing or wrong through Seerr, unless that's under way or
-    /// done. One that failed is tried again.
+    /// Reports the subtitles in `language` missing or wrong through Seerr, unless that's on its way, or
+    /// reported and not fixed yet. One that failed, or was marked fixed, can be reported again.
     public func report(in language: Language) {
         guard offer == .report else { return }
-        switch reports[language.id] {
-        case .reporting, .reported: return
-        case .failed, nil: break
-        }
-        reports[language.id] = .reporting
-        let requests = finding.movieRequests
-        tasks["report.\(language.id)"] = Task { [weak self, item] in
-            do {
-                let target: SubtitleReportTarget
-                if let known = self?.reportTarget {
-                    target = known
-                } else {
-                    guard let found = try await requests.subtitleReportTarget(for: item) else {
-                        self?.reports[language.id] = .failed(String(localized: "Seerr doesn't know \(item.name) yet, so it can't be reported there."))
-                        return
-                    }
-                    self?.reportTarget = found
-                    target = found
-                }
-                try await requests.reportSubtitles(of: target, in: language.name)
-                self?.reports[language.id] = .reported
-            } catch is CancellationError {
-                self?.reports[language.id] = nil
-            } catch {
-                self?.reports[language.id] = .failed(SeerrFailure.message(for: error, activity: "reporting the subtitles"))
-            }
-        }
+        reporter.report(in: language)
+    }
+
+    /// Where reporting the subtitles in `language` has got to.
+    public func reportStatus(in language: Language) -> TrackReportState? {
+        reporter.status(in: language)
     }
 
     // MARK: Menus
@@ -247,9 +218,7 @@ public final class SubtitleSearchViewModel {
                         self?.search(in: language)
                     }
                 case .report:
-                    PlayerMenu.Item(id: language.id, title: language.name, detail: reportDetail(in: language), kind: .toggle(isOn: reports[language.id] == .reported)) { [weak self] in
-                        self?.report(in: language)
-                    }
+                    reporter.row(for: language)
                 }
             }
         }
@@ -341,12 +310,7 @@ public final class SubtitleSearchViewModel {
 
     /// How reporting in `language` is going, under its name.
     public func reportDetail(in language: Language) -> String? {
-        switch reports[language.id] {
-        case .reporting: String(localized: "Reporting…")
-        case .reported: String(localized: "Reported")
-        case .failed(let message): message
-        case nil: nil
-        }
+        reporter.detail(in: language)
     }
 
     /// What subtitles are, in a line: whether they match the file, their format, what they're for, how

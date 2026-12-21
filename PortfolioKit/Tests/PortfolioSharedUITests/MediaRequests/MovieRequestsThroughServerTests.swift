@@ -90,13 +90,17 @@ struct MovieRequestsThroughServerTests {
         await requests.findSeerrThroughServer(waitingAtMost: .seconds(10))
         let arrival = try await watched()
 
-        #expect(await requests.canReportSubtitles())
-        let target = try #require(try await requests.subtitleReportTarget(for: arrival))
-        try await requests.reportSubtitles(of: target, in: "English")
+        #expect(await requests.canReportIssues())
+        let target = try #require(try await requests.reportTarget(for: arrival))
+        let id = try await requests.report(.subtitles, of: target, in: "English")
+        seerr.resolveIssue(id)
 
         #expect(seerr.issues.map(\.issueType) == [3])
         #expect(seerr.issues.map(\.reportedBy) == ["alex"])
         #expect(throughServer().contains { $0.httpMethod == "POST" && $0.url?.path == "/Portfolio/Seerr/api/v1/issue" })
+        // Followed through the server too, until it's marked fixed.
+        #expect(try await requests.issue(id)?.isResolved == true)
+        #expect(throughServer().contains { $0.httpMethod == "GET" && $0.url?.path == "/Portfolio/Seerr/api/v1/issue/\(id)" })
     }
 
     @Test func asksTheServerOnceWhileItsWordStands() async throws {

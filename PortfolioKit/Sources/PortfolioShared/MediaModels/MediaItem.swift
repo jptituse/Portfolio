@@ -191,7 +191,7 @@ extension MediaItem {
     /// An item as told apart from every other a profile sees: Jellyfin makes an item's identifier from
     /// its file's path, so two servers with their media at the same paths, such as two installs of the
     /// same container, give different items the same `id`.
-    public struct Key: Hashable, Sendable {
+    public struct Key: Hashable, Sendable, Codable {
         public let serverID: String?
         public let id: MediaItem.ID
 
