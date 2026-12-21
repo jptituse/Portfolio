@@ -42,6 +42,7 @@ public sealed class SeerrControllerTests : IDisposable
     [InlineData("POST", "request/12/decline")]
     [InlineData("PUT", "request/12")]
     [InlineData("POST", "issue")]
+    [InlineData("GET", "issue/12")]
     public void PassesOnWhatTheAppsAsk(string method, string path)
     {
         Assert.True(SeerrRoutes.IsAllowed(method, path));
@@ -61,6 +62,8 @@ public sealed class SeerrControllerTests : IDisposable
     [InlineData("GET", "issue")]
     [InlineData("POST", "issue/12/comment")]
     [InlineData("POST", "issue/12/resolved")]
+    [InlineData("GET", "issue/12/comment")]
+    [InlineData("DELETE", "issue/12")]
     [InlineData("GET", "movie/603/../../settings/main")]
     [InlineData("GET", "movie/abc")]
     public void TurnsAwayTheRest(string method, string path)

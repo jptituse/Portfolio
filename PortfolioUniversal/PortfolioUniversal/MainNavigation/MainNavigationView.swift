@@ -129,6 +129,7 @@ struct MainNavigationView: View {
         }
         .onChange(of: scenePhase) { _, phase in
             navigation.currentProfile.trailers.isHeld = phase != .active || navigation.holdsTrailers
+            navigation.currentProfile.trackReports.scenePhaseChanged(to: phase)
         }
     }
 
@@ -299,6 +300,7 @@ struct MainNavigationView: View {
 
     private func start() async {
         navigation.currentProfile.remoteControl.start()
+        navigation.currentProfile.trackReports.start()
         navigation.requests?.start()
         await navigation.libraries.load()
     }

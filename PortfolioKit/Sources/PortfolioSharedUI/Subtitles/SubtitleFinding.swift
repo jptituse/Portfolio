@@ -5,7 +5,9 @@ import PortfolioSharedJellyfinClient
 /// Finding subtitles for what's on the profile's servers, or, for someone who can't, reporting them
 /// missing or wrong through Seerr (#75): whether the profile may do either, the server's languages, and a
 /// search for each item (`makeSearch(for:)`). Each item's are found on its own server, as the profile's
-/// account there.
+/// account there. Reporting a title's audio missing or wrong too (`makeAudioReport(for:)`), for anyone who
+/// may report through Seerr, as the server can't find audio. The profile's reports are followed until
+/// they're marked fixed (`reports`).
 ///
 /// Finding them is the server's: its subtitle providers, such as OpenSubtitles' plugin, search for an
 /// item's file and download what's chosen beside it. Jellyfin lets only an account with subtitle
@@ -18,6 +20,8 @@ public final class SubtitleFinding {
     private let client: JellyfinServerClient
     private let sessionManager: SessionManager
     let movieRequests: MovieRequests
+    /// The profile's reports of audio and subtitles, followed until they're marked fixed.
+    let reports: TrackReports
     private let preferences: ProfilePreferences?
     /// How often the server is asked whether subtitles downloaded are listed yet, and for how long.
     let pollInterval: Duration
@@ -31,6 +35,7 @@ public final class SubtitleFinding {
         client: JellyfinServerClient,
         sessionManager: SessionManager,
         movieRequests: MovieRequests,
+        reports: TrackReports,
         preferences: ProfilePreferences?,
         pollInterval: Duration = .seconds(2),
         pollLimit: Duration = .seconds(60)
@@ -38,6 +43,7 @@ public final class SubtitleFinding {
         self.client = client
         self.sessionManager = sessionManager
         self.movieRequests = movieRequests
+        self.reports = reports
         self.preferences = preferences
         self.pollInterval = pollInterval
         self.pollLimit = pollLimit
@@ -52,7 +58,15 @@ public final class SubtitleFinding {
         return SubtitleSearchViewModel(item: item, versionID: versionID, finding: self)
     }
 
-    /// Whether subtitles could be found or reported for `item`, without asking.
+    /// A report of `item`'s audio through Seerr, offered as it's found out whether the profile may
+    /// (`AudioReportViewModel.prepare()`). Nil for what it couldn't be for: a movie or an episode on the
+    /// server.
+    public func makeAudioReport(for item: MediaItem) -> AudioReportViewModel? {
+        guard Self.isOffered(for: item) else { return nil }
+        return AudioReportViewModel(item: item, finding: self)
+    }
+
+    /// Whether subtitles could be found or reported for `item`, or its audio reported, without asking.
     nonisolated static func isOffered(for item: MediaItem) -> Bool {
         item.isOnServer && (item.kind == .movie || item.kind == .episode)
     }
@@ -63,10 +77,15 @@ public final class SubtitleFinding {
     func offer(for item: MediaItem) async -> SubtitleSearchViewModel.Offer? {
         guard let profile = sessionManager.state.profile, let session = profile.session(for: item) else { return nil }
         if await canFind(as: session) { return .find }
-        if session == profile.session, MovieRequests.mightReportSubtitles(of: item), await movieRequests.canReportSubtitles() {
-            return .report
-        }
-        return nil
+        return await canReport(item) ? .report : nil
+    }
+
+    /// Whether the profile may report `item`'s audio or subtitles through Seerr: only a title on the
+    /// server the profile's Seerr goes with, its first account's, as Seerr keeps issues for what's on its
+    /// own media server, with Create Issues or Manage Issues there.
+    func canReport(_ item: MediaItem) async -> Bool {
+        guard let profile = sessionManager.state.profile, profile.session(for: item) == profile.session else { return false }
+        return MovieRequests.mightReport(item) ? await movieRequests.canReportIssues() : false
     }
 
     /// Whether `session`'s server lets its account find subtitles, and has a provider to find them with.
@@ -86,10 +105,10 @@ public final class SubtitleFinding {
         return await asking.value
     }
 
-    /// The languages to find or report `item`'s subtitles in: those the profile would want first
-    /// (Settings' subtitle language, else this device's, then English), then every language its server
-    /// knows, by name, each once.
-    func languages(for item: MediaItem) async -> (suggested: [Language], all: [Language]) {
+    /// The languages to find or report `item`'s subtitles in, or report its audio in (`kind`): those the
+    /// profile would want first (Settings' subtitle or audio language, else this device's, then English),
+    /// then every language its server knows, by name, each once.
+    func languages(for item: MediaItem, of kind: TrackReport.Kind = .subtitles) async -> (suggested: [Language], all: [Language]) {
         guard let session = sessionManager.state.profile?.session(for: item) else { return ([], []) }
         let signIn = Self.signIn(of: session)
         let asking: Task<[Language], Never>
@@ -105,7 +124,12 @@ public final class SubtitleFinding {
             }
             languages[signIn] = asking
         }
-        return Self.ordered(await asking.value, preferring: preferences?.subtitleLanguage, device: Locale.current.language.languageCode?.identifier)
+        let preferred: String? = switch kind {
+        case .subtitles: preferences?.subtitleLanguage
+        case .audio:
+            if case .language(let code) = preferences?.audioLanguage { code } else { nil }
+        }
+        return Self.ordered(await asking.value, preferring: preferred, device: Locale.current.language.languageCode?.identifier)
     }
 
     /// `languages` each once, by name, those wanted first: `preferred` (an ISO 639-2 code), the language

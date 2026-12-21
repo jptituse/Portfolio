@@ -315,6 +315,12 @@ public final class RemoteControlViewModel {
         return (episode, userData(episode).canResume ? .resuming : .beginning)
     }
 
+    /// Shows a notice of the app's own in the same place a message shows, for `messageDuration`, in place
+    /// of any showing, such as that a title's report was marked fixed (`TrackReports`).
+    public func showNotice(header: String?, text: String) {
+        show(Message(header: header, text: text), for: messageDuration)
+    }
+
     /// Shows `message` for `duration`, in place of any showing, and has VoiceOver read it.
     private func show(_ message: Message, for duration: Duration) {
         hidingMessage?.cancel()

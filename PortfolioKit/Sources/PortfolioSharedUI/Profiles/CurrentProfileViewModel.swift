@@ -52,6 +52,9 @@ public final class CurrentProfileViewModel {
     /// Finding subtitles for what's on the server, from the player and an item's page, or reporting
     /// them through Seerr for someone the server doesn't let find them (#75).
     public let subtitles: SubtitleFinding
+    /// The profile's reports of titles' audio and subtitles missing or wrong, followed until they're
+    /// marked fixed, when a notice says so where remote control's messages show.
+    public let trackReports: TrackReports
     /// Whether the main UI opens onto Settings › Profile & Accounts rather than Home, as the profile
     /// picker's Profile Settings asks: read once, as the main UI first shows (`takeOpensOnSettings()`).
     @ObservationIgnored var opensOnSettings = false
@@ -71,7 +74,9 @@ public final class CurrentProfileViewModel {
         let preferences = sessionManager.state.profile.map { ProfilePreferences(profile: $0.id, defaults: defaults) }
         self.preferences = preferences
         movieRequests = MovieRequests(accounts: seerr, client: client, sessionManager: sessionManager, preferences: preferences)
-        subtitles = SubtitleFinding(client: client, sessionManager: sessionManager, movieRequests: movieRequests, preferences: preferences)
+        let trackReports = TrackReports(preferences: preferences, movieRequests: movieRequests)
+        self.trackReports = trackReports
+        subtitles = SubtitleFinding(client: client, sessionManager: sessionManager, movieRequests: movieRequests, reports: trackReports, preferences: preferences)
         let trailerSources = TrailerSources(client: client, sessionManager: sessionManager, movieRequests: movieRequests, preferences: preferences)
         trailers = TrailerPreviews(
             findSource: { try await trailerSources.source(for: $0) },
@@ -91,6 +96,7 @@ public final class CurrentProfileViewModel {
             },
             userData: { [userDataUpdates] in userDataUpdates.userData(for: $0) }
         )
+        trackReports.onNotice = { [remoteControl] in remoteControl.showNotice(header: $0, text: $1) }
     }
 
     /// Who's signed in, with the lead account's name and picture, and the servers they're on.
@@ -646,7 +652,8 @@ public final class CurrentProfileViewModel {
                 return (try? await client.segments(of: item, session: session)) ?? []
             },
             upNext: item.kind == .episode ? upNext(after: item, autoplays: autoplays) : nil,
-            subtitleSearch: subtitles.makeSearch(for: item)
+            subtitleSearch: subtitles.makeSearch(for: item),
+            audioReport: subtitles.makeAudioReport(for: item)
         )
     }
 

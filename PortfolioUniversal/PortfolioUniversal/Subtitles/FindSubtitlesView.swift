@@ -77,9 +77,10 @@ struct FindSubtitlesView: View {
         }
     }
 
-    /// A language to report the subtitles in, which says how that's going.
+    /// A language to report the subtitles in, which says how that's going: reported until it's marked
+    /// fixed, when it can be reported again.
     private func reportRow(_ language: Language) -> some View {
-        let report = search.reports[language.id]
+        let report = search.reportStatus(in: language)
         return Button {
             search.report(in: language)
         } label: {
@@ -91,13 +92,17 @@ struct FindSubtitlesView: View {
                         Text(message)
                             .font(.app(.caption))
                             .foregroundStyle(.secondary)
+                    } else if report == .fixed {
+                        Text("Marked fixed")
+                            .font(.app(.caption))
+                            .foregroundStyle(.secondary)
                     }
                 }
                 Spacer()
                 switch report {
                 case .reporting: ProgressView()
                 case .reported: Image(systemName: "checkmark").foregroundStyle(.tint)
-                case .failed, nil: EmptyView()
+                case .fixed, .failed, nil: EmptyView()
                 }
             }
             .contentShape(.rect)

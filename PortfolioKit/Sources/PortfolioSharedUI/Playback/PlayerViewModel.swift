@@ -75,6 +75,9 @@ public final class PlayerViewModel: Identifiable {
     /// Finding subtitles for what's playing on its server, or reporting them through Seerr, from
     /// Subtitles › Language, where the profile may (#75): nil for what neither could be for.
     public let subtitleSearch: SubtitleSearchViewModel?
+    /// Reporting what's playing's audio missing or wrong through Seerr, from Audio › Report Audio, where
+    /// the profile may: nil for what it couldn't be for.
+    public let audioReport: AudioReportViewModel?
     /// Whether Find Subtitles shows as a sheet of its own, as it does on an iPhone, iPad or Mac, whose
     /// menus can't fill in as the server answers.
     public private(set) var showsSubtitleSearch = false
@@ -249,6 +252,7 @@ public final class PlayerViewModel: Identifiable {
     ///     intro, to skip as `playbackDefaults` says, once it plays.
     ///   - upNext: how it moves on to the next episode as this one ends, for an episode.
     ///   - subtitleSearch: finding subtitles for it, which play once the server lists them.
+    ///   - audioReport: reporting its audio missing or wrong.
     init(
         title: String,
         subtitle: String? = nil,
@@ -274,11 +278,13 @@ public final class PlayerViewModel: Identifiable {
         skipButtonTimeout: Duration = PlayerViewModel.skipButtonTimeout,
         segments: ((PlaybackSource) async -> [MediaSegment])? = nil,
         upNext: UpNext? = nil,
-        subtitleSearch: SubtitleSearchViewModel? = nil
+        subtitleSearch: SubtitleSearchViewModel? = nil,
+        audioReport: AudioReportViewModel? = nil
     ) {
         upNextSource = upNext
         self.info = info
         self.subtitleSearch = subtitleSearch
+        self.audioReport = audioReport
         self.infoTimeout = infoTimeout
         self.skipButtonTimeout = skipButtonTimeout
         self.findSegments = segments
@@ -456,6 +462,7 @@ public final class PlayerViewModel: Identifiable {
                     subtitleSearch.versionID = found.versionID
                     Task { await subtitleSearch.prepare() }
                 }
+                if let audioReport { Task { await audioReport.prepare() } }
                 if let findTrickplay {
                     trickplay = await findTrickplay(found)
                     showPreview()
@@ -1903,7 +1910,7 @@ public final class PlayerViewModel: Identifiable {
         showsOriginalSubtitles ? "Original" : captionStyleOptions.first { $0.0.id == chosenCaptionStyle }?.0.name
     }
 
-    /// Reduce Loud Sounds, then which track.
+    /// Reduce Loud Sounds, then which track, then Report Audio… where the profile may.
     private var audioMenu: PlayerMenu {
         let adjustments = PlayerMenu.Section(id: "adjustments", header: "Audio Adjustments", items: [
             PlayerMenu.Item(id: "reduceLoudSounds", title: "Reduce Loud Sounds", detail: notForThisStream, kind: .toggle(isOn: reducesLoudSounds)) { [weak self] in
@@ -1916,7 +1923,15 @@ public final class PlayerViewModel: Identifiable {
                 self?.selectAudioTrack(track.id)
             }
         })
-        return PlayerMenu(id: "audio", title: "Audio", sections: tracks.items.isEmpty ? [adjustments] : [adjustments, tracks])
+        var sections = tracks.items.isEmpty ? [adjustments] : [adjustments, tracks]
+        if let report = audioReport?.menu() {
+            sections.append(PlayerMenu.Section(id: "report", header: nil, items: [
+                PlayerMenu.Item(id: "report", title: "\(report.title)…", kind: .submenu(report)) { [weak self] in
+                    self?.wasPressed = true
+                },
+            ]))
+        }
+        return PlayerMenu(id: "audio", title: "Audio", sections: sections)
     }
 
     /// Quality, which opens Auto and the bitrates, then Video Playback and Audio Playback, the device's

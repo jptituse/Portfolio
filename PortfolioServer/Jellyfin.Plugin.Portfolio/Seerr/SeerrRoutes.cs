@@ -23,9 +23,10 @@ internal static partial class SeerrRoutes
     };
 
     /// <summary>What the apps read: Seerr's status, who they are, Seerr's public settings, titles, people,
-    /// collections, lists, genres, search, Radarr's and Sonarr's servers, and requests.</summary>
+    /// collections, lists, genres, search, Radarr's and Sonarr's servers, requests, and an issue someone
+    /// reported, to follow it until it's marked fixed.</summary>
     [GeneratedRegex(
-        @"^(status|settings/public|auth/me|(movie|tv)/\d+(/(ratings|recommendations|similar))?|person/\d+/combined_credits|collection/\d+|discover/(trending|movies|tv)|genres/(movie|tv)|search|service/(radarr|sonarr)(/\d+)?|request(/\d+)?)$",
+        @"^(status|settings/public|auth/me|(movie|tv)/\d+(/(ratings|recommendations|similar))?|person/\d+/combined_credits|collection/\d+|discover/(trending|movies|tv)|genres/(movie|tv)|search|service/(radarr|sonarr)(/\d+)?|request(/\d+)?|issue/\d+)$",
         RegexOptions.CultureInvariant)]
     private static partial Regex ReadRoute();
 
@@ -37,7 +38,7 @@ internal static partial class SeerrRoutes
     [GeneratedRegex(@"^request/\d+/(approve|decline)$", RegexOptions.CultureInvariant)]
     private static partial Regex DecisionRoute();
 
-    /// <summary>Reporting a title's missing or wrong subtitles, as an issue for whoever runs Seerr.</summary>
+    /// <summary>Reporting a title's missing or wrong audio or subtitles, as an issue for whoever runs Seerr.</summary>
     [GeneratedRegex(@"^issue$", RegexOptions.CultureInvariant)]
     private static partial Regex IssueRoute();
 

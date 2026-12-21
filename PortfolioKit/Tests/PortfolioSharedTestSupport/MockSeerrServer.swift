@@ -463,6 +463,8 @@ public final class MockSeerrServer: Sendable {
             return editRequest(parts[1], request, by: user)
         case ("POST", "issue", 1):
             return reportIssue(request, by: user)
+        case ("GET", "issue", 2):
+            return issueDetails(parts[1], for: user)
         case ("GET", "tv", 2):
             return showDetails(parts[1])
         case ("GET", "tv", 3) where ["recommendations", "similar"].contains(parts[2]):
