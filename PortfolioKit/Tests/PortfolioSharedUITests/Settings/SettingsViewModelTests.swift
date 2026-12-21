@@ -45,6 +45,37 @@ struct SettingsViewModelTests {
         settings.menu(settings.current).row(id)
     }
 
+    /// The menus up to a server's page: Profile & Accounts, then on the TV the Servers menu its row
+    /// opens.
+    static var toServers: [SettingsMenu.ID] {
+        #if os(tvOS)
+        [.accounts, .servers]
+        #else
+        [.accounts]
+        #endif
+    }
+
+    /// Opens Profile & Accounts › the server with `serverID`: on the TV, through its Servers menu.
+    func openServer(_ serverID: MediaServer.ID, in settings: SettingsViewModel) throws {
+        try select("Profile & Accounts", in: settings)
+        #if os(tvOS)
+        try select("servers", in: settings)
+        #endif
+        try select(serverID, in: settings)
+    }
+
+    /// The open profile's servers' rows and Add Server: Profile & Accounts' Servers section and its
+    /// header's button, or on the TV, the Servers menu its row opens.
+    func profileServers(in settings: SettingsViewModel) -> (rows: [SettingsMenu.Row], add: SettingsMenu.Row?) {
+        #if os(tvOS)
+        let menu = settings.menu(.servers)
+        return (menu.sections.first { $0.id == "servers" }?.rows ?? [], menu.row("addServer"))
+        #else
+        let section = settings.menu(.accounts).sections.first { $0.id == "servers" }
+        return (section?.rows ?? [], section?.accessory)
+        #endif
+    }
+
     func waitUntil(_ condition: () -> Bool) async {
         for _ in 0..<200 where !condition() {
             try? await Task.sleep(for: .milliseconds(10))
@@ -261,7 +292,11 @@ struct SettingsViewModelTests {
         let menu = settings.menu(.accounts)
 
         #expect(menu.sections.map(\.id) == ["profile", "servers", "remove"])
+        #if os(tvOS)
+        #expect(menu.sections.map(\.header) == [nil, nil, nil])
+        #else
         #expect(menu.sections.map(\.header) == [nil, "Servers", nil])
+        #endif
         let you = try #require(menu.row("profile"))
         #expect(you.title == "alex")
         // Under their name is what to do about them, not their server: a profile doesn't belong to one.
@@ -279,10 +314,26 @@ struct SettingsViewModelTests {
             Issue.record("Their name isn't typed in place")
             return
         }
+        #if os(tvOS)
+        // On the TV, a row opens the servers as a menu of their own, with Add Server at its bottom: a
+        // button in a section's header couldn't take focus there reliably.
+        #expect(menu.sections[1].rows.map(\.id) == ["servers"])
+        let serversRow = try #require(menu.row("servers"))
+        #expect(serversRow.opens == .servers)
+        let servers = settings.menu(.servers)
+        #expect(servers.sections.map(\.id) == ["servers", "add"])
+        #expect(servers.sections[0].rows.map(\.id) == [profile.serverID])
+        #expect(servers.row(profile.serverID)?.opens == .server(profile.serverID))
+        #expect(servers.sections[1].rows.map(\.id) == ["addServer"])
+        // With one server, the row says which.
+        #expect(serversRow.value == servers.row(profile.serverID)?.title)
+        #expect(settings.focusTarget(in: .servers) == profile.serverID)
+        #else
         // Add Server is the Servers header's own button.
         #expect(menu.sections[1].accessory?.id == "addServer")
         #expect(menu.sections[1].rows.map(\.id) == [profile.serverID])
         #expect(menu.row(profile.serverID)?.opens == .server(profile.serverID))
+        #endif
         #expect(menu.sections[2].rows.map(\.id) == ["deleteProfile", "removeAll"])
         // Focus starts on their picture.
         #expect(settings.focusTarget(in: .accounts) == "profile")
@@ -296,9 +347,7 @@ struct SettingsViewModelTests {
         try sessionManager.add(try await client.signIn(to: server, username: "alex", password: "hunter2"))
         #expect(sessionManager.servers.count == 2)
 
-        let servers = try #require(settings.menu(.accounts).sections.first { $0.id == "servers" })
-
-        #expect(servers.rows.map(\.id) == [profile.serverID])
+        #expect(profileServers(in: settings).rows.map(\.id) == [profile.serverID])
     }
 
     @Test func listsEachServerTheOpenProfileHasAnAccountOn() async throws {
@@ -308,9 +357,11 @@ struct SettingsViewModelTests {
         let server = try await client.validateServer(at: office.url)
         try sessionManager.add(try await client.signIn(to: server, username: "alex.w", password: "work"), joining: profile)
 
-        let servers = try #require(settings.menu(.accounts).sections.first { $0.id == "servers" })
-
-        #expect(servers.rows.map(\.id) == [profile.serverID, office.id])
+        #expect(profileServers(in: settings).rows.map(\.id) == [profile.serverID, office.id])
+        #if os(tvOS)
+        // With several, the row says how many.
+        #expect(settings.menu(.accounts).row("servers")?.value == "2")
+        #endif
         #expect(settings.openAccount(on: office.id)?.serverID == office.id)
         // Its account there can go back to being a profile of its own; the one it started from can't.
         #expect(settings.menu(.server(office.id)).row("separate") != nil)
@@ -323,7 +374,7 @@ struct SettingsViewModelTests {
         let settings = try await settings()
         let profile = try openProfile()
         try select("Profile & Accounts", in: settings)
-        let addServer = try #require(settings.menu(.accounts).sections[1].accessory?.select)
+        let addServer = try #require(profileServers(in: settings).add?.select)
         addServer()
         let flow = try #require(settings.adding)
 
@@ -413,10 +464,13 @@ struct SettingsViewModelTests {
         let settings = try await settings()
         let serverID = try #require(sessionManager.servers.first?.id)
         try select("Profile & Accounts", in: settings)
+        #if os(tvOS)
+        try select("servers", in: settings)
+        #endif
         #expect(row(serverID, in: settings)?.title == "Living Room")
 
         try select(serverID, in: settings)
-        #expect(settings.path == [.accounts, .server(serverID)])
+        #expect(settings.path == Self.toServers + [.server(serverID)])
         try select("speedTest", in: settings)
         await waitUntil { ![nil, "Testing…"].contains(row("speedTest", in: settings)?.value) }
 
@@ -473,8 +527,7 @@ struct SettingsViewModelTests {
     @Test func signingOutTheLastAccountOnAServerOffersToRemoveItToo() async throws {
         let settings = try await settings()
         let profile = try openProfile()
-        try select("Profile & Accounts", in: settings)
-        try select(profile.serverID, in: settings)
+        try openServer(profile.serverID, in: settings)
 
         try select("signOut", in: settings)
 
@@ -483,7 +536,7 @@ struct SettingsViewModelTests {
         #expect(confirmation.actions.map(\.title) == ["Sign Out and Remove Server", "Sign Out Only"])
         confirmation.actions[1].perform()
         // It goes back out of the server's page first, which lists the account's Sign Out.
-        #expect(settings.path == [.accounts])
+        #expect(settings.path == Self.toServers)
         await waitUntil { sessionManager.state == .choosingProfile }
         #expect(sessionManager.servers.first?.isSignedIn(profile.userID) == false)
         #expect(sessionManager.servers.count == 1)
@@ -575,6 +628,9 @@ struct SettingsViewModelTests {
     @Test func addingAServerFromTheProfilesServersStartsOnTheWelcomeScreen() async throws {
         let settings = try await settings()
         try select("Profile & Accounts", in: settings)
+        #if os(tvOS)
+        try select("servers", in: settings)
+        #endif
 
         try select("addServer", in: settings)
 

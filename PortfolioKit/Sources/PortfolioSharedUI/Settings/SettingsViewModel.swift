@@ -142,7 +142,7 @@ public final class SettingsViewModel {
             Task { await loadGroupings(.collections) }
         case .heroPlaylist:
             Task { await loadGroupings(.playlists) }
-        case .accounts:
+        case .accounts, .servers:
             Task { await loadIcons() }
         case .server(let serverID):
             Task { await loadIcons() }

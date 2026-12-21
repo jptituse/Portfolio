@@ -52,6 +52,25 @@ struct SettingsSeerrTests {
         select()
     }
 
+    /// The menus up to a server's page: Profile & Accounts, then on the TV the Servers menu its row
+    /// opens.
+    static var toServers: [SettingsMenu.ID] {
+        #if os(tvOS)
+        [.accounts, .servers]
+        #else
+        [.accounts]
+        #endif
+    }
+
+    /// Opens Profile & Accounts › the server with `serverID`: on the TV, through its Servers menu.
+    func openServer(_ serverID: MediaServer.ID, in settings: SettingsViewModel) throws {
+        try select("Profile & Accounts", in: settings)
+        #if os(tvOS)
+        try select("servers", in: settings)
+        #endif
+        try select(serverID, in: settings)
+    }
+
     /// Types `text` into the alert showing, and saves it.
     func type(_ text: String, in settings: SettingsViewModel) throws {
         let edit = try #require(settings.textEdit)
@@ -69,10 +88,9 @@ struct SettingsSeerrTests {
     /// Opens Profile & Accounts › the open profile's server › Seerr.
     func openSeerr(in settings: SettingsViewModel) throws {
         let profile = try profile(of: settings)
-        try select("Profile & Accounts", in: settings)
-        try select(profile.serverID, in: settings)
+        try openServer(profile.serverID, in: settings)
         try select("seerr", in: settings)
-        #expect(settings.path == [.accounts, .server(profile.serverID), .seerr(profile)])
+        #expect(settings.path == Self.toServers + [.server(profile.serverID), .seerr(profile)])
     }
 
     /// Opens the form to sign in to Seerr with, from Seerr's Sign In.
@@ -147,8 +165,7 @@ struct SettingsSeerrTests {
         let settings = try await settings()
         let profile = try profile(of: settings)
 
-        try select("Profile & Accounts", in: settings)
-        try select(profile.serverID, in: settings)
+        try openServer(profile.serverID, in: settings)
         await waitUntil { (try? seerrRow(in: settings)?.value) == "On" }
 
         #expect(try seerrRow(in: settings)?.value == "On")
@@ -439,7 +456,7 @@ struct SettingsSeerrTests {
         #expect(disconnect.isDestructive)
         disconnect.perform()
 
-        #expect(settings.path == [.accounts, .server(profile.serverID)])
+        #expect(settings.path == Self.toServers + [.server(profile.serverID)])
         await waitUntil { seerr.activeSessions.isEmpty }
         #expect(try seerrRow(in: settings)?.value == "Off")
         #expect(settings.menu(.seerr(profile)).rows.map(\.id) == ["account"])

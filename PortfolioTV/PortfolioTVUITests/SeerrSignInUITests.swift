@@ -18,9 +18,7 @@ final class SeerrSignInUITests: PortfolioUITestCase {
         signInWithSampleSession()
         goToTab("Settings")
         openSettings("Profile & Accounts")
-        // The profile's server, under Servers.
-        focus(settingsRow("Preview Server"), moving: .down)
-        press(.select)
+        openProfileServer()
         focus(settingsRow("Seerr"), moving: .down)
         press(.select)
         XCTAssertTrue(waitForFocus(settingsRow("Sign In")), "Focus didn't land on Seerr's Sign In")
